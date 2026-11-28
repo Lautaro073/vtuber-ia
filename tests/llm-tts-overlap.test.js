@@ -289,10 +289,11 @@ test("24/27/34: una sola sesión PCM con los dos segmentos en orden, sin inferen
 test("política con límite de segmento: el TTFA del segundo pedido no produce un corte (trazas SINTÉTICAS calibradas)", async () => {
   const { AdaptiveStartPolicy, simulatePlayback } = await import("../public/tts-stream/buffer-policy.js");
   const { ttsArrivals, TTS_MODEL } = await import("../scripts/sim-llm-tts-overlap.mjs");
-  // 1.ª oración (3.9 s) pedida a t=2.5; el resto (4.7 s) recién cuando termina la primera y se validó la respuesta (t=7)
+  // 1.ª oración (3.9 s) pedida a t=2.5; el resto (4.7 s) recién cuando termina la primera y se validó la respuesta (t=9).
+  // Fase 4B.1: con la velocidad por ventana de tiempo, a t=7 la política ya no corta ni sin el límite; a t=9 sí.
   const a1 = ttsArrivals(2.5, 3.9);
-  const a2 = ttsArrivals(Math.max(a1.at(-1)[0], 7), 4.7).map(([t, a]) => [t, a + 3.9]);
-  const gated = opts => { const p = new AdaptiveStartPolicy({ estDurationSec: 8.6, ...opts }); return { onArrival: (t, a) => p.onArrival(t, a), onEnd: (t, a) => p.onEnd(t, a), onUnderrun: () => p.onUnderrun(), shouldPlay: (t, x) => t >= 7 && p.shouldPlay(t, x) }; };
+  const a2 = ttsArrivals(Math.max(a1.at(-1)[0], 9), 4.7).map(([t, a]) => [t, a + 3.9]);
+  const gated = opts => { const p = new AdaptiveStartPolicy({ estDurationSec: 8.6, ...opts }); return { onArrival: (t, a) => p.onArrival(t, a), onEnd: (t, a) => p.onEnd(t, a), onUnderrun: () => p.onUnderrun(), shouldPlay: (t, x) => t >= 9 && p.shouldPlay(t, x) }; };
   const naive = simulatePlayback([...a1, ...a2], gated({}));
   const aware = simulatePlayback([...a1, ...a2], gated({ segmentBoundarySec: 3.9, segmentGapSec: TTS_MODEL.ttfa }));
   assert.ok(naive.underruns > 0, "sin la información del límite, corta");

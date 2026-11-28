@@ -9,6 +9,12 @@
 // y el máximo es el último: A ≥ T_next + (R − b)·(1 − r)/r. Se suma un margen de seguridad.
 // R sale de una estimación de la duración total por texto (incierta): se infla por `estUncertainty` y nunca se
 // asume que falta menos de un bloque mientras la transmisión no terminó.
+//
+// Fase 4B.1 (trazas reales por ngrok): un mismo bloque del códec llega en 15–20 lecturas TCP repartidas en ~0,4–0,7 s.
+// Contar esas lecturas como eventos inflaba la velocidad (>1 s/s) y achicaba el bloque, y la política arrancaba con
+// el primer bloque solo (corte real de 2,8 s). Ahora la velocidad sale de audio acumulado por ventana de tiempo
+// (no depende de cuántas lecturas hubo), excluye el primer bloque, se mezcla con la previa según los segundos de
+// evidencia y no supera la previa hasta tener evidencia temporal; el tamaño de bloque es el previo.
 
 export const PCM_RATE = 44100;
 
@@ -25,11 +31,17 @@ export class AdaptiveStartPolicy {
     segmentBoundarySec = null,
     segmentGapSec = 3.8,
     segmentStartedAt = null, // instante (en el mismo reloj que t) en que arrancó el 2.º pedido
+    firstBlockSec = 1.0,     // lecturas hasta 1 s después del primer PCM = primer bloque (llega disperso hasta ~0,7 s)
+    priorWeightSec = 3.3,    // la previa pesa como ~un intervalo entre bloques de evidencia
+    minEvidenceSec = 2.5,    // antes de esto, nunca más rápido que la previa
   } = {}) {
-    Object.assign(this, { estDurationSec, priorRate, priorBlockSec, safetySec, estUncertainty, mergeWindowSec, segmentBoundarySec, segmentGapSec, segmentStartedAt });
+    Object.assign(this, { estDurationSec, priorRate, priorBlockSec, safetySec, estUncertainty, mergeWindowSec, segmentBoundarySec, segmentGapSec, segmentStartedAt, firstBlockSec, priorWeightSec, minEvidenceSec });
     this.events = [];        // [{t, a}] a = audio acumulado (s)
     this.ended = false;
     this.underruns = 0;
+    this.firstT = null;      // primer PCM
+    this.firstBlockA = 0;    // audio recibido dentro de la ventana del primer bloque
+    this.lastT = null;       // última llegada
   }
 
   get received() { return this.events.length ? this.events[this.events.length - 1].a : 0; }
@@ -38,6 +50,9 @@ export class AdaptiveStartPolicy {
     const last = this.events[this.events.length - 1];
     if (last && t - last.t <= this.mergeWindowSec) last.a = cumAudioSec; // misma ráfaga: conserva el tiempo de su inicio
     else this.events.push({ t, a: cumAudioSec });
+    if (this.firstT === null) this.firstT = t;
+    if (t - this.firstT <= this.firstBlockSec) this.firstBlockA = cumAudioSec;
+    this.lastT = t;
   }
 
   onEnd(t, totalSec) {
@@ -51,26 +66,17 @@ export class AdaptiveStartPolicy {
     this.estUncertainty += 0.25;
   }
 
+  // s de audio generados por s de reloj: audio llegado DESPUÉS del primer bloque / tiempo desde el primer PCM
   rate() {
-    const ev = this.events;
-    if (ev.length < 2) return this.priorRate;
-    // Velocidad observada sin contar el primer bloque (llega de golpe tras el TTFA)
-    const span = ev[ev.length - 1].t - ev[0].t;
-    const gen = ev[ev.length - 1].a - ev[0].a;
-    if (span < 0.5 || gen <= 0) return this.priorRate;
-    const intervals = ev.length - 1;
-    const obs = Math.min(1.5, Math.max(0.2, gen / span));
-    return (intervals * obs + 2 * this.priorRate) / (intervals + 2); // el prior pesa como 2 intervalos
+    const span = this.lastT === null ? 0 : this.lastT - this.firstT;
+    if (span <= this.firstBlockSec) return this.priorRate; // solo hay primer bloque: no dice nada de la velocidad
+    const obs = Math.min(1.5, Math.max(0.2, (this.received - this.firstBlockA) / span));
+    const r = (span * obs + this.priorWeightSec * this.priorRate) / (span + this.priorWeightSec);
+    return span >= this.minEvidenceSec ? r : Math.min(r, this.priorRate);
   }
 
-  blockSec() {
-    const ev = this.events;
-    if (ev.length < 2) return this.priorBlockSec;
-    let sum = 0;
-    for (let i = 1; i < ev.length; i++) sum += ev[i].a - ev[i - 1].a;
-    const n = ev.length - 1;
-    return (sum + 2 * this.priorBlockSec) / (n + 2);
-  }
+  // Las lecturas de red no marcan los límites de bloque del códec: se usa el tamaño previo
+  blockSec() { return this.priorBlockSec; }
 
   // Segundos de audio que deberían estar en el búfer para (re)arrancar en el instante t
   requiredBufferSec(t, playedSec = 0) {

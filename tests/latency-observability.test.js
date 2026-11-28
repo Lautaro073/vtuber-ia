@@ -572,9 +572,9 @@ test("40: corpus sintético es-AR completo (13 tipos) y benchmark reproducible (
   assert.equal(l1.historicalReplay.metadata.withoutCharsCount, 30);
   assert.equal(l1.historicalReplay.causalPhase2.aggregates.SGLang_PCM_adaptive_causal30.counts.measured, 30);
   assert.equal(l1.historicalReplay.causalPhase2.aggregates.SGLang_PCM_adaptive_causal30.counts.underrunCount, 0);
-  // R7 (interpolación lineal en N=30 par): WAV p50=8315 ms / PCM p50=6845 ms (equivalente al método histórico de índice redondeado de sim-buffer-policies.mjs: 8470 / 6950 ms)
+  // R7 (interpolación lineal en N=30 par): WAV p50=8315 ms / PCM p50=6825 ms (6845 antes de la velocidad por ventana de Fase 4B.1) (equivalente al método histórico de índice redondeado de sim-buffer-policies.mjs: 8470 / 6950 ms)
   assert.equal(l1.historicalReplay.causalPhase2.aggregates.SGLang_WAV_causal30.metrics.estimatedPlaybackStartRelMs.median, 8315);
-  assert.equal(l1.historicalReplay.causalPhase2.aggregates.SGLang_PCM_adaptive_causal30.metrics.estimatedPlaybackStartRelMs.median, 6845);
+  assert.equal(l1.historicalReplay.causalPhase2.aggregates.SGLang_PCM_adaptive_causal30.metrics.estimatedPlaybackStartRelMs.median, 6825);
   assert.equal(l1.historicalReplay.descriptiveAll40.aggregates.SGLang_PCM_adaptive_N40.counts.measured, 40);
   assert.ok(l1.historicalReplay.theoreticalOracle.aggregate.metrics.estimatedPlaybackStartRelMs.median > 0);
 
