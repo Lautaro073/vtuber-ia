@@ -870,3 +870,82 @@ test("navegador: tope de memoria por sesión", async () => {
   assert.deepEqual(out, [["error", "too_large"]]);
   delete globalThis.AudioWorkletNode;
 });
+
+// ─── D1 (Fase 4B.4): reinicio del servidor con la vista abierta ────────────────
+// Cada makeEngine() es un arranque nuevo de TTSEngine (y de su SglangStreamManager); la vista es la misma.
+test("D1: ids de stream únicos entre arranques (u32), contador dentro del proceso, frame binario intacto", () => {
+  const ranges = Array.from({ length: 6 }, () => {
+    const m = new SglangStreamManager({ outDir: join(tmp, "d1"), logger: null });
+    const ids = [1, 2, 3].map(() => m.create({ source: "live", text: "hola" }).id);
+    for (const id of ids) m.discard(m.get(`stream:${id}`), "test");
+    return ids;
+  });
+  for (const ids of ranges) {
+    assert.deepEqual(ids, [ids[0], ids[0] + 1, ids[0] + 2], "dentro del proceso: contador consecutivo");
+    assert.ok(ids.every(id => Number.isInteger(id) && id > 0 && id < 2 ** 32), "cabe en el u32 del frame");
+    assert.equal(decodeFrame(encodeFrame(ids[2], 7, 0, pcm(4))).id, ids[2], "ida y vuelta por el frame binario");
+  }
+  const all = ranges.flat();
+  assert.equal(new Set(all).size, all.length, "varios reinicios: ningún id se repite (el 1.º tras reiniciar ya no es 1)");
+  // tope del u32: el contador vuelve a 1 en vez de producir un id que el frame no puede representar
+  const m = new SglangStreamManager({ outDir: join(tmp, "d1"), logger: null });
+  m.seq = 0xffffffff - 1;
+  const a = m.create({ source: "live", text: "x" }), b = m.create({ source: "live", text: "y" });
+  assert.equal(a.id, 0xffffffff); assert.equal(b.id, 1);
+  assert.equal(decodeFrame(encodeFrame(a.id, 0, 0, pcm(2))).id, 0xffffffff);
+  assert.notEqual(a.url, b.url, "sesiones activas del mismo proceso con ids distintos");
+  m.discard(a, "test"); m.discard(b, "test");
+});
+
+test("D1: Stop durante la reconexión — la vista se fue, el turno se libera sin fallback; con la vista nueva, Stop corta el stream nuevo", async () => {
+  const A = fakeWs();
+  const e = makeEngine({ clients: [A] });
+  gw.state.plan = { parts: [[0, pcm(2000)], [40, pcm(2000)]], end: "ok" };
+  const r = await e.tts.synth("Sonando cuando se corta la vista", { source: "live", returnMeta: true });
+  await e.tts.play(r.url, "Sonando cuando se corta la vista");
+  // la vista se desconecta (reinicio de la página o de la red) antes de mandar tts_done
+  A.readyState = 3; e.clients = [];
+  e.tts.streamClientGone(A);
+  assert.equal(e.released, 1, "sin vistas: el turno se libera (no espera el timeout)");
+  const enviadosA = A.sent.length;
+  e.tts.stop(); // Stop mientras no hay ninguna vista conectada
+  assert.equal(e.edge, 0, "Stop no dispara fallback");
+  assert.equal(A.sent.length, enviadosA, "nada se envía a la vista desconectada");
+  // la vista vuelve (nuevo socket) y llega otra respuesta: Stop la corta en esa vista
+  const B = fakeWs();
+  e.clients = [B];
+  gw.state.plan = { parts: [[0, pcm(2000)], [400, pcm(2000)]], end: "ok" };
+  const r2 = await e.tts.synth("Respuesta tras la reconexión", { source: "live", returnMeta: true });
+  await e.tts.play(r2.url, "Respuesta tras la reconexión");
+  const id2 = json(B).find(m => m.type === "tts_stream_start").id;
+  e.tts.stop();
+  assert.ok(json(B).some(m => m.type === "tts_stream_cancel" && m.id === id2), "Stop sigue funcionando después de reconectar");
+  assert.equal(e.tts.onTtsDone(B, r.url), "ignored", "ACK de la sesión anterior: ignorado");
+  assert.equal(e.edge, 0);
+  await until(() => e.tts.sglang._active.size === 0);
+});
+
+test("D1: tras reiniciar, la 1.ª respuesta PCM llega con id nuevo; ACK, stats y cancelaciones del arranque anterior no tocan el turno nuevo", async () => {
+  const vista = fakeWs();
+  const viejo = makeEngine({ clients: [vista] });
+  const urlViejo = await playToEnd(viejo, "Antes del reinicio");
+  const idViejo = Number(urlViejo.slice(7));
+  assert.equal(viejo.tts.onTtsDone(vista, urlViejo), "complete", "reproducción normal antes de reiniciar");
+  // reinicio: proceso nuevo, la misma vista (no recargada) sigue conectada
+  vista.sent = [];
+  const nuevo = makeEngine({ clients: [vista] });
+  const urlNuevo = await playToEnd(nuevo, "Primera respuesta tras el reinicio");
+  const start = json(vista).find(m => m.type === "tts_stream_start");
+  assert.notEqual(start.id, idViejo, "el id del arranque nuevo no choca con el que la vista ya vio");
+  assert.ok(frames(vista).every(f => f.id === start.id));
+  // ACK tardío del arranque anterior: ignorado, el turno nuevo sigue tomado
+  assert.equal(nuevo.tts.onTtsDone(vista, urlViejo), "ignored");
+  assert.equal(nuevo.released, 0);
+  // estadísticas tardías del stream viejo: no se mezclan con las del nuevo
+  assert.equal(nuevo.tts.streams.recordClientStats({ id: idViejo, stats: { audibleStartMs: 1, result: "done" } }), false);
+  assert.equal(nuevo.tts.streams.recordClientStats({ id: start.id, stats: { audibleStartMs: 900, result: "done" } }), true);
+  assert.equal(nuevo.tts.onTtsDone(vista, urlNuevo), "complete", "el ACK correcto cierra el turno nuevo");
+  assert.equal(nuevo.released, 1);
+  assert.equal(nuevo.tts.streams.lastStats.server.id, start.id, "telemetría correlacionada con el turno posterior al reinicio");
+  assert.equal(nuevo.tts.streams.streams.size, 0, "sin sesiones abandonadas");
+});

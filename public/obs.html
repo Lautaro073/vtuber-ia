@@ -385,7 +385,10 @@
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => { if (FORCE_3D) notify3d(); sendCaps(); };
     ws.onmessage = onWsMessage;
-    ws.onclose = () => setTimeout(connectWS, 2000);
+    // Al cortarse el WebSocket el servidor ya dio por terminadas las sesiones PCM de esta vista (mismo proceso: libera el
+    // turno; reinicio: no existen): si siguieran sonando, un Stop no podría cortarlas y la respuesta nueva esperaría detrás.
+    // Se cancelan todas, incluso las que ya tenían el audio completo. El historial de ids vistos se conserva.
+    ws.onclose = () => { _sp?.sessions.forEach(s => s.cancel('disconnected')); setTimeout(connectWS, 2000); };
   }
   connectWS();
 
