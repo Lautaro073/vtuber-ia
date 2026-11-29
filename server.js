@@ -2071,7 +2071,7 @@ class StreamChatManager {
         console.log(`📊 [${p.trace.id}] ${p.trace.effectiveModel} (${p.trace.profile}${p.trace.techPriority ? ", tech" : ""}${p.trace.fallbackUsed ? ", fallback" : ""}) rag=${p.trace.ragCount} prompt=${p.trace.promptChars}c queue=${p.trace.queueMs || 0}ms ${p.trace.latencyMs}ms`);
       }
       console.log(`🗣  NYRA: ${p.filtered.slice(0, 200)}`);
-      logTranscript({ who: "NYRA", to: username, platform, text: p.filtered, meta: p.trace || undefined });
+      logTranscript({ who: "NYRA", to: username, platform, text: p.filtered, ...(p.gesture ? { gesture: p.gesture } : {}), meta: p.trace || undefined });
       if (opts.topic) this._topics = [...(this._topics || []), p.filtered.slice(0, 90)].slice(-8);
       if (opts.goalPts) live.markTold(opts.goalPts, p.filtered);
       // Al registro común recién cuando se dice: lo preparado que no sonó no existe para ninguna de las dos IA
