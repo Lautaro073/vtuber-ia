@@ -426,6 +426,34 @@ test("24/25: Discord y vistas sin soporte usan WAV; sin vistas compatibles al ll
   assert.equal(gw.state.speechCalls, 1, "no se sintetizó de nuevo");
 });
 
+test("panel: escucha el PCM igual que el WAV, pero no decide el modo ni confirma el fin del turno", async () => {
+  // con una vista de OBS: el panel recibe el mismo stream; su tts_done o su desconexión no liberan el turno
+  const panel = fakeWs({ isPanel: true });
+  const view = fakeWs();
+  const e = makeEngine({ clients: [panel, view] });
+  gw.state.plan = { parts: [[0, pcm(2000)], [30, pcm(2000)]], end: "ok" };
+  const r = await e.tts.synth("Hola panel", { source: "live", returnMeta: true });
+  await e.tts.play(r.url, "Hola panel");
+  await until(() => json(panel).some(m => m.type === "tts_stream_end"));
+  assert.equal(json(panel)[0].type, "tts_stream_start");
+  assert.equal(frames(panel).reduce((n, f) => n + f.pcm.length / 2, 0), 4000, "el panel recibe todo el PCM");
+  assert.deepEqual(frames(panel).map(f => f.seq), frames(view).map(f => f.seq));
+  const st = e.tts.streams.get(r.url);
+  assert.equal(st.m.participants, 1); assert.equal(st.m.audibleParticipants, 1);
+  assert.equal(e.tts.onTtsDone(panel, r.url), "ignored", "el panel no confirma el fin");
+  e.tts.streamClientGone(panel);
+  assert.equal(e.released, 0, "si se va el panel, el turno sigue");
+  assert.equal(e.tts.onTtsDone(view, r.url), "complete");
+  assert.equal(e.released, 1);
+  assert.deepEqual(e.plays, [], "sin tts_play duplicado");
+
+  // solo el panel (OBS cerrado): como antes, WAV desde el principio (lo reproduce el tts_play del panel)
+  const only = makeEngine({ clients: [fakeWs({ isPanel: true })] });
+  gw.state.plan = { parts: [[0, pcm(1000)]], end: "ok" };
+  const w = await only.tts.synth("Solo panel", { source: "live", returnMeta: true });
+  assert.match(w.url, /\.wav$/);
+});
+
 test("SHARE_TTS_ENGINE=0 + DISCORD_TTS_ENGINE=edge: Discord no toca SGLang aunque el directo use streaming", async () => {
   const e = makeEngine({ share: false });
   gw.state.speechCalls = 0;

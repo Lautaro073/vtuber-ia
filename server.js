@@ -2979,7 +2979,7 @@ class TTSEngine {
     if (chosen === "sglang") {
       // PCM progresivo solo para el directo (Discord sigue con WAV) y solo si hay una vista que lo soporte
       const wantStream = this.sglang.config.playbackMode === "stream" && source === "live";
-      const useStream = wantStream && this.streams.capableClients().length > 0;
+      const useStream = wantStream && this.streams.capableViews().length > 0;
       if (wantStream && !useStream) console.log("🎧 SGLang stream: ninguna vista compatible conectada — se usa WAV");
       try {
         const { url } = await (useStream ? this.sglangStreamJob(clean, { emotion, mood, source, expiresAt, rank, turnId }) : this.sglangJob(clean, { emotion, mood, source, expiresAt, rank, turnId }));

@@ -981,11 +981,30 @@
   }
 
   // ─ WebSocket ─
+  // PCM progresivo (SGLang): mismo reproductor y política E que /obs. Solo se anuncia cuando el audio puede sonar
+  // (Edge exige un clic en la página para arrancar el AudioContext); hasta entonces el servidor manda WAV como siempre
+  let _sp = null;
+  function sendTtsCaps() {
+    if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'tts_caps', v: 1, stream: !!_sp?.running }));
+  }
+  import('/tts-stream/stream-player.js').then(async ({ StreamPlayer }) => {
+    if (!StreamPlayer.supported()) return;
+    _sp = await new StreamPlayer().init();
+    _sp.ctx.onstatechange = sendTtsCaps;
+    const unlock = () => _sp.resume();
+    addEventListener('pointerdown', unlock);
+    addEventListener('keydown', unlock);
+    unlock();
+    sendTtsCaps();
+  }).catch(e => console.warn('Panel: PCM progresivo no disponible, sigo con WAV:', e));
+
   function connectWS() {
     const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     ws = new WebSocket(`${wsProto}//${location.host}/?key=${encodeURIComponent(panelKey())}`);
+    ws.binaryType = 'arraybuffer'; // PCM progresivo de SGLang
 
     ws.onopen = () => {
+      sendTtsCaps();
       if (document.getElementById('screenPlayer').value.trim()) sendScreenPlayer(); // el server se reinició: no sabe quién juega
       if (!window._panelLocked) { // sin contraseña, mantener visible el aviso de candado
         document.getElementById('ollamaDot').style.cssText = 'background:#00f5ff;box-shadow:0 0 8px #00f5ff;width:7px;height:7px;border-radius:50%';
@@ -1000,6 +1019,7 @@
     };
 
     ws.onclose = () => {
+      _sp?.sessions.forEach(s => s.cancel('disconnected'));
       if (ws._pingInterval) clearInterval(ws._pingInterval);
       document.getElementById('ollamaDot').style.background = '#ff4444';
       document.getElementById('ollamaStatus').textContent = 'Desconectado · reconectando…';
@@ -1007,6 +1027,7 @@
     };
 
     ws.onmessage = (e) => {
+      if (e.data instanceof ArrayBuffer) { _sp?.onBinary(e.data); return; }
       const data = JSON.parse(e.data);
 
       if (data.type === 'live_state') renderLive(data);
@@ -1083,6 +1104,11 @@
       if (data.type === 'tts_play' && !data.mute) {
         new Audio(data.url).play().catch(e => console.warn('TTS panel:', e));
       }
+      // PCM progresivo: el panel lo escucha igual que el WAV, sin avisar el fin (eso lo confirman las vistas de OBS)
+      if (data.type === 'tts_stream_start' && _sp && !data.mute && !_sp.sessions.has(data.id)) _sp.createSession(data, {}).begin();
+      if (data.type === 'tts_stream_end') _sp?.sessions.get(data.id)?.end(data.totalSamples, data.partial);
+      if (data.type === 'tts_stream_segment') _sp?.sessions.get(data.id)?.setSegment(data.boundarySamples, data.gapSec, data.ageMs || 0);
+      if (data.type === 'tts_stream_cancel') _sp?.sessions.get(data.id)?.cancel('server');
 
       if (data.type === 'tts_engine') {
         const sel = document.getElementById('ttsEngineSelect');
