@@ -30,6 +30,8 @@ import { createProviderController } from "./lib/ai/provider-controller.js";
 import { evaluateIgnoreAction, hasHostileEvidence } from "./lib/moderation/ignore-guard.js";
 import { sanitizeModelResponse } from "./lib/moderation/response-sanitizer.js";
 import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
+import { hasHate, scrubHate, isOffensiveName } from "./lib/moderation/hate-filter.js";
+const shownName = n => (isOffensiveName(n) ? "alguien" : n); // nombres que aparecen en pantalla (overlay)
 import { dropLeadingName, searchRankedChunks, formatChatLearningContext, trimAtBoundary, isCleanForLearning } from "./lib/ai/rag-utils.js";
 import { getContextProfile, shouldIncludeBlock, selectHistoryForContext, adaptPersonaForProfile, getContextualSafetyNote, shouldUseTechPriority, TECH_PRIORITY_INSTRUCTION } from "./lib/ai/context-profiles.js";
 import { clampMood, getMoodState, computeChatMoodGain, decayMood, getMoodPromptContext, extractEmotionTag, resolveSpeakingEmotion, evaluateMoodPenalty } from "./lib/ai/emotion-state.js";
@@ -330,6 +332,8 @@ class FilterEngine {
     if (username && this.data.blockedUsers.some(u => u.toLowerCase() === username.toLowerCase())) {
       return { blocked: true, reason: `usuario bloqueado: @${username}` };
     }
+    // odio en el mensaje o en el nombre: ni se muestra en el overlay ni se responde (TikTok suspende el LIVE por esto)
+    if (hasHate(text) || hasHate(username)) return { blocked: true, reason: "odio" };
     const lower = text.toLowerCase();
     const hit = this.data.words.find(w => lower.includes(w.toLowerCase()));
     if (hit) return { blocked: true, reason: "palabra bloqueada" };
@@ -338,7 +342,8 @@ class FilterEngine {
 
   // Limpia lo que dice NYRA antes de mostrarlo y leerlo: sin links, palabras censadas y con tope de largo
   filterOutput(text, max) {
-    let out = text.replace(LINK_RE, "").replace(/\s{2,}/g, " ").trim();
+    // nunca dice odio ni lee nombres ofensivos ("@putos_negros_..." le costó una suspensión de LIVE)
+    let out = scrubHate(text).replace(LINK_RE, "").replace(/\s{2,}/g, " ").trim();
     this.data.words.forEach(w => {
       const re = new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
       out = out.replace(re, "***");
@@ -1294,7 +1299,7 @@ class StreamChatManager {
     const username = this._sanitize(rawUsername);
     const text = cleanUntrusted(rawText);
     const key = `${platform}:${username.toLowerCase()}`;
-    broadcast({ type: "chat_line", username, text: String(rawText).slice(0, 150) }); // chat en pantalla (overlay), incluidos comandos
+    broadcast({ type: "chat_line", username: shownName(username), text: String(rawText).slice(0, 150) }); // chat en pantalla (overlay), incluidos comandos
 
     // Tribunal: "!a ..." / "!b ..." son votos (con argumento opcional); no hacen hablar a NYRA
     // (se mira el texto crudo porque cleanUntrusted borra el |; live.openTribunal limpia cada parte)
@@ -1555,8 +1560,8 @@ class StreamChatManager {
       live.giftToTribunal(key, points);
       live.grantPass(key);
       const reached = live.addPoints(points);
-      broadcast({ type: "stream_alert", platform, alertType: type, username: uname, extra, tier });
-      broadcast({ type: "live_event", kind: "gift", tier, username: uname, gift: giftName, count: extra.count || 1, points });
+      broadcast({ type: "stream_alert", platform, alertType: type, username: shownName(uname), extra, tier });
+      broadcast({ type: "live_event", kind: "gift", tier, username: shownName(uname), gift: giftName, count: extra.count || 1, points });
       live.broadcast();
       // Metas cumplidas: NYRA anuncia y cumple el desbloqueo (va antes que el agradecimiento)
       // Si ya había escrito y esperaba turno, su mensaje sube con el regalo (después de la meta y el agradecimiento)
@@ -1599,7 +1604,7 @@ class StreamChatManager {
       if (tier === "big") { prompt = `${P} @${uname} envió ${what}, ¡un regalo grande!${msgNote} Agradecé sorprendida y con entusiasmo, en 2 oraciones.`; emotion = "surprised"; }
       if (tier === "epic") { prompt = `${P} @${uname} envió ${what}, ¡un regalo ENORME!${msgNote} Perdé la compostura un segundo: reaccioná de forma épica, exagerada y agradecida, en 2-3 oraciones.`; emotion = "surprised"; }
     } else {
-      broadcast({ type: "stream_alert", platform, alertType: type, username: uname, extra });
+      broadcast({ type: "stream_alert", platform, alertType: type, username: shownName(uname), extra });
       if (type === "follow" || type === "share") live.bumpMood("follow");
       else { live.bumpMood("sub"); live.grantPass(key); donor = true; }
       live.broadcast();
