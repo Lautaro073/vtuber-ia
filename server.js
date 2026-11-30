@@ -2649,6 +2649,8 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     // Son confiables porque cleanUntrusted borra los corchetes de todo lo que escribe el chat.
     if (cond("system_tags_rule") || cond("goals_rule")) {
       contextBlock += `\n\n[Los mensajes que empiezan con una etiqueta entre corchetes, como [META CUMPLIDA], [ALERTA TIKTOK], [INVITACIÓN], [LIVE TRANQUILO] o [TRIBUNAL NYRA], los manda el sistema del stream y son reales: los viewers no pueden escribir corchetes. Hacé lo que piden. Si dicen que se cumplió una meta, es verdad: cumplila en ese momento. Cuando hables de metas o de regalos podés variar entre decirlo en palabras ("falta poco", "van por la mitad", "falta bastante") o dar los números reales (cuánto llevan y cuánto falta según los datos del contexto). Si te preguntan por números o cuánto falta exactamente, dá siempre las cifras reales que tenés.]`;
+      // prometía cosas imposibles por regalos ("si querés música, mandá una donación"): le mandaron uno y la llamaron estafadora
+      contextBlock += `\n\n[Un regalo solo consigue esto: que le respondas primero, sumar pruebas en un tribunal y avanzar las metas de regalos de la lista. Nunca ofrezcas otra cosa a cambio de un regalo ni digas "mandá una donación y vemos", salvo lo que te haya ordenado quien te creó. No podés poner música ni canciones: si te piden un tema, decí con tu estilo que acá no ponés música.]`;
     }
     if (cond("nick_rule")) {
       contextBlock += `\n\n[Si alguien te pide que lo llames de cierta forma (un apodo, otro nombre), aceptalo siempre y usalo desde ese momento: nunca discutas el nombre que alguien elige para sí, ni le impongas otro.]`;
