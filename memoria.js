@@ -146,6 +146,7 @@ const normalizeGesture = raw =>
 const SIX_SEVEN_WORDS_RE = /\b(?:six|si[ck]s?|sis|seis)\s*[-/]?\s*(?:sevens?|sietes?|7)\b|\b6\s*[-/]?\s*(?:sevens?|sietes?)\b|\b(?:seis|6)\s+y\s+(?:siete|7)\b/;
 const SIX_SEVEN_DIGITS_RE = /(?<![a-z0-9/]|(?:\d[.,]))(?:6(?:\s*[-/]\s*|,\s+|\s+)7|67)(?![a-z0-9/%]|(?:[.,]\d))/;
 const SIX_SEVEN_NEG_RE = /\b(?:no\s+(?:me\s+|lo\s+)?hagas|no\s+lo\s+hagas|deja\s+de\s+hacer|para\s+de\s+hacer|no\s+quiero\s+que\s+hagas)\b/;
+const SIX_SEVEN_NUM_RE = /\b(?:con\s+(?:los\s+)?numeros?|numeros?|variante(?:\s+con\s+(?:los\s+)?numeros?)?)\b/;
 const SIX_SEVEN_UNIT_RE = /^\s*(?:de\s+)?(?:ping|ms|fps|bits?|puntos?|diamantes?|kicks?|anos|pesos|dolares|euros|kills?|muertes|min|minutos?|segundos?|horas?)\b/;
 
 // Reconoce pedidos de "six seven" / "6 7" y variantes en texto libre (chat, voz, cheers) sin confundir stats como "67 de ping"
@@ -164,12 +165,13 @@ export const GESTURES = {
   irse_enojada: /enoj|irse|irte|me voy|se va|andar|andate|vete|darse vuelta|salir(?:se)?\s+(?:de\s+(?:la\s+)?pantalla|del\s+cuadro|de\s+aca)/,
   tomar_te: /\bte\b|taza/,
   festejar: /festej|celebr|brazos arriba/,
+  six_seven_numeros: new RegExp(`(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes).*${SIX_SEVEN_NUM_RE.source}|${SIX_SEVEN_NUM_RE.source}.*(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source})`),
   six_seven: new RegExp(`${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes`),
   saludar: /salud|mano/,
   asentir: /asent|\bsi\b/,
   negar: /neg|\bno\b/,
 };
-const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*)/g;
+const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|(?:los\s+)?numeros?\b)/g;
 export function pickGesture(raw) {
   const t = normalizeGesture(raw);
   if (!t) return null;
@@ -220,7 +222,10 @@ const CREATOR_GESTURE_RULES = [
 
 // Detecta pedidos explícitos del streamer para gestos 3D (con guardas contra negaciones y preguntas casuales)
 export function pickCreatorGesture(raw) {
-  if (hasSixSeven(raw)) return "six_seven";
+  if (hasSixSeven(raw)) {
+    const cleaned = normalizeGesture(raw).replace(GESTURE_NEG_RE, " ");
+    return SIX_SEVEN_NUM_RE.test(cleaned) ? "six_seven_numeros" : "six_seven";
+  }
   const t = normalizeGesture(raw);
   if (!t) return null;
   for (const [name, allowRe, blockRe] of CREATOR_GESTURE_RULES) {

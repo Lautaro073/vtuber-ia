@@ -269,6 +269,10 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
     `≥ ~0.95` (coordenadas de Blender). Fuera de eso se cortan en pantalla.
   - Para probar una rama o worktree, corré el `copia_prueba.sh` de esa worktree: el script toma como raíz su propia carpeta,
     así que copia esa rama (no hace falta copiar archivos a mano).
+- **Variante `six_seven_numeros` en el visor (dic 2026)**: los números `6` y `7` flotantes con destellos van como capa 3D
+  en `vrm.js` (`createSixSevenFx` con `CanvasTexture` + `THREE.Sprite` agregados directo a `scene` en espacio mundo, ya que
+  `VRMUtils.rotateVRM0` gira `vrm.scene` 180° en `Y`), sincronizados con `head` y `rightHand`/`leftHand` reutilizando
+  `six_seven.vrma` sin tocar el gesto base; `sideX = ±0.232` despeja puntas de pelo y bordes de `1015×1275` incluso en 3/4.
 - **Cruzar brazos y pensativa en Blender (nov 2026)** (`cruzar_brazos.vrma`, `pensativa.vrma`):
   - **Pliegues del buzo en hombros (`Tops_01_CLOTH`)**: adelantar demasiado la clavícula (`clav_fwd > 0`) junto con codos muy cerrados pincha la malla y genera picos en hombros; validar hombros y axilas en grilla.
   - **`cloth_collision.py` y `pensativa`**: usar `include_face=True` (aislando y cerrando `Face_00_SKIN`, pues `Face` completo tiene bordes abiertos) en gestos faciales. Aun así, contrastar tela-contra-tela, cuello del buzo y paridad radial con renders reales.
