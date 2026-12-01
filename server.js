@@ -760,7 +760,12 @@ function goalStrength(g) {
   return base + ` La opinión polémica que vas a dar es esta, que ya es tuya (sobre ${topic}): «${rest.join(":").trim()}». Decila con tus palabras sin suavizarla, defendela con un argumento y cerrá provocando ("cambienme de opinión"). No te burles de nadie por identidad, origen, orientación, cuerpo o salud.`;
 }
 const goalPrompt = g => `[META CUMPLIDA] Con sus regalos de TikTok el chat desbloqueó: "${g.reward}". YA ESTÁ PAGADO: cumplilo de verdad AHORA, en esta misma respuesta, sin postergarlo, sin dejar intriga y sin pedir más regalos. Una oración corta de festejo y después cumplilo completo y concreto (si es contar algo tuyo, inventalo con detalles específicos y coherentes con tu personaje, nada de vaguedades).${goalStrength(g)} Entre 3 y 5 oraciones.`;
-const goalGesture = reward => hasSixSeven(reward) ? "six_seven" : undefined;
+const goalGesture = reward => {
+  if (!hasSixSeven(reward)) return undefined;
+  return /\b(?:con\s+(?:los\s+)?n[uú]meros?|n[uú]meros?|variante(?:\s+con\s+(?:los\s+)?n[uú]meros?)?)\b/i.test(String(reward || "").replace(/\bsin\s+(?:los\s+)?n[uú]meros?\b/gi, ""))
+    ? "six_seven_numeros"
+    : "six_seven";
+};
 const hasWordsOrGesture = text => (String(text || "").match(/\p{L}/gu) || []).length >= 2 || hasSixSeven(text);
 const hasPendingSixSevenGoal = () => live.goals.some(g => g.points > live.progress && hasSixSeven(g.reward));
 const cleanCheerText = raw => cleanUntrusted(String(raw || "").replace(/\b[a-z]*cheer[a-z]*\d+\b/gi, ""), 160);
@@ -793,6 +798,7 @@ const ANIM_RE = /\[\s*ANIMACI[OÓ]N\s*:\s*([^\]]{2,80})\]/gi;
 const GESTURE_RE = /\[\s*GESTO\s*:\s*([^\]]{2,60})\]/gi;
 const GESTURE_HINT = {
   six_seven: 'el meme "six seven" balanceando las manos',
+  six_seven_numeros: 'el meme "six seven" balanceando las manos con los números 6 y 7 flotando',
   irse_enojada: "te das vuelta enojada, salís de la pantalla y volvés",
   festejar: "festejás levantando los brazos",
   tomar_te: "tomás un sorbo de tu taza de té",
@@ -1067,6 +1073,12 @@ function nextUp(queue, now, voiceStreak) {
 }
 
 class StreamChatManager {
+  _isSixSeven(g) { return g === "six_seven" || g === "six_seven_numeros"; }
+  _pickSixSeven(raw) {
+    return /\b(?:con\s+(?:los\s+)?n[uú]meros?|n[uú]meros?|variante(?:\s+con\s+(?:los\s+)?n[uú]meros?)?)\b/i.test(String(raw || "").replace(/\bsin\s+(?:los\s+)?n[uú]meros?\b/gi, ""))
+      ? "six_seven_numeros"
+      : "six_seven";
+  }
   constructor() {
     // Map: platform -> { client, channel, connected }
     this.connections = new Map();
@@ -1614,7 +1626,7 @@ class StreamChatManager {
         if (said) {
           this.queue.push(...this.queue.splice(this.queue.indexOf(said), 1));
           said.rank = PRI.gift; said.holdUntil = 0; said.opts.donor = true;
-          if (said.ready && !said.ready.gesture && !locked && hasSixSeven(said.text)) said.ready.gesture = "six_seven";
+          if (said.ready && !said.ready.gesture && !locked && hasSixSeven(said.text)) said.ready.gesture = this._pickSixSeven(said.text);
           return this._pump();
         }
         const def = this._deferred?.get(key);
@@ -1627,8 +1639,8 @@ class StreamChatManager {
       for (const g of reached) announceGoal(g, platform);
       const cheerText = type === "cheer" ? cleanCheerText(extra.message) : "";
       const giftReq = type === "cheer"
-        ? (cheerRequestsSixSeven(extra.message) ? "six_seven" : null)
-        : (hasSixSeven(giftName) && !hasPendingSixSevenGoal() ? "six_seven" : null);
+        ? (cheerRequestsSixSeven(extra.message) ? this._pickSixSeven(extra.message) : null)
+        : (hasSixSeven(giftName) && !hasPendingSixSevenGoal() ? this._pickSixSeven(giftName) : null);
       if (tier === "small") {
         if (giftReq) {
           this._enqueue(uname, `@${uname} mandó ${type === "cheer" ? `${extra.bits} bits` : `"${giftName}"`} pidiendo el six seven... ahí va.`,
@@ -1888,10 +1900,10 @@ class StreamChatManager {
       const fromCreator = opts.streamer || (TRUSTED_SOURCES.has(platform) && !!opts.said);
       const sixSevenLocked = !fromCreator && hasPendingSixSevenGoal();
       const reqSource = fromCreator ? (opts.said ?? text) : (opts.donor && !opts.rawPrompt ? text : "");
-      const requestedGesture = !opts.gesture ? (fromCreator ? pickCreatorGesture(reqSource) : (!sixSevenLocked && hasSixSeven(reqSource) ? "six_seven" : null)) : null;
+      const requestedGesture = !opts.gesture ? (fromCreator ? pickCreatorGesture(reqSource) : (!sixSevenLocked && hasSixSeven(reqSource) ? this._pickSixSeven(reqSource) : null)) : null;
       const activeGesture = opts.gesture || requestedGesture;
       const gestureNote = activeGesture
-        ? `\n[GESTO EN PANTALLA: Ya estás haciendo la animación "${activeGesture}"${GESTURE_HINT[activeGesture] ? ` (${GESTURE_HINT[activeGesture]})` : ""} en pantalla cumpliendo el pedido.${activeGesture === "six_seven" ? ' Cuando lo nombres al hablar decí SIEMPRE "six seven" en inglés, nunca "seis siete" ni con números.' : ""} Seguí tu estilo sin decir que no podés moverte ni narrar la acción entre asteriscos.]`
+        ? `\n[GESTO EN PANTALLA: Ya estás haciendo la animación "${activeGesture}"${GESTURE_HINT[activeGesture] ? ` (${GESTURE_HINT[activeGesture]})` : ""} en pantalla cumpliendo el pedido.${this._isSixSeven(activeGesture) ? ' Cuando lo nombres al hablar decí SIEMPRE "six seven" en inglés, nunca "seis siete" ni con números.' : ""} Seguí tu estilo sin decir que no podés moverte ni narrar la acción entre asteriscos.]`
         : "";
       const ttsSourceEarly = (rank === PRI.call || rank === PRI.look) && discord.on ? "discord" : "live";
       const expiresAtEarly = rank === PRI.look ? at + LOOK_TTL_MS : null;
@@ -1905,7 +1917,7 @@ class StreamChatManager {
         if (!/\p{L}/u.test(s)) return null;
         if (!opts.rawPrompt && !GREETING_RE.test(text)) s = s.replace(LEADING_GREETING_RE, "").replace(/^\p{Ll}/u, c => c.toUpperCase());
         let candidate = prefixed ? `${nick || "@" + username}, ${this._dropName(s, nick || username).replace(/^\p{Lu}(?=\p{Ll})/u, c => c.toLowerCase())}` : s;
-        if (activeGesture === "six_seven") candidate = normalizeSixSevenSpeech(candidate);
+        if (this._isSixSeven(activeGesture)) candidate = normalizeSixSevenSpeech(candidate);
         const segFiltered = filters.filterOutput(ai._stripContextLeaks(candidate), opts.maxChars);
         if (!segFiltered) return null;
         const segEmotion = resolveSpeakingEmotion({ explicitEmotion: opts.emotion || extractedSeg.emotion, text: segFiltered, mood: moodAtPrep });
@@ -2033,7 +2045,7 @@ class StreamChatManager {
           // La IA arranca con "Buenas tardes" aunque no la saluden (pese a la regla): se saca si el viewer no saludó
           if (!opts.rawPrompt && !GREETING_RE.test(text)) body = body.replace(LEADING_GREETING_RE, "").replace(/^\p{Ll}/u, c => c.toUpperCase());
           fullText = prefixed ? `${nick || "@" + username}, ${this._dropName(body, nick || username).replace(/^\p{Lu}(?=\p{Ll})/u, c => c.toLowerCase())}` : body;
-          if (gesture === "six_seven") fullText = normalizeSixSevenSpeech(fullText);
+          if (this._isSixSeven(gesture)) fullText = normalizeSixSevenSpeech(fullText);
           responseValidationMs = performance.now() - tRespVal0;
         }
         const tFilt0 = performance.now();
@@ -2707,7 +2719,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     }
     if (cond("gestures_3d")) {
       contextBlock += has3dAvatar()
-        ? `\n\n[Ahora tenés cuerpo 3D en pantalla y podés hacer estos gestos: ${Object.keys(GESTURES).join(", ")} (despedir = saludás con la mano para decir chau cuando alguien avisa que se va del live; irse_enojada = te das vuelta, salís de la pantalla y volvés; cruzar_brazos = te cruzás de brazos con actitud; pensativa = apoyás la mano en el mentón en pose pensativa; tomar_te = tomás un sorbo de tu taza de té: usalo cuando hablás de tu té o de tomar algo; six_seven = gesto del meme "six seven" balanceando las dos manos con las palmas hacia arriba, cuando lo nombres al hablar decí siempre "six seven" en inglés, nunca "seis siete"). Si te piden algo de esa lista, o uno encaja con lo que decís, terminá con [GESTO: nombre]: así lo hacés de verdad en pantalla. Uno por respuesta y no en todas, solo cuando suma. Decí siempre algo además de la marca, y no narres la acción en el texto (nada de *se da vuelta*): la marca ya la hace. Si harías algo con el cuerpo que no está en la lista (bailar, aplaudir...), terminá con [ANIMACIÓN: qué harías, en 2 a 5 palabras]: sirve para saber qué animaciones hacerte. Ninguna marca se lee en voz alta.]`
+        ? `\n\n[Ahora tenés cuerpo 3D en pantalla y podés hacer estos gestos: ${Object.keys(GESTURES).join(", ")} (despedir = saludás con la mano para decir chau cuando alguien avisa que se va del live; irse_enojada = te das vuelta, salís de la pantalla y volvés; cruzar_brazos = te cruzás de brazos con actitud; pensativa = apoyás la mano en el mentón en pose pensativa; tomar_te = tomás un sorbo de tu taza de té: usalo cuando hablás de tu té o de tomar algo; six_seven = gesto del meme "six seven" balanceando las dos manos con las palmas hacia arriba, six_seven_numeros = igual con los números 6 y 7 flotando, cuando lo nombres al hablar decí siempre "six seven" en inglés, nunca "seis siete"). Si te piden algo de esa lista, o uno encaja con lo que decís, terminá con [GESTO: nombre]: así lo hacés de verdad en pantalla. Uno por respuesta y no en todas, solo cuando suma. Decí siempre algo además de la marca, y no narres la acción en el texto (nada de *se da vuelta*): la marca ya la hace. Si harías algo con el cuerpo que no está en la lista (bailar, aplaudir...), terminá con [ANIMACIÓN: qué harías, en 2 a 5 palabras]: sirve para saber qué animaciones hacerte. Ninguna marca se lee en voz alta.]`
         : `\n\n[Todavía no tenés cuerpo animado. Si en tu respuesta harías algo con el cuerpo (un gesto, bailar, irte de la pantalla enojada y volver, tomar té, aplaudir...), terminá con [ANIMACIÓN: qué harías, en 2 a 5 palabras]. No se lee en voz alta: sirve para saber qué animaciones hacerte. No lo narres en el texto como si lo hubieras hecho.]`;
     } else if (has3dAvatar()) {
       contextBlock += `\n\n[Capacidades opcionales: si la charla da naturalmente para un gesto (${Object.keys(GESTURES).join(", ")}) podés cerrar con [GESTO: nombre], o si el viewer sugiere una idea para el stream con [SUGERENCIA: resumen].]`;

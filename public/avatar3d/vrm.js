@@ -18,6 +18,7 @@ const CLIPS = {
   despedir: { file: 'avatar3d/despedida.vrma', bones: ['rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', ...RIGHT_FINGERS, ...BODY] }, // más amplio: chau a quien se va
   tomar_te: { file: 'avatar3d/tomar_te.vrma', bones: ['rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', ...RIGHT_FINGERS, ...BODY] }, // la taza y su inclinación siguen en código (tilt)
   six_seven: { file: 'avatar3d/six_seven.vrma', bones: BOTH_ARMS },
+  six_seven_numeros: { file: 'avatar3d/six_seven.vrma', bones: BOTH_ARMS },
   cruzar_brazos: { file: 'avatar3d/cruzar_brazos.vrma', bones: BOTH_ARMS },
   pensativa: { file: 'avatar3d/pensativa.vrma', bones: BOTH_ARMS },
 };
@@ -123,6 +124,7 @@ const GESTURES = {
   },
 };
 GESTURES.despedir = GESTURES.saludar; // respaldo si no carga despedida.vrma
+GESTURES.six_seven_numeros = { ...GESTURES.six_seven, numbers: true }; // variante con números 6 y 7 flotando
 // Respaldo si no cargan cruzar_brazos.vrma / pensativa.vrma (huesos normalizados: x negativo adelanta el brazo)
 GESTURES.cruzar_brazos = {
   dur: 3.2, ownEase: true, pose: (p, rest) => {
@@ -181,6 +183,162 @@ function walkOff(p) {
   if (p < 4) return { turn: -Math.PI / 2, x: 1.2 }; // afuera: ya mira para volver
   if (p < 5.4) return { turn: -Math.PI / 2, x: (1 - smooth((p - 4) / 1.4)) * 1.2 };
   return { turn: -Math.PI / 2 * (1 - smooth((p - 5.4) / 0.6)), x: 0 };
+}
+
+function createSixSevenFx(scene) {
+  const makeTex = (size, draw) => {
+    const c = document.createElement('canvas');
+    c.width = c.height = size;
+    draw(c.getContext('2d'), size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  const digitTex = (text, rotRad) => makeTex(512, (ctx, s) => {
+    const mid = s / 2;
+    const halo = ctx.createRadialGradient(mid, mid, 24, mid, mid, 215);
+    halo.addColorStop(0, 'rgba(255, 75, 220, 0.55)');
+    halo.addColorStop(0.45, 'rgba(185, 55, 255, 0.22)');
+    halo.addColorStop(1, 'rgba(185, 55, 255, 0)');
+    ctx.fillStyle = halo;
+    ctx.fillRect(0, 0, s, s);
+
+    ctx.save();
+    ctx.translate(mid, mid + 10);
+    ctx.rotate(rotRad);
+    ctx.transform(1, 0, -0.18, 1, 0, 0);
+    ctx.font = '900 320px "Arial Black", "Impact", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+
+    ctx.shadowColor = 'rgba(255, 42, 200, 0.95)';
+    ctx.shadowBlur = 44;
+    ctx.strokeStyle = '#ff38c8';
+    ctx.lineWidth = 56;
+    ctx.strokeText(text, 0, 0);
+
+    ctx.shadowColor = 'rgba(255, 255, 255, 0.75)';
+    ctx.shadowBlur = 10;
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 28;
+    ctx.strokeText(text, 0, 0);
+
+    ctx.shadowBlur = 0;
+    const grad = ctx.createLinearGradient(0, -145, 0, 145);
+    grad.addColorStop(0, '#fff96b');
+    grad.addColorStop(0.55, '#ffda29');
+    grad.addColorStop(1, '#ff9800');
+    ctx.fillStyle = grad;
+    ctx.fillText(text, 0, 0);
+    ctx.restore();
+  });
+  const puffTex = makeTex(256, (ctx, s) => {
+    const mid = s / 2;
+    const g = ctx.createRadialGradient(mid, mid, 8, mid, mid, mid - 8);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+    g.addColorStop(0.45, 'rgba(225, 240, 255, 0.55)');
+    g.addColorStop(0.75, 'rgba(255, 165, 235, 0.18)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+  });
+  const sparkleTex = makeTex(128, (ctx, s) => {
+    const m = s / 2;
+    const g = ctx.createRadialGradient(m, m, 2, m, m, 36);
+    g.addColorStop(0, 'rgba(255, 255, 255, 1)');
+    g.addColorStop(0.45, 'rgba(255, 245, 175, 0.45)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, s, s);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(m, 8); ctx.quadraticCurveTo(m + 6, m - 6, s - 8, m);
+    ctx.quadraticCurveTo(m + 6, m + 6, m, s - 8);
+    ctx.quadraticCurveTo(m - 6, m + 6, 8, m);
+    ctx.quadraticCurveTo(m - 6, m - 6, m, 8);
+    ctx.fill();
+  });
+
+  const fxGroup = new THREE.Group();
+  fxGroup.visible = false;
+  scene.add(fxGroup);
+
+  const sparkleDirs = [[-0.85, 0.65], [0.85, 0.72], [-0.95, -0.35], [0.92, -0.42], [0.10, 0.96]];
+  const makeSprite = (map, renderOrder) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, opacity: 0, depthWrite: false }));
+    sp.renderOrder = renderOrder;
+    fxGroup.add(sp);
+    return sp;
+  };
+  const items = [
+    { digit: digitTex('6', -0.05), sideX: -0.232, lag: 0.00, slant: 0.04, handKey: 'right' },
+    { digit: digitTex('7', 0.04), sideX: 0.232, lag: 0.07, slant: -0.04, handKey: 'left' },
+  ].map(cfg => ({
+    ...cfg,
+    puff: makeSprite(puffTex, 10),
+    num: makeSprite(cfg.digit, 11),
+    sparks: sparkleDirs.map(([dx, dy], i) => ({ sp: makeSprite(sparkleTex, 12), dx, dy, phase: i * 1.25 })),
+  }));
+
+  const hPos = new THREE.Vector3(), rPos = new THREE.Vector3(), lPos = new THREE.Vector3();
+  return {
+    group: fxGroup,
+    update(active, p, dur, headBone, rHandBone, lHandBone) {
+      fxGroup.visible = !!active;
+      if (!active || !headBone) return;
+      headBone.getWorldPosition(hPos);
+      const hasR = !!rHandBone, hasL = !!lHandBone;
+      if (hasR) rHandBone.getWorldPosition(rPos);
+      if (hasL) lHandBone.getWorldPosition(lPos);
+      const restHandY = hPos.y - 0.30;
+
+      for (const it of items) {
+        const handPos = it.handKey === 'right' ? (hasR ? rPos : null) : (hasL ? lPos : null);
+        const lift = handPos ? Math.max(-0.11, Math.min(0.11, handPos.y - restHandY)) : Math.sin(p * 13 + it.lag * 20) * 0.06;
+        const xFollow = handPos ? Math.max(-0.018, Math.min(0.018, (handPos.x - (hPos.x + it.sideX)) * 0.14)) : 0;
+        const px = hPos.x + it.sideX + xFollow;
+        const py = hPos.y + 0.045 + lift * 0.44;
+        const pz = hPos.z + 0.025;
+
+        const tIn = Math.max(0, Math.min(1, (p - (0.04 + it.lag)) / 0.20));
+        const tOut = Math.max(0, Math.min(1, (dur - p - (0.08 - it.lag * 0.5)) / 0.32));
+        const sIn = tIn <= 0 ? 0 : tIn >= 1 ? 1 : (1 - Math.pow(1 - tIn, 3)) * (1 + 0.18 * Math.sin(tIn * Math.PI));
+        const sOut = smooth(tOut);
+        const digitAlpha = Math.min(1, tIn / 0.35) * sOut;
+        const numScale = 0.205 * Math.min(sIn, 1.18) * sOut * (1 + lift * 0.95);
+
+        it.num.visible = digitAlpha > 0.01;
+        it.num.position.set(px, py, pz);
+        it.num.scale.set(numScale, numScale, 1);
+        it.num.material.opacity = digitAlpha;
+        it.num.material.rotation = it.slant + lift * (it.handKey === 'right' ? -0.50 : 0.50);
+
+        const inPuff = tIn > 0 && tIn < 1 ? Math.sin(tIn * Math.PI) : 0;
+        const outPuff = tOut > 0 && tOut < 1 ? Math.sin(tOut * Math.PI) : 0;
+        const puffA = Math.max(inPuff, outPuff) * 0.85;
+        const puffProg = inPuff >= outPuff ? tIn : 1 - tOut;
+        const puffS = 0.16 + 0.22 * puffProg;
+        it.puff.visible = puffA > 0.01;
+        it.puff.position.set(px, py, pz - 0.01);
+        it.puff.scale.set(puffS, puffS, 1);
+        it.puff.material.opacity = puffA;
+
+        const burst = Math.max(inPuff, outPuff);
+        for (const { sp, dx, dy, phase } of it.sparks) {
+          const sa = burst > 0.02 ? Math.min(1, burst * 0.95) : 0;
+          const dist = 0.04 + 0.095 * puffProg;
+          const sc = (0.032 + 0.020 * Math.sin(p * 11 + phase)) * 1.15;
+          sp.visible = sa > 0.02;
+          sp.position.set(px + dx * dist, py + dy * dist, pz + 0.01);
+          sp.scale.set(sc, sc, 1);
+          sp.material.opacity = sa;
+          sp.material.rotation = p * 1.6 + phase;
+        }
+      }
+    },
+  };
 }
 
 export async function start(container, url, face, getState) {
@@ -272,6 +430,8 @@ export async function start(container, url, face, getState) {
   const UP = new THREE.Vector3(0, 1, 0);
   const HANDLE_OUT = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI / 2); // asa (-Z) hacia la mano, afuera a la derecha
   const handF = [raw('rightHand'), raw('rightIndexProximal'), raw('rightLittleProximal')].filter(Boolean);
+  const leftHandBone = raw('leftHand');
+  const sixSevenFx = createSixSevenFx(scene);
   // Encuadre de busto, como el sprite 2D
   vrm.update(0);
   const head = new THREE.Vector3();
@@ -407,6 +567,7 @@ export async function start(container, url, face, getState) {
       for (const b of pinch) { b.updateWorldMatrix(true, false); gripPos.add(b.getWorldPosition(pinchB)); }
       cup.position.copy(gripPos.divideScalar(pinch.length)).sub(HANDLE.clone().applyQuaternion(cupQ));
     }
+    sixSevenFx.update(!!g?.numbers, g?.fxT ? g.fxT(p) : p, g?.fxDur || g?.dur || 2.67, bone('head'), handF[0], leftHandBone);
     renderer.render(scene, camera);
   });
 
