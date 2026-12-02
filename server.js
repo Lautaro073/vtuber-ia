@@ -1245,7 +1245,7 @@ class StreamChatManager {
     const r = arena.accept(username);
     if (!r.ok) return false;
     const { a, b } = r;
-    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
+    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Las predicciones son gratis y solo suman puntos (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
     setTimeout(() => this._arenaResolveFight(a, b, platform), arena.config.predictSec * 1000).unref();
     return true;
   }
@@ -1256,7 +1256,7 @@ class StreamChatManager {
     arena.addPoints(res.winner, arena.config.winnerPvp);
     const right = arena.closePrediction(res.winner).length;
     console.log(`⚔ Arena: ${res.winner} le ganó a ${res.loser} (${right} acertaron)`);
-    this._arenaSay(`Relatá como comentarista deportiva la pelea de criaturas entre @${shownName(a)} y @${shownName(b)}. Ganó @${shownName(res.winner)}. Momentos: ${res.highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. 2-3 oraciones.`, platform);
+    this._arenaSay(`Relatá como comentarista deportiva la pelea de criaturas entre @${shownName(a)} y @${shownName(b)}. Ganó @${shownName(res.winner)}. Momentos: ${res.highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. Decí "predecir" o "predicción", nunca "apostar" ni "apuesta" (no hay apuestas). 2-3 oraciones.`, platform);
     setTimeout(() => arena.end(), 15000).unref(); // hasta que termina la animación del overlay no entra otra pelea
     this._arenaRoster(true);
   }
@@ -1271,7 +1271,7 @@ class StreamChatManager {
     }
     arena.active = { kind: "royale" };
     arena.openPrediction("royale", users);
-    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
+    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Las predicciones son gratis y solo suman puntos (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
     setTimeout(() => {
       // el server y el overlay corren la misma simulación con la misma semilla: lo que se ve es lo que pasó
       const parts = users.map(user => ({ user, creature: creatureFor(user) }));
@@ -1288,7 +1288,7 @@ class StreamChatManager {
         r.order.length && `la final fue @${r.winner} contra @${r.order.at(-1)}`,
         r.lastBlow && `golpe final de @${r.lastBlow}`,
       ].filter(Boolean);
-      setTimeout(() => this._arenaSay(`Relatá como comentarista deportiva el final del battle royale de criaturas. Ganó @${shownName(r.winner)}. Momentos: ${highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. 2-3 oraciones.`, platform), Math.max(0, duration - 4000)).unref(); // ~4s de latencia del modelo
+      setTimeout(() => this._arenaSay(`Relatá como comentarista deportiva el final del battle royale de criaturas. Ganó @${shownName(r.winner)}. Momentos: ${highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. Decí "predecir" o "predicción", nunca "apostar" ni "apuesta" (no hay apuestas). 2-3 oraciones.`, platform), Math.max(0, duration - 4000)).unref(); // ~4s de latencia del modelo
       setTimeout(() => { arena.addPoints(r.winner, arena.config.winnerRoyale); this._arenaRoster(true); }, duration).unref();
       setTimeout(() => arena.end(), duration + 8000).unref();
     }, arena.config.predictSec * 1000).unref();
