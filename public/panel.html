@@ -2660,7 +2660,7 @@
   }
 
   // ─ Animaciones 3D a mano (la lista viene del server: si se suma una, aparece sola) ─
-  const gestureLabel = g => ({ tomar_te: 'Tomar té', six_seven: 'Six seven', six_seven_numeros: 'Six seven (números)' })[g] || (g[0].toUpperCase() + g.slice(1)).replace(/_/g, ' ');
+  const gestureLabel = g => ({ tomar_te: 'Tomar té', six_seven: 'Six seven', six_seven_numeros: 'Six seven (números)', scuba_dance: 'Scuba Dance' })[g] || (g[0].toUpperCase() + g.slice(1)).replace(/_/g, ' ');
   async function loadGestures() {
     try {
       const r = await fetch('/api/gestures').then(r => r.json());

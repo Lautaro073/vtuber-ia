@@ -167,11 +167,12 @@ export const GESTURES = {
   festejar: /festej|celebr|brazos arriba/,
   six_seven_numeros: new RegExp(`(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes).*${SIX_SEVEN_NUM_RE.source}|${SIX_SEVEN_NUM_RE.source}.*(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source})`),
   six_seven: new RegExp(`${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes`),
+  scuba_dance: /scuba|baile\s+del\s+gatito|gatito\s+bailando|bail(?:ar|ando|e|ecito)|danz(?:ar|a)|tirar\s+pasos|pasos\s+prohibidos/,
   saludar: /salud|mano/,
   asentir: /asent|\bsi\b/,
   negar: /neg|\bno\b/,
 };
-const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|(?:los\s+)?numeros?\b)/g;
+const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|bail\w*|scuba\b|(?:los\s+)?numeros?\b)/g;
 export function pickGesture(raw) {
   const t = normalizeGesture(raw);
   if (!t) return null;
@@ -197,6 +198,11 @@ const CREATOR_GESTURE_RULES = [
     "pensativa",
     /^\s*pensativ[ao]\s*!?$|\b(?:pone(?:te)?|hace(?:te)?|manda(?:te)?|tira(?:te)?|podes(?:\s+ponerte)?)\s+(?:la\s+|en\s+modo\s+|el\s+gesto\s+de\s+|la\s+pose\s+de\s+)?pensativ[ao]\b|\b(?:apoya(?:te)?|pone(?:te)?)\s+(?:la\s+)?mano\s+en\s+(?:el\s+menton|la\s+barbilla)\b|\bmano\s+en\s+(?:el\s+menton|la\s+barbilla)\b/,
     /\bno\s+(?:te\s+)?(?:pongas|apoyes|hagas)\b|\b(?:deja|para)\s+de\s+(?:apoyar|hacer)\b/,
+  ],
+  [
+    "scuba_dance",
+    /\bscuba(?:\s+dance)?\b|\b(?:baila|bailate|bailar|podes\s+bailar)\b|\b(?:hace|tira|manda)(?:te)?\s+(?:un\s+|el\s+)?(?:baile|bailecito|scuba(?:\s+dance)?|baile\s+del\s+gatito|pasos(?:\s+prohibidos)?)\b|\btira(?:te)?\s+unos\s+pasos\b/,
+    /\bno\s+(?:bailes|hagas|tires)\b|\b(?:deja|para)\s+de\s+bailar\b/,
   ],
   [
     "festejar",

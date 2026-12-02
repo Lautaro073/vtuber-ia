@@ -59,7 +59,7 @@ try {
     ["six_seven", "six_seven"], ["six seven", "six_seven"], ["6 7", "six_seven"], ["6-7", "six_seven"],
     ["seis siete", "six_seven"], ["67", "six_seven"],
     ["six_seven_numeros", "six_seven_numeros"], ["six seven con numeros", "six_seven_numeros"], ["6 7 con los números", "six_seven_numeros"], ["six seven sin numeros", "six_seven"],
-    ["asentir", "asentir"], ["negar con la cabeza", "negar"], ["bailar", null], ["terminar", null]]) assert.equal(pickGesture(raw), g, raw);
+    ["asentir", "asentir"], ["negar con la cabeza", "negar"], ["aplaudir", null], ["terminar", null]]) assert.equal(pickGesture(raw), g, raw);
   for (const ok of ["six seven", "six-seven", "six_seven", "sixseven", "six 7", "6 seven", "seis siete",
     "seissiete", "seis 7", "6 siete", "6 y 7", "seis y siete", "sic seven", "sik seven", "6 7", "6-7",
     "6/7", "6, 7", "67", "Nira, hacé el 6 7.", "hacé el 67.", "el 6 7, dale",
@@ -70,7 +70,8 @@ try {
     ["cruzar_brazos", "cruzar_brazos"], ["cruzarse de brazos", "cruzar_brazos"], ["cruzar los brazos con fastidio", "cruzar_brazos"], ["sonreír de lado cruzando brazos", "cruzar_brazos"],
     ["se cruza de brazos enojada", "cruzar_brazos"], ["cruza los brazos sin tomar te", "cruzar_brazos"],
     ["pensativa", "pensativa"], ["pensativa enojada", "pensativa"], ["apoyar mentón en mano", "pensativa"], ["apoyar la barbilla", "pensativa"],
-    ["enojado sin cruzar brazos", "irse_enojada"], ["tomar_te enojada sin tomar te", "irse_enojada"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
+    ["enojado sin cruzar brazos", "irse_enojada"], ["tomar_te enojada sin tomar te", "irse_enojada"],
+    ["scuba_dance", "scuba_dance"], ["hacer el scuba dance", "scuba_dance"], ["baile del gatito", "scuba_dance"], ["bailar", "scuba_dance"], ["tirar pasos prohibidos", "scuba_dance"], ["enojada sin bailar", "irse_enojada"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
   for (const [ok, g] of [
     ["andate enojada", "irse_enojada"],
     ["andate de la pantalla", "irse_enojada"],
@@ -90,8 +91,11 @@ try {
     ["regala un six seven al live", "six_seven"],
     ["hace el six seven con numeros", "six_seven_numeros"],
     ["mandate un 6 7 sin numeros", "six_seven"],
+    ["hace el scuba dance", "scuba_dance"],
+    ["baila un poco", "scuba_dance"],
+    ["tira unos pasos", "scuba_dance"],
   ]) assert.equal(pickCreatorGesture(ok), g, `creator:${ok}`);
-  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
+  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no bailes", "no hagas el scuba dance", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
   console.log("memoria: ok");
 } finally {
   rmSync(dir, { recursive: true, force: true });
