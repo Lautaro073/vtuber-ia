@@ -166,6 +166,7 @@ function drawStrip(dt, t, dim) {
   const ev = event && event.kind === 'royale' ? event : null; // en el royale los mueve la simulación (public/arena-sim.js)
   for (const p of creatures.values()) {
     const F = ev && ev.byUser[p.user];
+    if (ev && !F) continue; // en el royale solo se ven los que pelean (los que entraron después vuelven al terminar)
     if (F) {
       const sinceOut = F.outAt === null ? -1 : ev.sim.t - F.outAt;
       if (sinceOut > 0.9) continue; // cayó: vuelve a aparecer cuando termina el royale
@@ -276,15 +277,15 @@ function drawRoyaleUI(ev) {
   const sim = ev.sim;
   const fade = Math.min(1, ev.el / 500, Math.max(0, (ev.duration + ROYALE_BANNER - ev.el) / 600));
   const alive = sim.f.filter(f => f.outAt === null).length;
-  text(ev.over ? 'BATTLE ROYALE' : `BATTLE ROYALE · quedan ${alive}`, W / 2, H - 300, 40, '#ffd23f', 'center', fade); // la zona se cierra sin mostrarse
+  text(ev.over ? 'BATTLE ROYALE' : `BATTLE ROYALE · quedan ${alive}`, W / 2, H - 56 - 106 * SZ() - 90, 40 * Math.max(1, SZ() * 0.8), '#ffd23f', 'center', fade); // arriba de las barras de vida; la zona se cierra sin mostrarse
   for (const h of sim.hits) { // daño (o "¡esquivó!") sobre el que recibe, durante 0,7 s
     const age = sim.t - h.t;
     if (age < 0 || age > 0.7) continue;
     const tg = ev.byUser[h.target];
     const label = h.miss ? '¡esquivó!' : (h.crit ? '¡CRÍTICO! -' : '-') + h.dmg;
-    text(label, tg.x, H - 190 - tg.y - age * 70, h.crit ? 32 : 26, h.miss ? '#9be7ff' : h.crit ? '#ff9f0a' : '#ff453a', 'center', fade * (1 - age / 0.9));
+    text(label, tg.x, H - 56 - 106 * SZ() - 30 - tg.y - age * 70, (h.crit ? 32 : 26) * Math.max(1, SZ() * 0.8), h.miss ? '#9be7ff' : h.crit ? '#ff9f0a' : '#ff453a', 'center', fade * (1 - age / 0.9));
   }
-  if (ev.over) text('¡GANÓ @' + short(ev.winner, 16) + '!', W / 2, H - 370, 62, '#ffd23f', 'center', Math.min(1, (ev.el - ev.duration) / 400) * fade);
+  if (ev.over) text('¡GANÓ @' + short(ev.winner, 16) + '!', W / 2, H - 56 - 106 * SZ() - 170, 62 * Math.max(1, SZ() * 0.8), '#ffd23f', 'center', Math.min(1, (ev.el - ev.duration) / 400) * fade);
   return ev.el > ev.duration + ROYALE_BANNER;
 }
 
