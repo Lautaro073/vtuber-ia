@@ -40,7 +40,7 @@ const ARENA_ASK_RE = /bichit|criatur|arena|royale|pvp|pele[ae]|duelo|mascot|pok[
 function arenaNote(username) {
   const c = creatureFor(username), pts = arena.pointsOf(username);
   const top = arena.top(3).map(e => `@${shownName(e.user)} (${e.points})`).join(", ");
-  return ` [ARENA (es un juego tuyo del directo, explicalo como tuyo si viene al caso): abajo en pantalla camina un bichito pixel art por cada viewer que entra o escribe, con globos de lo que escribe. Especies: ${arena.config.species.map(s => s.name).join(", ")} (Padoru es una versión tuya de Papá Noel). Pelea 1 contra 1: "!pelea @alguien" o "nyra quiero pvp con…", y el otro acepta con "acepto". Battle royale: "!royale" (pelean todos los presentes). El chat predice gratis quién gana ("!a"/"!b" en peleas, "!gana @nombre" en el royale) y suma puntos; también suman por estar en el live. "!puntos" dice los tuyos. No hay apuestas: los puntos son solo para el ranking.${arena.names().length ? ` Ahora hay ${arena.names().length} bichitos en la arena.` : ""} El de @${shownName(username)} es un ${c.species} (ataque ${c.atk}, defensa ${c.def}, velocidad ${c.spd}, vida ${c.hp}) y tiene ${pts} puntos.${top ? ` Top: ${top}.` : ""} No inventes otras reglas.]`;
+  return ` [ARENA (es un juego tuyo del directo, explicalo como tuyo si viene al caso): abajo en pantalla camina un bichito pixel art por cada viewer que entra o escribe, con globos de lo que escribe. Especies: ${arena.config.species.map(s => s.name).join(", ")} (Padoru es una versión tuya de Papá Noel). Pelea 1 contra 1: "!pelea @alguien" o "nyra quiero pvp con…", y el otro acepta con "acepto". Battle royale: "!royale" (pelean todos los presentes). El chat predice gratis quién gana ("!a"/"!b" en peleas, "!gana @nombre" en el royale) y suma puntos${arena.config.tickPoints > 0 ? "; también suman por estar en el live" : ""}. "!puntos" dice los tuyos. No hay apuestas: los puntos son solo para el ranking.${arena.names().length ? ` Ahora hay ${arena.names().length} bichitos en la arena.` : ""} El de @${shownName(username)} es un ${c.species} (ataque ${c.atk}, defensa ${c.def}, velocidad ${c.spd}, vida ${c.hp}) y tiene ${pts} puntos.${top ? ` Top: ${top}.` : ""} No inventes otras reglas.]`;
 }
 const shownName = n => (isOffensiveName(n) ? "alguien" : n); // nombres que aparecen en pantalla (overlay)
 import { dropLeadingName, searchRankedChunks, formatChatLearningContext, trimAtBoundary, isCleanForLearning } from "./lib/ai/rag-utils.js";
@@ -1178,8 +1178,9 @@ class StreamChatManager {
       return this._tribunalInvite(end);
     }
     if (s.next)
-      return `[INVITACIÓN] Recordale al chat en primera persona que con regalos de TikTok se desbloquea "${s.next.reward}" (${goalDistance(s.next)}). Generá curiosidad sobre lo que va a pasar sin repetir esta consigna, y deciles que quien manda un regalo salta la fila y le respondés primero. ${end}`;
-    return `[INVITACIÓN] Mencioná en primera persona que quien manda un regalo salta la fila y le respondés primero, aunque haya muchos mensajes. ${end}`;
+      return `[INVITACIÓN] Recordale al chat en primera persona que con regalos de TikTok se desbloquea "${s.next.reward}" (${goalDistance(s.next)}). Generá curiosidad sobre lo que va a pasar sin repetir esta consigna. No pidas regalos ni ofrezcas nada a cambio de regalar. ${end}`;
+    // sin meta no se anuncia nada de regalos: pedirlos sola y a cambio de prioridad es "gift baiting" para TikTok
+    return live.tribunal ? null : this._tribunalInvite(end);
   }
 
   // Trivia: la pregunta y la respuesta salen del mazo (lib/games.js); NYRA nunca ve la respuesta hasta que alguien acierta
@@ -1292,7 +1293,7 @@ class StreamChatManager {
     if (arena.busy() || live.tribunal) return false;
     const users = arena.names();
     if (users.length < 3) {
-      if (announceFail) this._arenaSay("Alguien pidió un battle royale de criaturas pero no hay suficientes luchadores en el chat (hacen falta al menos 3). Decilo con tu estilo y pedile al chat que hable para sumarse. 1-2 oraciones.", platform);
+      if (announceFail) this._arenaSay("Alguien pidió un battle royale de criaturas pero no hay suficientes luchadores en el chat (hacen falta al menos 3). Decilo con tu estilo, sin pedirle al chat que escriba para sumarse. 1-2 oraciones.", platform);
       return false;
     }
     arena.active = { kind: "royale" };
@@ -3824,7 +3825,7 @@ const overlaySettings = Object.fromEntries(OVERLAY_BOXES.map(k => [k, true]));
 // Lista de la caja Comandos, editable desde el panel (*así* = resaltado)
 overlaySettings.commandList = [
   "⚖ *!tribunal* tema | lado A | lado B",
-  "🗳 Votá con *!a* o *!b* · 🎁 regalar te da prioridad",
+  "🗳 Votá con *!a* o *!b* en el tribunal",
   "🐾 Al entrar al live aparece tu bichito en la arena",
   "⚔ *!pelea @alguien* o «nyra quiero pvp con…» · aceptá con *acepto*",
   "👑 *!royale* arma un battle royale · predecí con *!gana @nombre*",

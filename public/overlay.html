@@ -25,6 +25,9 @@
   #moodFill { background: linear-gradient(90deg, #5b7cff, var(--violet)); transition: width .8s cubic-bezier(.2, .8, .2, 1), background .6s ease; }
   .hidden { display: none !important; }
   .off { display: none !important; } /* caja apagada desde el panel (sección Overlay) */
+  /* Aviso fijo de que NYRA es una IA (transparencia para TikTok): no se apaga desde el panel */
+  .ai-badge { align-self: flex-start; font-size: 13px; font-weight: 700; letter-spacing: 1px; color: var(--text);
+    background: var(--bg); border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; }
 
   /* Tribunal: tira y afloja entre A y B */
   .tug { position: relative; height: 22px; margin-top: 8px; border-radius: 11px; overflow: hidden; display: flex; }
@@ -61,6 +64,7 @@
 </head>
 <body>
 <div class="wrap">
+  <div class="ai-badge">NYRA · VTuber con IA · respuestas generadas en vivo</div>
   <div class="card" id="goalCard">
     <div class="row"><span class="label">Meta</span><span class="num" id="goalNum">0 / 0</span></div>
     <div class="big" id="goalReward">Sin metas configuradas</div>

@@ -76,8 +76,11 @@ test("predicciones: premian solo a quien acierta y nunca restan", () => {
   assert.equal(a.pointsOf("gana"), 80);
 });
 
-test("presencia: vence a los 20 min y tickPoints suma 5 a los presentes", () => {
+test("presencia: vence a los 20 min y tickPoints suma lo configurado a los presentes", () => {
   const { t, a } = mk();
+  assert.equal(a.config.tickPoints, 0); // por defecto no se dan puntos por quedarse (TikTok: interacción incentivada)
+  a.tickPoints();
+  a.setConfig({ tickPoints: 5 });
   a.seen("viejo");
   t.v += 15 * 60000;
   a.seen("nuevo");
