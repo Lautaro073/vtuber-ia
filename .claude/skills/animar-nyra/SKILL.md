@@ -273,6 +273,15 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   en `vrm.js` (`createSixSevenFx` con `CanvasTexture` + `THREE.Sprite` agregados directo a `scene` en espacio mundo, ya que
   `VRMUtils.rotateVRM0` gira `vrm.scene` 180° en `Y`), sincronizados con `head` y `rightHand`/`leftHand` reutilizando
   `six_seven.vrma` sin tocar el gesto base; `sideX = ±0.232` despeja puntas de pelo y bordes de `1015×1275` incluso en 3/4.
+- **Gestos expresivos y `suspirar` / `encogerse_hombros` (dic 2026)**: `NYRA.vrm` tiene ojos L/R independientes
+  (`Fcl_EYE_Joy_R`, `Fcl_EYE_Close_L/R`) y `Fcl_MTH_SkinFung_R/L` (asimetría de comisura/colmillo útil para `smirk`),
+  mientras `VRMC_vrm.lookAt` topa el desvío ocular en `8°/12°` a `90°` (ampliable limpiamente a `13°/16°` vía
+  `vrm.lookAt.applier.rangeMapHorizontalInner/Outer.outputScale` para `mirar_reojo` sin salirse de la esclerótica).
+  Gestos cortos de cara/cabeza (`guinar`, `sonreir_de_lado`, `mirar_reojo`) se resuelven directo en `vrm.js` con
+  `SPLIT_EXPR` + `gazeAt` + `spine/chest/neck` en `base` y suprimiendo `blink` durante gestos oculares. Para `Shoulder`
+  en Blender (`~7 cm`), `clav_lift` necesita `~0.20–0.35 rad` (siempre con `clav_fwd=0`). En Antigravity, usar el MCP
+  `chrome-devtools` (`evaluate_script`, `take_screenshot`) directo sobre `/obs?3d` para inyectar JS de prueba sin
+  modificar `vrm.js` en la copia.
 - **Cruzar brazos y pensativa en Blender (nov 2026)** (`cruzar_brazos.vrma`, `pensativa.vrma`):
   - **Pliegues del buzo en hombros (`Tops_01_CLOTH`)**: adelantar demasiado la clavícula (`clav_fwd > 0`) junto con codos muy cerrados pincha la malla y genera picos en hombros; validar hombros y axilas en grilla.
   - **`cloth_collision.py` y `pensativa`**: usar `include_face=True` (aislando y cerrando `Face_00_SKIN`, pues `Face` completo tiene bordes abiertos) en gestos faciales. Aun así, contrastar tela-contra-tela, cuello del buzo y paridad radial con renders reales.
