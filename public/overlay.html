@@ -88,8 +88,7 @@
     <div class="cmds">
       <div id="cmdMention" class="hidden">💬 Nombrá a <b>NYRA</b> para que te responda</div>
       <div id="cmdVision" class="hidden">👁 Preguntale a <b>NYRA</b> qué ve en pantalla</div>
-      <div>⚖ <b>!tribunal</b> tema | lado A | lado B</div>
-      <div>🗳 Votá con <b>!a</b> o <b>!b</b> · 🎁 regalar te da prioridad</div>
+      <div id="cmdList"></div>
     </div>
   </div>
 
@@ -103,7 +102,13 @@
 <script type="module">
   // Cajas que se pueden apagar desde el panel (sección Overlay); el tribunal se muestra solo cuando hay uno
   const BOXES = { goal: 'goalCard', mood: 'moodCard', commands: 'cmdCard', chat: 'chatCard' };
-  function applyBoxes(c) { for (const [k, id] of Object.entries(BOXES)) document.getElementById(id)?.classList.toggle('off', c[k] === false); }
+  function applyBoxes(c) {
+    for (const [k, id] of Object.entries(BOXES)) document.getElementById(id)?.classList.toggle('off', c[k] === false);
+    if (Array.isArray(c.commandList)) { // lo edita el streamer en el panel: se escapa y solo *así* se vuelve negrita
+      const esc = v => String(v).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+      document.getElementById('cmdList').innerHTML = c.commandList.map(l => `<div>${esc(l).replace(/\*([^*]+)\*/g, '<b>$1</b>')}</div>`).join('');
+    }
+  }
   import { getMoodState } from './emotion-config.js';
 
   const $ = id => document.getElementById(id);

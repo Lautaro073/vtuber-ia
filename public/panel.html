@@ -474,6 +474,13 @@
         <label class="switch-row"><span><span class="h" style="display:block">Chat</span><span class="sub">Si usás la Arena, los mensajes ya salen en globos arriba de cada bichito.</span></span><input type="checkbox" class="switch" id="ov_chat" onchange="saveOverlayCfg()"></label>
         <p class="sub">La caja del tribunal aparece sola mientras hay un juicio abierto, y las alertas siempre se muestran.</p>
       </section>
+      <section class="card" aria-labelledby="h-ovcmds">
+        <h2 class="h" id="h-ovcmds">Comandos del overlay</h2>
+        <p class="sub">Un comando por línea (hasta 12). Lo que pongas entre *asteriscos* sale resaltado. Las líneas de «Nombrá a NYRA» y «qué ve en pantalla» aparecen solas según lo que esté activo.</p>
+        <label class="sr-only" for="ov_cmds">Comandos del overlay</label>
+        <textarea id="ov_cmds" rows="8" style="width:100%;font-family:inherit"></textarea>
+        <button class="btn" type="button" onclick="saveOverlayCfg()">Guardar comandos</button>
+      </section>
     </section>
 
     <section class="section" id="tab-arena" aria-labelledby="h-arena">
@@ -2800,9 +2807,11 @@
   async function loadOverlayCfg() {
     const c = await fetch('/overlay-config').then(r => r.json());
     for (const k of OV_BOXES) document.getElementById('ov_' + k).checked = c[k] !== false;
+    document.getElementById('ov_cmds').value = (c.commandList || []).join('\n');
   }
   async function saveOverlayCfg() {
     const body = Object.fromEntries(OV_BOXES.map(k => [k, document.getElementById('ov_' + k).checked]));
+    body.commandList = document.getElementById('ov_cmds').value.split('\n');
     const r = await fetch('/api/overlay/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     toast(r.ok ? 'Overlay actualizado' : 'No se pudo guardar');
   }

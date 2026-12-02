@@ -3813,7 +3813,19 @@ app.get("/arena", (req, res) => res.sendFile(join(__dirname, "public", "arena.ht
 const OVERLAY_FILE = join(__dirname, "overlay_settings.json");
 const OVERLAY_BOXES = ["goal", "mood", "commands", "chat"];
 const overlaySettings = Object.fromEntries(OVERLAY_BOXES.map(k => [k, true]));
-const setOverlay = (src = {}) => { for (const k of OVERLAY_BOXES) if (typeof src[k] === "boolean") overlaySettings[k] = src[k]; };
+// Lista de la caja Comandos, editable desde el panel (*así* = resaltado)
+overlaySettings.commandList = [
+  "⚖ *!tribunal* tema | lado A | lado B",
+  "🗳 Votá con *!a* o *!b* · 🎁 regalar te da prioridad",
+  "🐾 Al entrar al live aparece tu bichito en la arena",
+  "⚔ *!pelea @alguien* o «nyra quiero pvp con…» · aceptá con *acepto*",
+  "👑 *!royale* arma un battle royale · predecí con *!gana @nombre*",
+  "⭐ *!puntos* te dice cuántos puntos tenés",
+];
+const setOverlay = (src = {}) => {
+  for (const k of OVERLAY_BOXES) if (typeof src[k] === "boolean") overlaySettings[k] = src[k];
+  if (Array.isArray(src.commandList)) overlaySettings.commandList = src.commandList.map(l => String(l).trim().slice(0, 120)).filter(Boolean).slice(0, 12);
+};
 try { if (existsSync(OVERLAY_FILE)) setOverlay(JSON.parse(readFileSync(OVERLAY_FILE, "utf8"))); } catch { }
 app.get("/overlay-config", (req, res) => res.json(overlaySettings)); // el overlay no tiene contraseña: solo qué cajas mostrar
 app.post("/api/overlay/config", (req, res) => {
