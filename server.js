@@ -3834,7 +3834,7 @@ app.post("/api/overlay/config", (req, res) => {
   broadcast({ type: "overlay_config", ...overlaySettings });
   res.json({ ok: true, ...overlaySettings });
 });
-app.get("/arena-config", (req, res) => res.json({ bg: arena.config.bg, species: arena.config.species })); // el overlay no tiene contraseña: solo fondo y especies
+app.get("/arena-config", (req, res) => res.json({ bg: arena.config.bg, spriteSize: arena.config.spriteSize, species: arena.config.species })); // el overlay no tiene contraseña: solo fondo y especies
 app.get("/overlay", (req, res) => res.sendFile(join(__dirname, "public", "overlay.html")));
 app.get("/panel", (req, res) => res.sendFile(join(__dirname, "public", "panel.html")));
 

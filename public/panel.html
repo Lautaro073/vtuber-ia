@@ -491,6 +491,7 @@
           <label class="inline"><input type="checkbox" class="switch" id="arBg" onchange="arenaSaveConfig()"> Fondo de arena</label>
           <img src="/arena-bg.png" alt="Vista previa del fondo de la arena" style="width:100%;max-width:320px;border-radius:8px;image-rendering:pixelated">
           <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+            <div class="field"><label class="label" for="arSpriteSize">TAMAÑO BICHITOS (%)</label><input type="number" id="arSpriteSize" min="50" max="300" step="10"></div>
             <div class="field"><label class="label" for="arPredictSec">PREDICCIÓN (SEG)</label><input type="number" id="arPredictSec" min="15" max="300"></div>
             <div class="field"><label class="label" for="arRoyaleCooldownMin">ESPERA ROYALE VIEWER (MIN)</label><input type="number" id="arRoyaleCooldownMin" min="0" max="60"></div>
             <div class="field"><label class="label" for="arTickPoints">PUNTOS CADA 5 MIN</label><input type="number" id="arTickPoints" min="0" max="100"></div>
@@ -2800,7 +2801,7 @@
 
   // ─ Arena: ajustes, especies y sprites ─
   const AR_POSES = ['idle_1', 'idle_2', 'attack', 'hurt', 'faint'];
-  const AR_NUMS = ['predictSec', 'royaleCooldownMin', 'tickPoints', 'pvpReward', 'royaleReward', 'winnerPvp', 'winnerRoyale'];
+  const AR_NUMS = ['spriteSize', 'predictSec', 'royaleCooldownMin', 'tickPoints', 'pvpReward', 'royaleReward', 'winnerPvp', 'winnerRoyale'];
   const arId = k => 'ar' + k[0].toUpperCase() + k.slice(1);
   // ─ Overlay: qué cajas se ven ─
   const OV_BOXES = ['goal', 'mood', 'commands', 'chat'];
