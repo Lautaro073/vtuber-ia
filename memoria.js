@@ -162,6 +162,9 @@ export const GESTURES = {
   despedir: /despid|despedi|chau|adios|nos vemos/, // antes que irse_enojada: "despedirse" contiene "irse"
   cruzar_brazos: /cruz(?:ar(?:se)?|ando|o|a|ate)?\s+(?:de\s+|los\s+)?brazos|brazos\s+cruzados/, // antes que irse_enojada/saludar: "se cruza de brazos enojada"
   pensativa: /menton|barbilla|pensativ/, // antes que irse_enojada/saludar: "pensativa enojada", "apoyar mentón en mano"
+  suspirar: /suspir/,
+  encogerse_hombros: /encog(?:er(?:se)?|iendo|e)?(?:\s+de)?\s+hombros|hombros\s+encogidos/,
+  guinar: /guin(?:ar|o|ando)/,
   irse_enojada: /enoj|irse|irte|me voy|se va|andar|andate|vete|darse vuelta|salir(?:se)?\s+(?:de\s+(?:la\s+)?pantalla|del\s+cuadro|de\s+aca)/,
   tomar_te: /\bte\b|taza/,
   festejar: /festej|celebr|brazos arriba/,
@@ -170,8 +173,10 @@ export const GESTURES = {
   saludar: /salud|mano/,
   asentir: /asent|\bsi\b/,
   negar: /neg|\bno\b/,
+  mirar_reojo: /reojo|ladear(?:\s+la)?\s+cabeza|inclin(?:ar|acion)(?:\s+levemente)?\s+(?:de\s+|la\s+)?cabeza|arquear(?:\s+una)?\s+ceja|ceja\s+arqueada/,
+  sonreir_de_lado: /sonr(?:eir|isa)\s+(?:de\s+(?:lado|costado)|ladeada|con\s+(?:ironia|picardia)|divertida)|media\s+sonrisa/,
 };
-const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|(?:los\s+)?numeros?\b)/g;
+const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|(?:los\s+)?numeros?\b)/g;
 export function pickGesture(raw) {
   const t = normalizeGesture(raw);
   if (!t) return null;
@@ -197,6 +202,31 @@ const CREATOR_GESTURE_RULES = [
     "pensativa",
     /^\s*pensativ[ao]\s*!?$|\b(?:pone(?:te)?|hace(?:te)?|manda(?:te)?|tira(?:te)?|podes(?:\s+ponerte)?)\s+(?:la\s+|en\s+modo\s+|el\s+gesto\s+de\s+|la\s+pose\s+de\s+)?pensativ[ao]\b|\b(?:apoya(?:te)?|pone(?:te)?)\s+(?:la\s+)?mano\s+en\s+(?:el\s+menton|la\s+barbilla)\b|\bmano\s+en\s+(?:el\s+menton|la\s+barbilla)\b/,
     /\bno\s+(?:te\s+)?(?:pongas|apoyes|hagas)\b|\b(?:deja|para)\s+de\s+(?:apoyar|hacer)\b/,
+  ],
+  [
+    "suspirar",
+    /\bsuspir(?:a|ar|ate)\b|\b(?:hace|tira|manda)\s+(?:un\s+|el\s+gesto\s+de\s+)?suspiro\b/,
+    /\bno\s+(?:suspires|hagas)\b|\b(?:deja|para)\s+de\s+suspirar\b/,
+  ],
+  [
+    "encogerse_hombros",
+    /\bencog(?:ete|e|er(?:se)?)\s+(?:de\s+|los\s+)?hombros\b|\bhace\s+(?:el\s+gesto\s+de\s+)?encogerse\s+de\s+hombros\b/,
+    /\bno\s+(?:te\s+)?(?:encojas|hagas)\b|\b(?:deja|para)\s+de\s+encoger\b/,
+  ],
+  [
+    "guinar",
+    /\bguin(?:a|ar)(?:\s+(?:un|el)\s+ojo)?\b|\b(?:hace|tira|manda)\s+(?:un\s+)?guino\b/,
+    /\bno\s+(?:guines|hagas)\b|\b(?:deja|para)\s+de\s+guinar\b/,
+  ],
+  [
+    "mirar_reojo",
+    /\bmira(?:r)?\s+de\s+reojo\b|\bladea(?:r)?\s+la\s+cabeza\b|\barquea(?:r)?\s+(?:una\s+)?ceja\b/,
+    /\bno\s+(?:mires|ladees|arquees|hagas)\b/,
+  ],
+  [
+    "sonreir_de_lado",
+    /\bsonre(?:i|ir)\s+(?:de\s+(?:lado|costado)|con\s+(?:ironia|picardia))\b|\b(?:hace|tira|pone)\s+(?:una\s+)?(?:media\s+sonrisa|sonrisa\s+de\s+lado)\b/,
+    /\bno\s+(?:sonrias|hagas)\b/,
   ],
   [
     "festejar",
@@ -239,16 +269,23 @@ export function pickCreatorGesture(raw) {
 export class Wishes {
   constructor({ file, clean }) {
     Object.assign(this, { file, clean });
-    this.items = load(file, []); // { id, text, count, example, at }
+    const raw = load(file, []); // { id, text, count, example, at }
+    this.items = raw.filter(w => w?.text && !pickGesture(w.text));
+    if (this.items.length !== raw.length) save(this.file, this.items);
   }
 
   add(raw, said) {
     const text = this.clean(raw, 60).trim();
-    if (text.length < 3) return;
+    if (text.length < 3 || pickGesture(text)) return;
     const same = this.items.find(w => sameOrder(w.text, text) || w.text.toLowerCase() === text.toLowerCase());
     if (same) { same.count++; same.at = Date.now(); same.example = this.clean(said, 160); }
     else this.items.push({ id: randomUUID(), text, count: 1, example: this.clean(said, 160), at: Date.now() });
-    this.items = this.items.sort((a, b) => b.count - a.count).slice(0, 60);
+    // Conservar top 45 por frecuencia + hasta 15 más recientes para que deseos nuevos no se pierdan al llenarse la lista
+    const byCount = [...this.items].sort((a, b) => b.count - a.count || (b.at || 0) - (a.at || 0));
+    const top = byCount.slice(0, 45);
+    const keepIds = new Set(top.map(w => w.id));
+    const recent = byCount.slice(45).sort((a, b) => (b.at || 0) - (a.at || 0)).filter(w => !keepIds.has(w.id)).slice(0, 15);
+    this.items = [...top, ...recent].sort((a, b) => b.count - a.count || (b.at || 0) - (a.at || 0));
     save(this.file, this.items);
   }
 
