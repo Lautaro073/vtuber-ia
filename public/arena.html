@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<title>NYRA Arena</title>
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  canvas { display: block; width: 1920px; height: 1080px; background: transparent; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script>
+// Fuente de OBS (1920x1080, fondo transparente): criaturas de los viewers, peleas y battle royale.
+// Todo el texto de usuarios se dibuja en canvas (nunca innerHTML).
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+const W = 1920, H = 1080;
+
+const creatures = new Map(); // user -> { user, creature, points, x, dir, phase, bubble }
+let topList = []; // "top" choca con window.top
+let event = null;            // { kind: 'fight'|'royale', t0, ... } (uno a la vez)
+
+// ── Dibujo de una criatura con celdas de pixel ──
+const ROWS = [4, 6, 8, 8, 8, 8, 6, 4]; // ancho de cada fila del cuerpo
+function box(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
+
+// ── Sprites (public/arena-sprites, 384x384, miran a la derecha, pies en y=352) ──
+const POSES = ['idle_1', 'idle_2', 'attack', 'hurt', 'faint'];
+const fileOf = sp => sp === 'Padoru' ? 'padoru-nyra' : sp.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const sprites = {}; // "brasin_attack" -> Image (solo si cargó)
+let SIM = null; import('/arena-sim.js').then(m => { SIM = m; }); // la misma simulación del royale que corre el server
+for (const sp of ['Brasín', 'Gotín', 'Musgo', 'Chispa', 'Umbra', 'Pedrusco', 'Nimbo', 'Púa', 'Padoru'])
+  for (const p of POSES) { const img = new Image(); img.onload = () => { sprites[`${fileOf(sp)}_${p}`] = img; }; img.src = `/arena-sprites/${fileOf(sp)}_${p}.png`; }
+// Cada viewer tiene un tono un poco distinto, sin perder el color de la especie (a Padoru no: se le pondría verde la piel)
+const hueShift = c => c.species === 'Padoru' ? 0 : (c.hue % 70) - 35;
+const tinted = new Map(); // cache: girar el tono en cada frame con 30 criaturas es caro
+function spriteFor(c, pose) {
+  const img = sprites[`${fileOf(c.species)}_${pose}`];
+  if (!img) return null;
+  const rot = hueShift(c), key = `${c.species}_${pose}_${rot}`;
+  if (!rot) return img;
+  if (!tinted.has(key)) {
+    const off = document.createElement('canvas'); off.width = off.height = 384;
+    const o = off.getContext('2d'); o.filter = `hue-rotate(${rot}deg)`; o.drawImage(img, 0, 0);
+    tinted.set(key, off);
+  }
+  return tinted.get(key);
+}
+
+function drawCreature(c, cx, baseY, scale, t, alpha, flip, pose) {
+  const img = spriteFor(c, pose || (Math.floor(t * 2) % 2 ? 'idle_2' : 'idle_1'));
+  if (img) {
+    const D = 96 * scale; // 384px de sprite = escala 4
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.imageSmoothingEnabled = false;
+    if (flip) { ctx.translate(cx, 0); ctx.scale(-1, 1); ctx.translate(-cx, 0); }
+    ctx.drawImage(img, Math.round(cx - D / 2), Math.round(baseY - D * 352 / 384), Math.round(D), Math.round(D));
+    ctx.restore();
+    return;
+  }
+  const s = 6 * scale;                 // tamaño de celda (dibujo de respaldo si no cargó el sprite)
+  const x0 = cx - 4 * s, y0 = baseY - 8 * s;
+  const body = `hsl(${c.hue} 65% 55%)`, dark = `hsl(${c.hue} 65% 35%)`;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (flip) { ctx.translate(cx, 0); ctx.scale(-1, 1); ctx.translate(-cx, 0); }
+  const flick = Math.floor(t * 8) % 2;
+  switch (c.species) { // detalles de atrás
+    case 'Umbra':
+      for (let i = 0; i < 5; i++) {
+        ctx.globalAlpha = alpha * 0.25;
+        ctx.beginPath(); ctx.arc(cx + Math.sin(t * 2 + i * 1.3) * 4.5 * s, baseY - 4 * s + Math.cos(t * 2.4 + i) * 3.5 * s, 2.2 * s, 0, 7);
+        ctx.fillStyle = '#1a0f2e'; ctx.fill();
+      }
+      ctx.globalAlpha = alpha; break;
+    case 'Pedrusco':
+      box(x0 + 1 * s, y0 + 0.5 * s, 2 * s, 1.5 * s, '#8a8a8a'); box(x0 + 4.5 * s, y0 + 0 * s, 2.5 * s, 2 * s, '#9a9a9a'); break;
+    case 'Púa':
+      for (let i = 0; i < 4; i++) { ctx.beginPath(); const px = x0 + (1.2 + i * 1.7) * s; ctx.moveTo(px, y0 + 1.5 * s); ctx.lineTo(px + 0.9 * s, y0 - 1.2 * s); ctx.lineTo(px + 1.8 * s, y0 + 1.5 * s); ctx.fillStyle = dark; ctx.fill(); }
+      break;
+  }
+  // cuerpo (con contorno oscuro)
+  ROWS.forEach((w, r) => { box(x0 + (8 - w) / 2 * s - 0.4 * s, y0 + r * s - 0.2 * s, w * s + 0.8 * s, s + 0.4 * s, dark); });
+  ROWS.forEach((w, r) => { box(x0 + (8 - w) / 2 * s, y0 + r * s, w * s, s, r > 5 ? dark : body); });
+  // ojos
+  box(x0 + 2 * s, y0 + 2 * s, 1.5 * s, 1.5 * s, '#fff'); box(x0 + 4.5 * s, y0 + 2 * s, 1.5 * s, 1.5 * s, '#fff');
+  box(x0 + 2.8 * s, y0 + 2.6 * s, 0.8 * s, 0.9 * s, '#111'); box(x0 + 5.2 * s, y0 + 2.6 * s, 0.8 * s, 0.9 * s, '#111');
+  switch (c.species) { // detalles de adelante
+    case 'Brasín':
+      box(x0 + 3 * s, y0 - (1.6 + flick * 0.4) * s, 2 * s, (1.8 + flick * 0.4) * s, '#ff7a1a');
+      box(x0 + 3.5 * s, y0 - (0.8 + flick * 0.3) * s, 1 * s, (1 + flick * 0.3) * s, '#ffd23f'); break;
+    case 'Gotín':
+      ctx.beginPath(); ctx.moveTo(cx, y0 - 2.2 * s); ctx.lineTo(cx + 1.1 * s, y0 - 0.2 * s); ctx.lineTo(cx - 1.1 * s, y0 - 0.2 * s); ctx.fillStyle = '#4fb3ff'; ctx.fill();
+      box(x0 + 3.2 * s, y0 - 0.4 * s, 1.6 * s, 0.6 * s, '#4fb3ff'); break;
+    case 'Musgo':
+      box(x0 + 3.5 * s, y0 - 1.5 * s, 0.7 * s, 1.6 * s, '#2f7d32');
+      box(x0 + 4.2 * s, y0 - 2 * s, 2 * s, 1.2 * s, '#5fd068'); box(x0 + 2 * s, y0 - 1.4 * s, 1.6 * s, 1 * s, '#4cb857'); break;
+    case 'Chispa':
+      ctx.beginPath(); ctx.moveTo(x0 + 7.5 * s, y0 + 1 * s); ctx.lineTo(x0 + 9.3 * s, y0 + 2.6 * s); ctx.lineTo(x0 + 8.3 * s, y0 + 2.8 * s);
+      ctx.lineTo(x0 + 9.8 * s, y0 + 4.8 * s); ctx.lineTo(x0 + 7.3 * s, y0 + 3.3 * s); ctx.lineTo(x0 + 8.2 * s, y0 + 3.1 * s); ctx.closePath();
+      ctx.fillStyle = flick ? '#fff06a' : '#ffd400'; ctx.fill(); break;
+    case 'Nimbo':
+      for (const [dx, dy, r] of [[2.2, -0.2, 1.3], [4, -0.9, 1.7], [5.9, -0.2, 1.3]]) { ctx.beginPath(); ctx.arc(x0 + dx * s, y0 + dy * s, r * s, 0, 7); ctx.fillStyle = '#f4f8ff'; ctx.fill(); }
+      break;
+  }
+  ctx.restore();
+}
+
+function text(str, x, y, size, color = '#fff', align = 'center', alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = `bold ${size}px "Segoe UI", Arial, sans-serif`;
+  ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(3, size / 5);
+  ctx.strokeStyle = '#000'; ctx.strokeText(str, x, y);
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+  ctx.restore();
+}
+const short = (u, n = 14) => (u.length > n ? u.slice(0, n - 1) + '…' : u);
+
+function bubble(str, cx, y, alpha) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = '600 20px "Segoe UI", Arial, sans-serif';
+  const words = str.split(/\s+/); const lines = []; let cur = '';
+  for (const w of words) { if (ctx.measureText(cur + ' ' + w).width > 220 && cur) { lines.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w; }
+  lines.push(cur);
+  const shown = lines.slice(0, 3);
+  const bw = Math.min(240, Math.max(...shown.map(l => ctx.measureText(l).width)) + 20), bh = shown.length * 24 + 14;
+  const bx = Math.max(6, Math.min(W - bw - 6, cx - bw / 2)), by = y - bh;
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 10); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 8, by + bh); ctx.lineTo(cx, by + bh + 12); ctx.lineTo(cx + 8, by + bh); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  shown.forEach((l, i) => ctx.fillText(l, bx + 10, by + 26 + i * 24));
+  ctx.restore();
+}
+
+// ── Franja de abajo ──
+let last = performance.now();
+function hpBar(x, y, r, alpha) {
+  const bw = 80;
+  ctx.save(); ctx.globalAlpha = alpha;
+  ctx.fillStyle = '#000'; ctx.fillRect(x - bw / 2 - 2, y - 2, bw + 4, 12);
+  ctx.fillStyle = '#3a3a3a'; ctx.fillRect(x - bw / 2, y, bw, 8);
+  ctx.fillStyle = r > 0.5 ? '#4cd964' : r > 0.25 ? '#ffcc00' : '#ff3b30'; ctx.fillRect(x - bw / 2, y, bw * r, 8);
+  ctx.restore();
+}
+
+function drawStrip(dt, t, dim) {
+  const ev = event && event.kind === 'royale' ? event : null; // en el royale los mueve la simulación (public/arena-sim.js)
+  for (const p of creatures.values()) {
+    const F = ev && ev.byUser[p.user];
+    if (F) {
+      const sinceOut = F.outAt === null ? -1 : ev.sim.t - F.outAt;
+      if (sinceOut > 0.9) continue; // cayó: vuelve a aparecer cuando termina el royale
+      const k = Math.min(1, ev.el / 800); // al arrancar se acomodan en su lugar de largada
+      const x = ev.startX[p.user] + (F.x - ev.startX[p.user]) * k;
+      p.x = F.x; p.dir = F.dir;
+      const swinging = F.swing >= 0;
+      const pose = sinceOut >= 0 ? 'faint' : swinging && F.swing < 0.3 ? 'attack' : F.hurt > 0 ? 'hurt' : null;
+      const dx = swinging ? F.dir * Math.sin(Math.min(1, F.swing / 0.45) * Math.PI) * 22 : 0;
+      const bob = F.y === 0 && !swinging && sinceOut < 0 ? Math.abs(Math.sin(t * 3 + p.phase)) * 6 : 0;
+      const alpha = sinceOut >= 0 ? Math.max(0, 1 - sinceOut / 0.9) : 1;
+      const baseY = H - 56 - F.y - bob;
+      drawCreature(p.creature, x + dx, baseY, 1.1, t + p.phase, alpha, F.dir < 0, pose);
+      text(short(p.user), x, H - 30, 18, ev.over && p.user === ev.winner ? '#ffd23f' : '#fff', 'center', alpha);
+      if (sinceOut < 0) hpBar(x, baseY - 118, F.hp / F.max, alpha);
+    } else {
+      p.x += p.dir * 18 * dt;
+      if (Math.random() < dt * 0.1) p.dir = Math.random() < 0.5 ? -1 : 1;
+      if (p.x < 70) { p.x = 70; p.dir = 1; } else if (p.x > W - 70) { p.x = W - 70; p.dir = -1; }
+      // de vez en cuando saltan (sin animación nueva: suben y vuelven a caer); se atraviesan, así no se traban
+      const nowS = performance.now() / 1000;
+      if (!p.jump && Math.random() < dt * 0.12) p.jump = { t0: nowS, h: 50 + Math.random() * 70, d: 0.8 };
+      let air = 0;
+      if (p.jump) { const u = (nowS - p.jump.t0) / p.jump.d; if (u >= 1) p.jump = null; else air = p.jump.h * 4 * u * (1 - u); }
+      const hop = air + Math.abs(Math.sin(t * 3 + p.phase)) * 8;
+      drawCreature(p.creature, p.x, H - 56 - hop, 1.1, t + p.phase, dim ? 0.35 : 1, p.dir < 0);
+      text(short(p.user), p.x, H - 30, 18, '#fff', 'center', dim ? 0.5 : 1);
+    }
+    if (p.bubble && p.bubble.until > performance.now()) {
+      const left = p.bubble.until - performance.now();
+      const F2 = F && F.outAt === null ? F : null;
+      bubble(p.bubble.text, p.x, H - 56 - (F2 ? F2.y + 128 : 108), Math.min(1, left / 400));
+    }
+  }
+}
+
+function drawTop() {
+  if (!topList.length) return;
+  const x = W - 300, y = 30;
+  ctx.save();
+  ctx.globalAlpha = 0.65; ctx.fillStyle = '#10101c';
+  ctx.beginPath(); ctx.roundRect(x, y, 270, 40 + topList.length * 34, 12); ctx.fill();
+  ctx.restore();
+  text('TOP PUNTOS', x + 135, y + 30, 22, '#ffd23f');
+  topList.forEach((e, i) => {
+    text(`${i + 1}. ${short(e.user, 13)}`, x + 16, y + 66 + i * 34, 20, '#fff', 'left');
+    text(String(e.points), x + 254, y + 66 + i * 34, 20, '#9be7ff', 'right');
+  });
+}
+
+// ── Pelea 1 vs 1 ──
+const FIGHT_MS = 8000, BANNER_MS = 4500;
+function drawFight(ev, now, t) {
+  const el = now - ev.t0;
+  const ax = W / 2 - 330, bx = W / 2 + 330, gy = 640;
+  const n = ev.turns.length;
+  const step = FIGHT_MS / Math.max(1, n);
+  const i = Math.min(n, Math.floor(el / step));       // turnos ya jugados
+  const cur = i > 0 ? ev.turns[i - 1] : null;
+  const prog = (el % step) / step;
+  const maxA = ev.maxA, maxB = ev.maxB;
+  const hpA = cur ? cur.hpA : maxA, hpB = cur ? cur.hpB : maxB;
+  const over = el >= FIGHT_MS;
+  const fade = Math.min(1, el / 400, Math.max(0, (FIGHT_MS + BANNER_MS - el) / 500));
+  ctx.save(); ctx.globalAlpha = fade * 0.55; ctx.fillStyle = '#05050f'; ctx.fillRect(0, 150, W, 650); ctx.restore();
+  for (const [name, cr, x, hp, mx, isA] of [[ev.a, ev.ca, ax, hpA, maxA, true], [ev.b, ev.cb, bx, hpB, maxB, false]]) {
+    let dx = 0, dead = over && ev.winner !== name, pose = dead ? 'faint' : null;
+    if (cur && !over) {
+      if (cur.attacker === name && prog < 0.7) pose = 'attack';
+      else if (cur.target === name && !cur.dodge && prog > 0.3) pose = 'hurt';
+      const lunge = Math.sin(prog * Math.PI);
+      if (cur.attacker === name) dx = (isA ? 1 : -1) * lunge * 120;
+      else if (cur.target === name && !cur.dodge) dx = (isA ? -1 : 1) * Math.sin(prog * 28) * 8 * (1 - prog);
+      else if (cur.target === name && cur.dodge) dx = (isA ? -1 : 1) * lunge * 70;
+    }
+    drawCreature(cr, x + dx, gy, 4, t, fade * (dead ? 0.6 : 1), !isA, pose);
+    text('@' + short(name, 16), x, gy + 56, 34, '#fff', 'center', fade);
+    // barra de vida
+    const bw = 420, bxl = x - bw / 2, by = 215;
+    ctx.save(); ctx.globalAlpha = fade;
+    ctx.fillStyle = '#000'; ctx.fillRect(bxl - 4, by - 4, bw + 8, 34);
+    ctx.fillStyle = '#3a3a3a'; ctx.fillRect(bxl, by, bw, 26);
+    const r = hp / mx; ctx.fillStyle = r > 0.5 ? '#4cd964' : r > 0.25 ? '#ffcc00' : '#ff3b30'; ctx.fillRect(bxl, by, bw * r, 26);
+    ctx.restore();
+    text(`${hp}/${mx}`, x, by + 22, 20, '#fff', 'center', fade);
+  }
+  text(ev.ca.species + '  VS  ' + ev.cb.species, W / 2, 190, 30, '#ffd23f', 'center', fade);
+  if (cur && !over && prog < 0.8) { // daño flotante sobre el que recibe
+    const onA = cur.target === ev.a, x = onA ? ax : bx;
+    const label = cur.dodge ? '¡esquivó!' : (cur.crit ? '¡CRÍTICO! -' : '-') + cur.dmg;
+    text(label, x, gy - 330 - prog * 60, cur.crit ? 52 : 42, cur.dodge ? '#9be7ff' : cur.crit ? '#ff9f0a' : '#ff453a', 'center', 1 - prog * 0.6);
+  }
+  if (over) {
+    const k = Math.min(1, (el - FIGHT_MS) / 400);
+    text('¡GANÓ @' + short(ev.winner, 16) + '!', W / 2, 330, 64 + k * 8, '#ffd23f', 'center', k * fade);
+  }
+  return el > FIGHT_MS + BANNER_MS;
+}
+
+// ── Battle royale: se avanza la simulación al tiempo real y se dibuja lo que pasa ──
+const ROYALE_BANNER = 5000;
+function royaleState(ev, now) {
+  ev.el = now - ev.t0;
+  while (!ev.sim.done && (ev.sim.t + SIM.SIM_DT) * 1000 <= ev.el) SIM.stepRoyale(ev.sim);
+  ev.over = ev.sim.done && ev.el >= ev.duration;
+}
+function drawRoyaleUI(ev) {
+  const sim = ev.sim;
+  const fade = Math.min(1, ev.el / 500, Math.max(0, (ev.duration + ROYALE_BANNER - ev.el) / 600));
+  const alive = sim.f.filter(f => f.outAt === null).length;
+  text(ev.over ? 'BATTLE ROYALE' : `BATTLE ROYALE · quedan ${alive}`, W / 2, H - 300, 40, '#ffd23f', 'center', fade); // la zona se cierra sin mostrarse
+  for (const h of sim.hits) { // daño (o "¡esquivó!") sobre el que recibe, durante 0,7 s
+    const age = sim.t - h.t;
+    if (age < 0 || age > 0.7) continue;
+    const tg = ev.byUser[h.target];
+    const label = h.miss ? '¡esquivó!' : (h.crit ? '¡CRÍTICO! -' : '-') + h.dmg;
+    text(label, tg.x, H - 190 - tg.y - age * 70, h.crit ? 32 : 26, h.miss ? '#9be7ff' : h.crit ? '#ff9f0a' : '#ff453a', 'center', fade * (1 - age / 0.9));
+  }
+  if (ev.over) text('¡GANÓ @' + short(ev.winner, 16) + '!', W / 2, H - 370, 62, '#ffd23f', 'center', Math.min(1, (ev.el - ev.duration) / 400) * fade);
+  return ev.el > ev.duration + ROYALE_BANNER;
+}
+
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  const t = now / 1000;
+  ctx.clearRect(0, 0, W, H);
+  if (event && event.kind === 'royale') royaleState(event, now); // antes de la franja: ahí se mueven y pegan
+  drawStrip(dt, t, !!event);
+  drawTop();
+  if (event) {
+    const done = event.kind === 'fight' ? drawFight(event, now, t) : drawRoyaleUI(event);
+    if (done) event = null;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ── WebSocket (mismo servidor que obs.html, con reconexión) ──
+const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+function setRoster(list) {
+  const names = new Set(list.map(p => p.user));
+  for (const u of [...creatures.keys()]) if (!names.has(u)) creatures.delete(u);
+  for (const p of list) {
+    const old = creatures.get(p.user);
+    if (old) { old.creature = p.creature; old.points = p.points; continue; }
+    creatures.set(p.user, { user: p.user, creature: p.creature, points: p.points, x: 80 + Math.random() * (W - 160), dir: Math.random() < 0.5 ? -1 : 1, phase: Math.random() * 6, bubble: null });
+  }
+}
+const maxHp = (c) => 20 + c.hp * 3;
+function onMessage(m) {
+  if (m.type === 'arena_roster') { setRoster(m.present || []); topList = m.top || []; }
+  else if (m.type === 'arena_chat') {
+    const p = creatures.get(m.user);
+    if (p) p.bubble = { text: String(m.text || '').slice(0, 80), until: performance.now() + 6000 };
+  } else if (m.type === 'arena_fight' && !event) {
+    event = { kind: 'fight', t0: performance.now(), a: m.a, b: m.b, ca: m.creatures.a, cb: m.creatures.b, turns: m.turns || [], winner: m.winner,
+      maxA: maxHp(m.creatures.a), maxB: maxHp(m.creatures.b) };
+  } else if (m.type === 'arena_royale' && !event) {
+    if (!SIM) return; // todavía no cargó la simulación
+    const sim = SIM.createRoyale(m.participants || [], m.seed);
+    const byUser = Object.fromEntries(sim.f.map(f => [f.user, f])), startX = {};
+    for (const f of sim.f) startX[f.user] = creatures.get(f.user)?.x ?? f.x;
+    event = { kind: 'royale', t0: performance.now(), sim, byUser, startX, winner: m.winner, duration: m.duration || 30000, el: 0, over: false };
+  }
+}
+function connect() {
+  const ws = new WebSocket(`${wsProto}//${location.host}`);
+  ws.onmessage = ({ data }) => { if (typeof data !== 'string') return; try { onMessage(JSON.parse(data)); } catch { } };
+  ws.onclose = () => setTimeout(connect, 2000);
+}
+connect();
+window.__arenaTest = onMessage; // para probar el overlay sin servidor
+</script>
+</body>
+</html>

@@ -32,6 +32,8 @@ import { sanitizeModelResponse } from "./lib/moderation/response-sanitizer.js";
 import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
 import { hasHate, scrubHate, isOffensiveName } from "./lib/moderation/hate-filter.js";
 import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
+import { Arena, creatureFor } from "./lib/arena.js";
+import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
 const shownName = n => (isOffensiveName(n) ? "alguien" : n); // nombres que aparecen en pantalla (overlay)
 import { dropLeadingName, searchRankedChunks, formatChatLearningContext, trimAtBoundary, isCleanForLearning } from "./lib/ai/rag-utils.js";
 import { getContextProfile, shouldIncludeBlock, selectHistoryForContext, adaptPersonaForProfile, getContextualSafetyNote, shouldUseTechPriority, TECH_PRIORITY_INSTRUCTION } from "./lib/ai/context-profiles.js";
@@ -1100,6 +1102,11 @@ class StreamChatManager {
     this.tracer = null;             // observabilidad opcional (Fase 4A, desactivada por defecto)
     setInterval(() => this._refreshTikTok().catch(() => { }), 15000).unref();
     if (IDLE_FACT_MS > 0 || PROMO_MS > 0) setInterval(() => this._idleTick(), 5000).unref();
+    setInterval(() => { // Arena: cada 5 min en vivo, puntos para todos los que están
+      if (![...this.connections.values()].some(c => c.connected)) return;
+      arena.tickPoints();
+      this._arenaRoster(true);
+    }, 300000).unref();
   }
 
   _idleTick() {
@@ -1116,6 +1123,7 @@ class StreamChatManager {
     if (IDLE_FACT_MS <= 0 || Date.now() - this._lastActivity < IDLE_FACT_MS) return;
     this._lastActivity = Date.now();
     if (Math.random() < 0.25 && this._startTrivia("idle")) return; // a veces, en vez de un tema, una trivia
+    if (Math.random() < 0.15 && this._startRoyale("idle")) return; // o un battle royale de criaturas (ella no tiene cooldown)
     let prompt, opts = { rawPrompt: true };
     // La mitad de las veces arranca un tema ella: si no, solo tiraba datos y le pedía temas al chat
     if (Math.random() < 0.5) {
@@ -1138,7 +1146,7 @@ class StreamChatManager {
     const kinds = ["goal", "tribunal"];
     const kind = kinds[this._promoTurn++ % kinds.length];
     const end = "Con tu estilo, sin rogar ni sonar desesperada, en 1-2 oraciones. No saludes.";
-    if (kind === "tribunal" && !live.tribunal) {
+    if (kind === "tribunal" && !live.tribunal && !arena.busy()) {
       // la mitad de las veces lo arma ella con lo que se viene hablando; si no sale, invita
       if (Math.random() < 0.5 && this._proposeTribunal(null, null, () => this._enqueue("NYRA", this._tribunalInvite(end), "idle", { rawPrompt: true }, PRI.idle))) return null;
       return this._tribunalInvite(end);
@@ -1170,6 +1178,121 @@ class StreamChatManager {
     this._lastChatAt = Date.now();
     console.log(`🎯 Trivia ganada por @${username}`);
     this._enqueue("NYRA", `[TRIVIA] @${shownName(username)} acertó primero tu pregunta «${t.q}»: era «${t.a[0]}». Felicitalo con tu estilo. 1 oración.`, platform, { rawPrompt: true }, PRI.event);
+  }
+
+  // ── Arena: criaturas de los viewers (lib/arena.js). El server decide quién gana; NYRA solo relata ──
+  _arenaRoster(force = false) {
+    if (!force && Date.now() - (this._rosterAt || 0) < 2000) { // throttle, con un envío final para que no se pierda el último cambio
+      this._rosterTimer ??= setTimeout(() => { this._rosterTimer = null; this._arenaRoster(true); }, 2000).unref();
+      return;
+    }
+    this._rosterAt = Date.now();
+    broadcast({ type: "arena_roster", present: arena.present(), top: arena.top(3) });
+  }
+
+  _arenaSay(text, platform) {
+    this._enqueue("NYRA", `[ARENA] ${text}`, platform, { rawPrompt: true }, PRI.event);
+  }
+
+  // Devuelve true si el mensaje era del juego (y no tiene que seguir al chat normal)
+  _arenaMessage(platform, username, rawUsername, rawText) {
+    if (isOffensiveName(username)) return false;
+    const raw = String(rawText).trim();
+    const streamer = isStreamerAccount(platform, rawUsername);
+    const addressed = /nyra/i.test(raw) || (streamer && WAKE_RE.test(raw));
+    // Predicción abierta: "!a" / "!b" (pelea) o "gana x" / "!gana x"
+    if (arena.prediction) {
+      const m = raw.match(/^!\s*gana\s+(\S.*)/i) || raw.match(/^gana\s+(\S.*)/i) || raw.match(/^!\s*([ab])\b/i);
+      if (m && arena.predict(username, m[1].trim()).ok) return true;
+    }
+    if (arena.pending && (/^!\s*acepto\b/i.test(raw) || /^(?:acepto|dale|va|de una)[\s!.¡]*$/i.test(raw)) && this._arenaAccept(username, platform)) return true;
+    if (/^!\s*puntos\b/i.test(raw)) {
+      const cd = this._pointsCd ??= new Map();
+      const k = username.toLowerCase();
+      if (Date.now() - (cd.get(k) || 0) < 60000) return true;
+      cd.set(k, Date.now());
+      this._enqueue("NYRA", `@${shownName(username)}, tenés ${arena.pointsOf(username)} puntos.`, platform, { fixed: true }, PRI.chat);
+      return true;
+    }
+    if (/^!\s*royale\b/i.test(raw) || (addressed && /(?<!\p{L})(?:battle\s*)?royale(?!\p{L})/iu.test(raw))) {
+      if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < 300000) return true; // el streamer no tiene cooldown
+      if (this._startRoyale(platform, true) && !streamer) this._lastViewerRoyale = Date.now();
+      return true;
+    }
+    const pv = raw.match(/^!\s*(?:pelea|pvp)\s+@?([\p{L}\p{N}_.]+)/iu)
+      || (addressed && raw.match(/(?<!\p{L})(?:pvp|pele[aá]|duelo|batalla|combate)(?!\p{L})\s+(?:con|contra)\s+@?([\p{L}\p{N}_.]+)/iu));
+    if (pv) {
+      if (live.tribunal) return false;
+      const r = arena.challenge(username, pv[1]);
+      if (r.ok) {
+        const p = arena.pending;
+        this._arenaSay(`@${shownName(r.a)} desafió a @${shownName(r.b)} a una pelea de criaturas. Anunciá el desafío con tu estilo y decile a @${shownName(r.b)} que tiene 30 segundos para aceptar escribiendo "acepto". 1-2 oraciones.`, platform);
+        setTimeout(() => {
+          if (arena.pending !== p) return;
+          arena.cancelPending();
+          this._arenaSay(`@${shownName(r.b)} no aceptó el duelo de @${shownName(r.a)} y se hizo el desentendido. Burlate de su cobardía con tu estilo, suave. 1 oración.`, platform);
+        }, 30000).unref();
+      } else if (r.reason === "not_present") {
+        this._enqueue("NYRA", `@${shownName(username)}, no veo a ${pv[1]} por acá.`, platform, { fixed: true }, PRI.chat);
+      }
+      return !["busy", "self"].includes(r.reason);
+    }
+    return false;
+  }
+
+  _arenaAccept(username, platform) {
+    if (live.tribunal) return false;
+    const r = arena.accept(username);
+    if (!r.ok) return false;
+    const { a, b } = r;
+    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene 60 segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
+    setTimeout(() => this._arenaResolveFight(a, b, platform), 60000).unref();
+    return true;
+  }
+
+  _arenaResolveFight(a, b, platform) {
+    const res = arena.fight(a, b);
+    broadcast({ type: "arena_fight", a, b, creatures: { a: creatureFor(a), b: creatureFor(b) }, turns: res.turns, winner: res.winner });
+    arena.addPoints(res.winner, 20);
+    const right = arena.closePrediction(res.winner).length;
+    console.log(`⚔ Arena: ${res.winner} le ganó a ${res.loser} (${right} acertaron)`);
+    this._arenaSay(`Relatá como comentarista deportiva la pelea de criaturas entre @${shownName(a)} y @${shownName(b)}. Ganó @${shownName(res.winner)}. Momentos: ${res.highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. 2-3 oraciones.`, platform);
+    setTimeout(() => arena.end(), 15000).unref(); // hasta que termina la animación del overlay no entra otra pelea
+    this._arenaRoster(true);
+  }
+
+  // Battle royale: viewers (con cooldown, lo maneja quien llama), el streamer y NYRA misma
+  _startRoyale(platform, announceFail = false) {
+    if (arena.busy() || live.tribunal) return false;
+    const users = arena.names();
+    if (users.length < 3) {
+      if (announceFail) this._arenaSay("Alguien pidió un battle royale de criaturas pero no hay suficientes luchadores en el chat (hacen falta al menos 3). Decilo con tu estilo y pedile al chat que hable para sumarse. 1-2 oraciones.", platform);
+      return false;
+    }
+    arena.active = { kind: "royale" };
+    arena.openPrediction("royale", users);
+    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene 60 segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
+    setTimeout(() => {
+      // el server y el overlay corren la misma simulación con la misma semilla: lo que se ve es lo que pasó
+      const parts = users.map(user => ({ user, creature: creatureFor(user) }));
+      const seed = Math.floor(Math.random() * 2 ** 31);
+      const r = runRoyale(parts, seed);
+      const duration = Math.round(r.t * 1000);
+      broadcast({ type: "arena_royale", participants: parts, seed, winner: r.winner, duration });
+      const right = arena.closePrediction(r.winner).length;
+      console.log(`⚔ Arena royale: ganó ${r.winner} (${right} acertaron, ${r.hits.length} golpes, ${Math.round(r.t)}s)`);
+      // el relato y los puntos esperan a que termine en pantalla, para no spoilear al ganador
+      const highlights = [
+        r.order[0] && `el primero en caer fue @${r.order[0]}`,
+        r.bigCrit && `crítico de ${r.bigCrit.dmg} de @${r.bigCrit.by} a @${r.bigCrit.to}`,
+        r.order.length && `la final fue @${r.winner} contra @${r.order.at(-1)}`,
+        r.lastBlow && `golpe final de @${r.lastBlow}`,
+      ].filter(Boolean);
+      setTimeout(() => this._arenaSay(`Relatá como comentarista deportiva el final del battle royale de criaturas. Ganó @${shownName(r.winner)}. Momentos: ${highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. 2-3 oraciones.`, platform), Math.max(0, duration - 4000)).unref(); // ~4s de latencia del modelo
+      setTimeout(() => { arena.addPoints(r.winner, 50); this._arenaRoster(true); }, duration).unref();
+      setTimeout(() => arena.end(), duration + 8000).unref();
+    }, 60000).unref();
+    return true;
   }
 
   _tribunalInvite(end) {
@@ -1346,13 +1469,19 @@ class StreamChatManager {
     const text = cleanUntrusted(rawText);
     const key = `${platform}:${username.toLowerCase()}`;
     broadcast({ type: "chat_line", username: shownName(username), text: String(rawText).slice(0, 150) }); // chat en pantalla (overlay), incluidos comandos
+    if (!isOffensiveName(username)) { // Arena: presencia + globito sobre su criatura
+      arena.seen(username);
+      this._arenaRoster();
+      broadcast({ type: "arena_chat", user: username, text: String(rawText).slice(0, 80) });
+    }
+    if (this._arenaMessage(platform, username, rawUsername, rawText)) return;
 
     // Tribunal: "!a ..." / "!b ..." son votos (con argumento opcional); no hacen hablar a NYRA
     // (se mira el texto crudo porque cleanUntrusted borra el |; live.openTribunal limpia cada parte)
     // "!tribunal tema | A | B": cualquiera lo abre si no hay uno abierto (máx. uno cada 5 min); se cierra solo a los 2 min
     const trib = String(rawText).match(/^!\s*tribunal\s+(.+?)\s*\|\s*(.+?)\s*\|\s*(.+)$/i);
     if (trib) {
-      if (live.tribunal || Date.now() - (this._lastChatTribunal || 0) < 300000) return;
+      if (live.tribunal || arena.busy() || Date.now() - (this._lastChatTribunal || 0) < 300000) return;
       this._lastChatTribunal = Date.now();
       console.log(`⚖ Tribunal abierto por @${username}: ${trib[1]}`);
       this._openTimedTribunal(trib[1], trib[2], trib[3]);
@@ -1557,6 +1686,7 @@ class StreamChatManager {
   _greetJoin(username, platform) {
     const uname = this._sanitize(username);
     const g = this._joins ??= { seen: new Set(), users: [], timer: null };
+    if (uname && !isOffensiveName(uname)) { arena.seen(uname); this._arenaRoster(); }
     if (!uname || g.seen.has(uname.toLowerCase())) return;
     g.seen.add(uname.toLowerCase());
     g.users.push(uname);
@@ -1696,7 +1826,7 @@ class StreamChatManager {
   // NYRA arma el tema y los lados: con el pedido de alguien (hint) o sola, con la charla reciente.
   // Devuelve false sin hacer nada si no corresponde ahora; onFail corre si al final no salió ninguno
   _proposeTribunal(hint, by, onFail = null) {
-    if (live.tribunal || this._proposing || Date.now() - (this._lastChatTribunal || 0) < 300000) return false;
+    if (live.tribunal || arena.busy() || this._proposing || Date.now() - (this._lastChatTribunal || 0) < 300000) return false;
     this._proposing = true;
     const talk = recentTalk().map(l => `- «${String(l).slice(0, 200)}»`).join("\n") || "(callado)";
     const ask = hint
@@ -3647,6 +3777,7 @@ app.use("/api", (req, res, next) =>
 // Rutas directas (sin necesidad de poner .html)
 app.get("/", (req, res) => res.redirect("/panel.html"));
 app.get("/obs", (req, res) => res.sendFile(join(__dirname, "public", "obs.html")));
+app.get("/arena", (req, res) => res.sendFile(join(__dirname, "public", "arena.html")));
 app.get("/overlay", (req, res) => res.sendFile(join(__dirname, "public", "overlay.html")));
 app.get("/panel", (req, res) => res.sendFile(join(__dirname, "public", "panel.html")));
 
@@ -3665,6 +3796,7 @@ const overlap = new OverlapController({
 });
 tts.sglang.getOverlapStats = () => ({ ...overlap.publicStats(), activeProvider: ai.llm?.providerId || null });
 const filters = new FilterEngine();
+const arena = new Arena({ file: join(__dirname, "nyra_arena.json") });
 const streamChat = new StreamChatManager();
 streamChat.tracer = tracer;
 streamChat.settings.respondToAll = !!filters.data.respondToAll; // respetar lo guardado (el panel lo muestra desde filters.json)
@@ -4522,6 +4654,7 @@ wss.on("connection", (ws, req) => {
     stats: kb.getStats(),
   }));
   ws.send(JSON.stringify({ type: "live_state", ...live.state() }));
+  ws.send(JSON.stringify({ type: "arena_roster", present: arena.present(), top: arena.top(3) })); // para que /arena arranque con los presentes
   if (ws.isPanel) ws.send(JSON.stringify({ type: "discord_state", ...discord.state }));
 
   ws.on("message", async (raw) => {
