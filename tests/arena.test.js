@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { Arena, creatureFor, fuzzyMatch, SPECIES } from "../lib/arena.js";
+import { Arena, creatureFor, fuzzyMatch, SPECIES, DEFAULT_CONFIG, POSES, setSpecies, eligibleSpecies, validateSprite, fileFor } from "../lib/arena.js";
 
 const mk = (t = { v: 1000 }) => ({ t, a: new Arena({ now: () => t.v }) });
 
@@ -110,4 +110,72 @@ test("desafío: solo el desafiado acepta y vence a los 30 s", () => {
   assert.equal(a.challenge("ana", "juancho").ok, true);
   t.v += 31000;
   assert.equal(a.accept("juancho").ok, false);
+});
+
+// ── Config, especies y sprites ──
+const png = (w, h, extra = 0) => { // PNG mínimo: firma + IHDR (alcanza para validateSprite)
+  const b = Buffer.alloc(33 + extra);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(b);
+  b.write("IHDR", 12, "ascii"); b.writeUInt32BE(w, 16); b.writeUInt32BE(h, 20);
+  return b;
+};
+
+test("config: arranca con los defaults, acota números y se guarda", () => {
+  const a = new Arena();
+  assert.deepEqual(a.config, DEFAULT_CONFIG);
+  a.setConfig({ predictSec: 5, royaleReward: 99999, tickPoints: "12", bg: false, winnerPvp: "abc", otra: 1 });
+  assert.equal(a.config.predictSec, 15);
+  assert.equal(a.config.royaleReward, 1000);
+  assert.equal(a.config.tickPoints, 12);
+  assert.equal(a.config.bg, false);
+  assert.equal(a.config.winnerPvp, 20);
+  assert.equal(a.config.otra, undefined);
+});
+
+test("config: los puntos usan los valores configurados", () => {
+  const { a } = mk();
+  a.setConfig({ tickPoints: 7, pvpReward: 11 });
+  a.seen("ana"); a.tickPoints();
+  assert.equal(a.pointsOf("ana"), 7);
+  a.openPrediction("pvp", ["ana", "beto"]); a.predict("ana", "a");
+  a.closePrediction("ana");
+  assert.equal(a.pointsOf("ana"), 18);
+});
+
+test("especies: solo entran las que tienen las 5 poses", () => {
+  const sp = [{ name: "Completa", file: "completa" }, { name: "Coja", file: "coja" }];
+  const has = (f, p) => f === "completa" || p !== "faint";
+  assert.deepEqual(eligibleSpecies(sp, has), ["Completa"]);
+  assert.equal(POSES.length, 5);
+});
+
+test("creatureFor: con la lista por defecto las criaturas no cambian", () => {
+  const before = [...SPECIES];
+  new Arena({ hasFile: () => true }); // todas las poses presentes → misma lista, mismo orden
+  assert.deepEqual(SPECIES, before);
+  assert.equal(creatureFor("Juan").species, "Umbra");
+  assert.equal(creatureFor("juancito").species, "Padoru");
+  setSpecies(["Solo"]);
+  assert.equal(creatureFor("Juan").species, "Solo");
+  setSpecies(before); // no contaminar el resto de los tests
+});
+
+test("especies: agregar y sacar, sin repetir", () => {
+  const a = new Arena({ hasFile: () => true });
+  assert.equal(a.addSpecies("Púa").ok, false); // ya existe
+  assert.equal(a.addSpecies("Ñandú Rojo").file, "nandu-rojo");
+  assert.ok(SPECIES.includes("Ñandú Rojo"));
+  assert.equal(a.removeSpecies("nandu-rojo"), true);
+  assert.ok(!SPECIES.includes("Ñandú Rojo"));
+  assert.equal(a.removeSpecies("nandu-rojo"), false);
+  assert.equal(fileFor("../x"), "x");
+});
+
+test("validateSprite: acepta PNG cuadrado y rechaza el resto", () => {
+  assert.equal(validateSprite(png(384, 384)).ok, true);
+  assert.equal(validateSprite(Buffer.from("GIF89a" + "x".repeat(40))).ok, false);
+  assert.equal(validateSprite(png(384, 300)).ok, false);
+  assert.equal(validateSprite(png(16, 16)).ok, false);
+  assert.equal(validateSprite(png(2048, 2048)).ok, false);
+  assert.equal(validateSprite(png(384, 384, 2 * 1024 * 1024)).ok, false);
 });

@@ -32,7 +32,7 @@ import { sanitizeModelResponse } from "./lib/moderation/response-sanitizer.js";
 import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
 import { hasHate, scrubHate, isOffensiveName } from "./lib/moderation/hate-filter.js";
 import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
-import { Arena, creatureFor } from "./lib/arena.js";
+import { Arena, creatureFor, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
 const shownName = n => (isOffensiveName(n) ? "alguien" : n); // nombres que aparecen en pantalla (overlay)
 import { dropLeadingName, searchRankedChunks, formatChatLearningContext, trimAtBoundary, isCleanForLearning } from "./lib/ai/rag-utils.js";
@@ -1215,7 +1215,7 @@ class StreamChatManager {
       return true;
     }
     if (/^!\s*royale\b/i.test(raw) || (addressed && /(?<!\p{L})(?:battle\s*)?royale(?!\p{L})/iu.test(raw))) {
-      if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < 300000) return true; // el streamer no tiene cooldown
+      if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < arena.config.royaleCooldownMin * 60000) return true; // el streamer no tiene cooldown
       if (this._startRoyale(platform, true) && !streamer) this._lastViewerRoyale = Date.now();
       return true;
     }
@@ -1245,15 +1245,15 @@ class StreamChatManager {
     const r = arena.accept(username);
     if (!r.ok) return false;
     const { a, b } = r;
-    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene 60 segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
-    setTimeout(() => this._arenaResolveFight(a, b, platform), 60000).unref();
+    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
+    setTimeout(() => this._arenaResolveFight(a, b, platform), arena.config.predictSec * 1000).unref();
     return true;
   }
 
   _arenaResolveFight(a, b, platform) {
     const res = arena.fight(a, b);
     broadcast({ type: "arena_fight", a, b, creatures: { a: creatureFor(a), b: creatureFor(b) }, turns: res.turns, winner: res.winner });
-    arena.addPoints(res.winner, 20);
+    arena.addPoints(res.winner, arena.config.winnerPvp);
     const right = arena.closePrediction(res.winner).length;
     console.log(`⚔ Arena: ${res.winner} le ganó a ${res.loser} (${right} acertaron)`);
     this._arenaSay(`Relatá como comentarista deportiva la pelea de criaturas entre @${shownName(a)} y @${shownName(b)}. Ganó @${shownName(res.winner)}. Momentos: ${res.highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. 2-3 oraciones.`, platform);
@@ -1271,7 +1271,7 @@ class StreamChatManager {
     }
     arena.active = { kind: "royale" };
     arena.openPrediction("royale", users);
-    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene 60 segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
+    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Las predicciones son gratis y solo suman puntos. 2 oraciones.`, platform);
     setTimeout(() => {
       // el server y el overlay corren la misma simulación con la misma semilla: lo que se ve es lo que pasó
       const parts = users.map(user => ({ user, creature: creatureFor(user) }));
@@ -1289,9 +1289,9 @@ class StreamChatManager {
         r.lastBlow && `golpe final de @${r.lastBlow}`,
       ].filter(Boolean);
       setTimeout(() => this._arenaSay(`Relatá como comentarista deportiva el final del battle royale de criaturas. Ganó @${shownName(r.winner)}. Momentos: ${highlights.map(h => h.replace(/@(\S+)/g, (_, u) => `@${shownName(u)}`)).join("; ")}. ${right} del chat acertaron la predicción. Usá SOLO esto, no inventes golpes. 2-3 oraciones.`, platform), Math.max(0, duration - 4000)).unref(); // ~4s de latencia del modelo
-      setTimeout(() => { arena.addPoints(r.winner, 50); this._arenaRoster(true); }, duration).unref();
+      setTimeout(() => { arena.addPoints(r.winner, arena.config.winnerRoyale); this._arenaRoster(true); }, duration).unref();
       setTimeout(() => arena.end(), duration + 8000).unref();
-    }, 60000).unref();
+    }, arena.config.predictSec * 1000).unref();
     return true;
   }
 
@@ -3778,6 +3778,7 @@ app.use("/api", (req, res, next) =>
 app.get("/", (req, res) => res.redirect("/panel.html"));
 app.get("/obs", (req, res) => res.sendFile(join(__dirname, "public", "obs.html")));
 app.get("/arena", (req, res) => res.sendFile(join(__dirname, "public", "arena.html")));
+app.get("/arena-config", (req, res) => res.json({ bg: arena.config.bg, species: arena.config.species })); // el overlay no tiene contraseña: solo fondo y especies
 app.get("/overlay", (req, res) => res.sendFile(join(__dirname, "public", "overlay.html")));
 app.get("/panel", (req, res) => res.sendFile(join(__dirname, "public", "panel.html")));
 
@@ -4270,6 +4271,56 @@ app.post("/api/alerts/:kind/test", (req, res) => {
   broadcast({ type: "alert_test", kind: req.params.kind });
   res.json({ ok: true });
 });
+
+// ─── Arena: config, especies y sprites (sección Arena del panel) ────
+const ARENA_SPRITES = join(__dirname, "public", "arena-sprites");
+const arenaChanged = () => { broadcast({ type: "arena_config" }); streamChat._arenaRoster(true); }; // el roster, porque las especies cambian qué criatura es cada uno
+app.get("/api/arena", (req, res) => res.json({
+  ok: true, config: arena.config, top: arena.top(20),
+  poses: Object.fromEntries(arena.config.species.map(s => [s.file, ARENA_POSES.filter(p => existsSync(join(ARENA_SPRITES, `${s.file}_${p}.png`)))])),
+}));
+app.post("/api/arena/config", (req, res) => {
+  arena.setConfig(req.body || {});
+  arenaChanged();
+  res.json({ ok: true, config: arena.config });
+});
+app.post("/api/arena/species", (req, res) => {
+  const r = arena.addSpecies(req.body?.name, req.body?.hue);
+  if (!r.ok) return res.status(400).json(r);
+  arenaChanged();
+  res.json({ ok: true, config: arena.config });
+});
+app.post("/api/arena/species/:file/hue", (req, res) => {
+  if (!arena.setHue(req.params.file, req.body?.hue)) return res.status(404).json({ ok: false, error: "Especie desconocida" });
+  arenaChanged();
+  res.json({ ok: true, config: arena.config });
+});
+app.delete("/api/arena/species/:file", (req, res) => { // no borra los png
+  if (!arena.removeSpecies(req.params.file)) return res.status(404).json({ ok: false, error: "Especie desconocida" });
+  arenaChanged();
+  res.json({ ok: true, config: arena.config });
+});
+app.post("/api/arena/sprite", (req, res) => {
+  const { file, pose, data } = req.body || {};
+  const sp = arena.config.species.find(s => s.file === file);
+  if (!sp || !ARENA_POSES.includes(pose)) return res.status(400).json({ ok: false, error: "Especie o pose desconocida" });
+  const b64 = String(data || "").replace(/^data:image\/png;base64,/, "");
+  if (b64.length > 3 * 1024 * 1024) return res.status(400).json({ ok: false, error: "Pesa más de 2 MB" });
+  const buf = Buffer.from(b64, "base64");
+  const v = validateSprite(buf);
+  if (!v.ok) return res.status(400).json({ ok: false, error: v.reason });
+  mkdirSync(ARENA_SPRITES, { recursive: true });
+  writeFileSync(join(ARENA_SPRITES, `${sp.file}_${pose}.png`), buf); // sp.file ya pasó por fileFor: solo [a-z0-9-]
+  arena.applySpecies(); // por si con esta pose la especie completó las 5
+  arenaChanged();
+  res.json({ ok: true });
+});
+app.post("/api/arena/reset-points", (req, res) => {
+  arena.resetPoints();
+  streamChat._arenaRoster(true);
+  res.json({ ok: true });
+});
+app.post("/api/arena/royale", (req, res) => res.json({ ok: !!streamChat._startRoyale("panel", true) })); // sin cooldown: es el streamer
 
 // Pronunciación: palabra en inglés → cómo la dice NYRA. Vale para todas las voces y para lo que mande el chat
 app.get("/api/pronunciation", (req, res) => res.json({ ok: true, words: listPronunciations() }));

@@ -28,13 +28,19 @@ function box(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round
 
 // ── Sprites (public/arena-sprites, 384x384, miran a la derecha, pies en y=352) ──
 const POSES = ['idle_1', 'idle_2', 'attack', 'hurt', 'faint'];
-const fileOf = sp => sp === 'Padoru' ? 'padoru-nyra' : sp.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+let cfg = { bg: false, species: [] }; // viene de /arena-config (panel: sección Arena)
+const speciesOf = name => cfg.species.find(s => s.name === name);
+const fileOf = name => speciesOf(name)?.file;
 const sprites = {}; // "brasin_attack" -> Image (solo si cargó)
+const bgImg = new Image(); bgImg.src = '/arena-bg.png';
 let SIM = null; import('/arena-sim.js').then(m => { SIM = m; }); // la misma simulación del royale que corre el server
-for (const sp of ['Brasín', 'Gotín', 'Musgo', 'Chispa', 'Umbra', 'Pedrusco', 'Nimbo', 'Púa', 'Padoru'])
-  for (const p of POSES) { const img = new Image(); img.onload = () => { sprites[`${fileOf(sp)}_${p}`] = img; }; img.src = `/arena-sprites/${fileOf(sp)}_${p}.png`; }
-// Cada viewer tiene un tono un poco distinto, sin perder el color de la especie (a Padoru no: se le pondría verde la piel)
-const hueShift = c => c.species === 'Padoru' ? 0 : (c.hue % 70) - 35;
+async function loadConfig() {
+  try { cfg = await (await fetch('/arena-config', { cache: 'no-store' })).json(); } catch { return; }
+  for (const sp of cfg.species)
+    for (const p of POSES) { const img = new Image(); img.onload = () => { sprites[`${sp.file}_${p}`] = img; tinted.clear(); }; img.src = `/arena-sprites/${sp.file}_${p}.png?v=${Date.now()}`; } // ?v: que tome el sprite recién subido
+}
+// Cada viewer tiene un tono un poco distinto, sin perder el color de la especie (las que no cambian de color, como Padoru, quedan igual)
+const hueShift = c => speciesOf(c.species)?.hue === false ? 0 : (c.hue % 70) - 35;
 const tinted = new Map(); // cache: girar el tono en cada frame con 30 criaturas es caro
 function spriteFor(c, pose) {
   const img = sprites[`${fileOf(c.species)}_${pose}`];
@@ -280,13 +286,15 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   const t = now / 1000;
   ctx.clearRect(0, 0, W, H);
+  if (cfg.bg && bgImg.complete && bgImg.naturalWidth) { ctx.imageSmoothingEnabled = true; ctx.drawImage(bgImg, 0, 0, W, H); ctx.imageSmoothingEnabled = false; }
   if (event && event.kind === 'royale') royaleState(event, now); // antes de la franja: ahí se mueven y pegan
+  const lift = cfg.bg ? 170 : 0; // con fondo caminan sobre la arena, no sobre el muro de piedra de abajo
+  ctx.save(); ctx.translate(0, -lift);
   drawStrip(dt, t, !!event);
+  if (event && event.kind === 'royale' && drawRoyaleUI(event)) event = null;
+  ctx.restore();
   drawTop();
-  if (event) {
-    const done = event.kind === 'fight' ? drawFight(event, now, t) : drawRoyaleUI(event);
-    if (done) event = null;
-  }
+  if (event && event.kind === 'fight' && drawFight(event, now, t)) event = null;
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
@@ -304,7 +312,8 @@ function setRoster(list) {
 }
 const maxHp = (c) => 20 + c.hp * 3;
 function onMessage(m) {
-  if (m.type === 'arena_roster') { setRoster(m.present || []); topList = m.top || []; }
+  if (m.type === 'arena_config') loadConfig();
+  else if (m.type === 'arena_roster') { setRoster(m.present || []); topList = m.top || []; }
   else if (m.type === 'arena_chat') {
     const p = creatures.get(m.user);
     if (p) p.bubble = { text: String(m.text || '').slice(0, 80), until: performance.now() + 6000 };
@@ -324,6 +333,7 @@ function connect() {
   ws.onmessage = ({ data }) => { if (typeof data !== 'string') return; try { onMessage(JSON.parse(data)); } catch { } };
   ws.onclose = () => setTimeout(connect, 2000);
 }
+loadConfig();
 connect();
 window.__arenaTest = onMessage; // para probar el overlay sin servidor
 </script>

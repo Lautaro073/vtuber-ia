@@ -209,6 +209,7 @@
     <button class="nav" type="button" data-sec="vision" onclick="switchTab('vision')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></svg>Pantalla y Discord</button>
     <button class="nav" type="button" data-sec="chat" onclick="switchTab('chat')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Charlar con NYRA</button>
     <button class="nav" type="button" data-sec="metas" onclick="switchTab('metas')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7z"/></svg>Metas y tribunal</button>
+    <button class="nav" type="button" data-sec="arena" onclick="switchTab('arena')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>Arena</button>
     <div class="nav-group">CONFIGURAR</div>
     <button class="nav" type="button" data-sec="cerebro" onclick="switchTab('cerebro')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>Cerebro y voz</button>
     <button class="nav" type="button" data-sec="pron" onclick="switchTab('pron')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg>Pronunciación</button>
@@ -459,6 +460,47 @@
           <p class="sub" id="tribStatus" role="status">Sin tribunal abierto. El chat vota con !a / !b.</p>
         </section>
       </div>
+    </section>
+
+    <!-- ═════════ ARENA ═════════ -->
+    <section class="section" id="tab-arena" aria-labelledby="h-arena">
+      <div class="page-head"><div><h1 id="h-arena">Arena</h1><p class="sub">Las criaturas de los viewers: fondo, tiempos, puntos, especies y sprites. Fuente de OBS: http://localhost:3000/arena (1920×1080).</p></div></div>
+      <div class="row">
+        <section class="card" style="flex:2 1 380px" aria-labelledby="h-arcfg">
+          <h2 class="h" id="h-arcfg">Ajustes</h2>
+          <label class="inline"><input type="checkbox" class="switch" id="arBg" onchange="arenaSaveConfig()"> Fondo de arena</label>
+          <img src="/arena-bg.png" alt="Vista previa del fondo de la arena" style="width:100%;max-width:320px;border-radius:8px;image-rendering:pixelated">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+            <div class="field"><label class="label" for="arPredictSec">PREDICCIÓN (SEG)</label><input type="number" id="arPredictSec" min="15" max="300"></div>
+            <div class="field"><label class="label" for="arRoyaleCooldownMin">ESPERA ROYALE VIEWER (MIN)</label><input type="number" id="arRoyaleCooldownMin" min="0" max="60"></div>
+            <div class="field"><label class="label" for="arTickPoints">PUNTOS CADA 5 MIN</label><input type="number" id="arTickPoints" min="0" max="100"></div>
+            <div class="field"><label class="label" for="arPvpReward">ACIERTO EN PELEA</label><input type="number" id="arPvpReward" min="0" max="1000"></div>
+            <div class="field"><label class="label" for="arRoyaleReward">ACIERTO EN ROYALE</label><input type="number" id="arRoyaleReward" min="0" max="1000"></div>
+            <div class="field"><label class="label" for="arWinnerPvp">GANADOR DE PELEA</label><input type="number" id="arWinnerPvp" min="0" max="1000"></div>
+            <div class="field"><label class="label" for="arWinnerRoyale">GANADOR DE ROYALE</label><input type="number" id="arWinnerRoyale" min="0" max="1000"></div>
+          </div>
+          <div class="inline">
+            <button class="btn btn-cyan" type="button" onclick="arenaSaveConfig()">Guardar</button>
+            <button class="btn btn-pink" type="button" onclick="arenaRoyale()" style="margin-left:auto">Arrancar battle royale ahora</button>
+          </div>
+        </section>
+        <section class="card" style="flex:1 1 280px" aria-labelledby="h-artop">
+          <div class="card-head"><h2 class="h" id="h-artop">Ranking</h2><button class="btn btn-sm btn-pink" type="button" onclick="arenaResetPoints()">Reiniciar puntos</button></div>
+          <ol id="arTop" style="margin:0;padding-left:22px;display:flex;flex-direction:column;gap:4px"></ol>
+        </section>
+      </div>
+      <section class="card" aria-labelledby="h-arsp">
+        <h2 class="h" id="h-arsp">Especies y sprites</h2>
+        <div id="arSpecies" style="display:flex;flex-direction:column;gap:12px"></div>
+        <form class="inline divider" onsubmit="event.preventDefault();arenaAddSpecies()">
+          <label class="sr-only" for="arNewName">Nombre de la especie nueva</label>
+          <input type="text" id="arNewName" class="grow" maxlength="20" placeholder="Nombre de la especie nueva">
+          <label class="inline"><input type="checkbox" id="arNewHue" checked> cambia de color por viewer</label>
+          <button class="btn" type="submit">Agregar</button>
+        </form>
+        <p class="sub">Agregar o sacar especies cambia qué criatura le toca a cada viewer. Una especie solo sale si tiene sus 5 poses.</p>
+        <p class="sub">Usá sprites de 384×384 con fondo transparente mirando a la derecha (ver docs/prompt-sprites-arena.md).</p>
+      </section>
     </section>
 
     <!-- ═════════ CEREBRO Y VOZ ═════════ -->
@@ -958,6 +1000,7 @@
     document.querySelectorAll('.nav[aria-current]').forEach(n => n.setAttribute('aria-current', 'page'));
     try { localStorage.setItem('panelSection', name); } catch { }
     if (name === 'chat') scrollBottom();
+    if (name === 'arena') loadArena();
     if (name === 'directo' && typeof loadGestures === 'function') loadGestures();
   }
   function memTab(name) {
@@ -2724,6 +2767,102 @@
   async function testAlertKind(kind) {
     const r = await postJSON(`/api/alerts/${kind}/test`);
     toast(r.ok ? 'Mirá el overlay (localhost:3000/overlay)' : `Error: ${r.error}`);
+  }
+
+  // ─ Arena: ajustes, especies y sprites ─
+  const AR_POSES = ['idle_1', 'idle_2', 'attack', 'hurt', 'faint'];
+  const AR_NUMS = ['predictSec', 'royaleCooldownMin', 'tickPoints', 'pvpReward', 'royaleReward', 'winnerPvp', 'winnerRoyale'];
+  const arId = k => 'ar' + k[0].toUpperCase() + k.slice(1);
+  async function loadArena() {
+    const r = await fetch('/api/arena').then(r => r.json()).catch(() => null);
+    if (!r?.ok) return;
+    document.getElementById('arBg').checked = r.config.bg;
+    for (const k of AR_NUMS) document.getElementById(arId(k)).value = r.config[k];
+    document.getElementById('arTop').replaceChildren(...(r.top.length ? r.top : [null]).map(e => {
+      const li = document.createElement('li');
+      li.textContent = e ? `${e.user} · ${e.points}` : 'Todavía nadie tiene puntos';
+      return li;
+    }));
+    renderArenaSpecies(r.config.species, r.poses);
+  }
+  function renderArenaSpecies(species, poses) {
+    document.getElementById('arSpecies').replaceChildren(...species.map(sp => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;flex-wrap:wrap;gap:10px;align-items:center';
+      const name = document.createElement('strong');
+      name.textContent = sp.name; name.style.cssText = 'flex:0 0 110px';
+      row.append(name);
+      for (const pose of AR_POSES) {
+        const slot = document.createElement('label');
+        slot.style.cssText = 'width:72px;height:72px;border-radius:8px;background:var(--bg2);display:grid;place-items:center;cursor:pointer;overflow:hidden;font-size:11px;text-align:center';
+        slot.title = `${pose}: clic para subir un PNG`;
+        if (poses[sp.file]?.includes(pose)) {
+          const img = document.createElement('img');
+          img.src = `/arena-sprites/${sp.file}_${pose}.png?v=${Date.now()}`; img.alt = pose; img.style.cssText = 'width:72px;height:72px;object-fit:contain';
+          slot.append(img);
+        } else slot.textContent = `falta ${pose}`;
+        const inp = document.createElement('input');
+        inp.type = 'file'; inp.accept = 'image/png'; inp.className = 'sr-only';
+        inp.onchange = () => arenaUploadSprite(sp.file, pose, inp);
+        slot.append(inp);
+        row.append(slot);
+      }
+      const hue = document.createElement('label');
+      hue.className = 'inline';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.checked = sp.hue; cb.onchange = () => arenaSetHue(sp.file, cb.checked);
+      hue.append(cb, ' cambia de color por viewer');
+      const del = document.createElement('button');
+      del.className = 'btn btn-sm btn-pink'; del.type = 'button'; del.textContent = 'Borrar'; del.style.marginLeft = 'auto';
+      del.onclick = () => arenaDeleteSpecies(sp);
+      row.append(hue, del);
+      return row;
+    }));
+  }
+  async function arenaSaveConfig() {
+    const body = { bg: document.getElementById('arBg').checked };
+    for (const k of AR_NUMS) body[k] = document.getElementById(arId(k)).value;
+    const r = await postJSON('/api/arena/config', body);
+    toast(r.ok ? '✓ Arena guardada' : `Error: ${r.error}`);
+    loadArena();
+  }
+  async function arenaRoyale() {
+    const r = await postJSON('/api/arena/royale');
+    toast(r.ok ? '⚔ Battle royale en marcha' : 'No se pudo: hay una pelea en curso, un tribunal abierto o menos de 3 en el chat');
+  }
+  async function arenaResetPoints() {
+    if (!confirm('¿Reiniciar los puntos de todos? No se puede deshacer.')) return;
+    const r = await postJSON('/api/arena/reset-points');
+    toast(r.ok ? '✓ Puntos reiniciados' : `Error: ${r.error}`);
+    loadArena();
+  }
+  async function arenaAddSpecies() {
+    const r = await postJSON('/api/arena/species', { name: document.getElementById('arNewName').value, hue: document.getElementById('arNewHue').checked });
+    toast(r.ok ? '✓ Especie agregada: subile las 5 poses' : `Error: ${r.error}`);
+    if (r.ok) document.getElementById('arNewName').value = '';
+    loadArena();
+  }
+  async function arenaSetHue(file, hue) {
+    const r = await postJSON(`/api/arena/species/${encodeURIComponent(file)}/hue`, { hue });
+    if (!r.ok) toast(`Error: ${r.error}`);
+  }
+  async function arenaDeleteSpecies(sp) {
+    if (!confirm(`¿Sacar a ${sp.name}? Los archivos png quedan, pero a los viewers les toca otra criatura.`)) return;
+    const r = await postJSON(`/api/arena/species/${encodeURIComponent(sp.file)}`, null, 'DELETE');
+    toast(r.ok ? '✓ Especie sacada' : `Error: ${r.error}`);
+    loadArena();
+  }
+  function arenaUploadSprite(file, pose, input) {
+    const f = input.files[0];
+    if (!f) return;
+    if (f.size > 2 * 1024 * 1024) return toast('Muy pesado: máximo 2 MB');
+    const fr = new FileReader();
+    fr.onload = async () => {
+      const r = await postJSON('/api/arena/sprite', { file, pose, data: fr.result }).catch(() => ({ ok: false, error: 'no se pudo subir' }));
+      toast(r.ok ? `✓ ${pose} subida` : `Error: ${r.error}`);
+      loadArena();
+    };
+    fr.readAsDataURL(f);
   }
 
   // ─ Pronunciación ─
