@@ -23,6 +23,7 @@ const CLIPS = {
   pensativa: { file: 'avatar3d/pensativa.vrma', bones: BOTH_ARMS },
   suspirar: { file: 'avatar3d/suspirar.vrma', bones: BOTH_ARMS },
   encogerse_hombros: { file: 'avatar3d/encogerse_hombros.vrma', bones: BOTH_ARMS },
+  scuba_dance: { file: 'avatar3d/scuba_dance.vrma', bones: BOTH_ARMS },
 };
 
 const EMOTION = { happy: 'happy', sad: 'sad', angry: 'angry', surprised: 'surprised', thinking: 'relaxed' };
@@ -226,7 +227,7 @@ GESTURES.mirar_reojo = {
     };
   },
 };
-// Respaldos procedurales si no cargan suspirar.vrma / encogerse_hombros.vrma
+// Respaldos procedurales si no cargan suspirar.vrma / encogerse_hombros.vrma / scuba_dance.vrma
 GESTURES.suspirar = {
   dur: 2.5, ownEase: true, expr: 'sigh',
   exprAt: p => band(p, 0.62, 1.88, 0.26),
@@ -257,6 +258,22 @@ GESTURES.encogerse_hombros = {
       rightLowerArm: mix(rest('rightLowerArm'), [-0.20, 1.55, 0.25], k),
       head: mix(rest('head'), [0.04, 0.06, -0.12], k),
       ...Object.fromEntries(Object.entries({ ...hand('left', 0.14), ...hand('right', 0.14) }).map(([b, v]) => [b, mix(rest(b), v, k)])),
+    };
+  },
+};
+GESTURES.scuba_dance = {
+  dur: 3.73, ownEase: true,
+  pose: (p, rest) => {
+    const k = band(p, 0.12, 3.20, 0.35);
+    const s = Math.sin((p - 0.47) * Math.PI / 0.233);
+    return {
+      leftUpperArm: mix(rest('leftUpperArm'), [-0.88, -0.35, -0.98], k),
+      leftLowerArm: mix(rest('leftLowerArm'), [0, -1.95, 0.20], k),
+      rightUpperArm: mix(rest('rightUpperArm'), [-1.08, 0.08 + 0.28 * s, 1.24], k),
+      rightLowerArm: mix(rest('rightLowerArm'), [0, 0.14, 0.08], k),
+      rightHand: mix(rest('rightHand'), [0, 0.16 * s, 0], k),
+      head: mix(rest('head'), [0.02, 0, 0.04 * Math.sin((p - 0.47) * Math.PI / 0.467)], k),
+      ...Object.fromEntries(Object.entries({ ...hand('left', 0.14), ...hand('right', 0.08) }).map(([b, v]) => [b, mix(rest(b), v, k)])),
     };
   },
 };

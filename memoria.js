@@ -170,13 +170,14 @@ export const GESTURES = {
   festejar: /festej|celebr|brazos arriba/,
   six_seven_numeros: new RegExp(`(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes).*${SIX_SEVEN_NUM_RE.source}|${SIX_SEVEN_NUM_RE.source}.*(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source})`),
   six_seven: new RegExp(`${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes`),
+  scuba_dance: /scuba|baile\s+del\s+gatito|gatito\s+bailando|bail(?:ar|ando|e|ecito)|danz(?:ar|a)|tirar\s+pasos|pasos\s+prohibidos/,
   saludar: /salud|mano/,
   asentir: /asent|\bsi\b/,
   negar: /neg|\bno\b/,
   mirar_reojo: /reojo|ladear(?:\s+la)?\s+cabeza|inclin(?:ar|acion)(?:\s+levemente)?\s+(?:de\s+|la\s+)?cabeza|arquear(?:\s+una)?\s+ceja|ceja\s+arqueada/,
   sonreir_de_lado: /sonr(?:eir|isa)\s+(?:de\s+(?:lado|costado)|ladeada|con\s+(?:ironia|picardia)|divertida)|media\s+sonrisa/,
 };
-const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|(?:los\s+)?numeros?\b)/g;
+const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|bail\w*|scuba\b|(?:los\s+)?numeros?\b)/g;
 export function pickGesture(raw) {
   const t = normalizeGesture(raw);
   if (!t) return null;
@@ -227,6 +228,11 @@ const CREATOR_GESTURE_RULES = [
     "sonreir_de_lado",
     /\bsonre(?:i|ir)\s+(?:de\s+(?:lado|costado)|con\s+(?:ironia|picardia))\b|\b(?:hace|tira|pone)\s+(?:una\s+)?(?:media\s+sonrisa|sonrisa\s+de\s+lado)\b/,
     /\bno\s+(?:sonrias|hagas)\b/,
+  ],
+  [
+    "scuba_dance",
+    /\bscuba(?:\s+dance)?\b|\b(?:baila|bailate|bailar|podes\s+bailar)\b|\b(?:hace|tira|manda)(?:te)?\s+(?:un\s+|el\s+)?(?:baile|bailecito|scuba(?:\s+dance)?|baile\s+del\s+gatito|pasos(?:\s+prohibidos)?)\b|\btira(?:te)?\s+unos\s+pasos\b/,
+    /\bno\s+(?:bailes|hagas|tires)\b|\b(?:deja|para)\s+de\s+bailar\b/,
   ],
   [
     "festejar",

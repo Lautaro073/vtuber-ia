@@ -59,7 +59,7 @@ try {
     ["six_seven", "six_seven"], ["six seven", "six_seven"], ["6 7", "six_seven"], ["6-7", "six_seven"],
     ["seis siete", "six_seven"], ["67", "six_seven"],
     ["six_seven_numeros", "six_seven_numeros"], ["six seven con numeros", "six_seven_numeros"], ["6 7 con los números", "six_seven_numeros"], ["six seven sin numeros", "six_seven"],
-    ["asentir", "asentir"], ["negar con la cabeza", "negar"], ["bailar", null], ["terminar", null]]) assert.equal(pickGesture(raw), g, raw);
+    ["asentir", "asentir"], ["negar con la cabeza", "negar"], ["aplaudir", null], ["terminar", null]]) assert.equal(pickGesture(raw), g, raw);
   for (const ok of ["six seven", "six-seven", "six_seven", "sixseven", "six 7", "6 seven", "seis siete",
     "seissiete", "seis 7", "6 siete", "6 y 7", "seis y siete", "sic seven", "sik seven", "6 7", "6-7",
     "6/7", "6, 7", "67", "Nira, hacé el 6 7.", "hacé el 67.", "el 6 7, dale",
@@ -76,7 +76,8 @@ try {
     ["guinar", "guinar"], ["guiño sutil", "guinar"], ["guiñar un ojo suavemente", "guinar"],
     ["mirar_reojo", "mirar_reojo"], ["mirar de reojo sonriendo", "mirar_reojo"], ["ladear la cabeza confundida", "mirar_reojo"], ["leve inclinación de cabeza", "mirar_reojo"], ["arquear una ceja curiosa", "mirar_reojo"],
     ["sonreir_de_lado", "sonreir_de_lado"], ["sonreír de lado con ironía", "sonreir_de_lado"], ["sonrisa de costado intrigante", "sonreir_de_lado"], ["sonrisa ladeada complacida", "sonreir_de_lado"], ["sonreír divertida", "sonreir_de_lado"],
-    ["negar con la cabeza sonriendo de lado", "negar"], ["asentir con una leve sonrisa", "asentir"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
+    ["negar con la cabeza sonriendo de lado", "negar"], ["asentir con una leve sonrisa", "asentir"],
+    ["scuba_dance", "scuba_dance"], ["hacer el scuba dance", "scuba_dance"], ["baile del gatito", "scuba_dance"], ["bailar", "scuba_dance"], ["tirar pasos prohibidos", "scuba_dance"], ["enojada sin bailar", "irse_enojada"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
   for (const [ok, g] of [
     ["andate enojada", "irse_enojada"],
     ["andate de la pantalla", "irse_enojada"],
@@ -101,15 +102,18 @@ try {
     ["guiñá un ojo", "guinar"],
     ["mirá de reojo", "mirar_reojo"],
     ["sonreí de lado", "sonreir_de_lado"],
+    ["hace el scuba dance", "scuba_dance"],
+    ["baila un poco", "scuba_dance"],
+    ["tira unos pasos", "scuba_dance"],
   ]) assert.equal(pickCreatorGesture(ok), g, `creator:${ok}`);
-  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no suspires", "no te encojas de hombros", "no guiñes", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
+  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no suspires", "no te encojas de hombros", "no guiñes", "no bailes", "no hagas el scuba dance", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
 
   // Wishes: depura gestos ya implementados y reserva cupo para deseos recientes al llegar al tope de 60
   const wFile = join(dir, "wishes.json");
   const w = new Wishes({ file: wFile, clean });
   w.add("cruzar los brazos con fastidio", "ya existe");
   assert.equal(w.items.length, 0, "no agrega un gesto que ya existe");
-  const tag = i => `bailar estilo${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`;
+  const tag = i => `aplaudir estilo${String.fromCharCode(97 + (i % 26))}${String.fromCharCode(97 + Math.floor(i / 26))}`;
   for (let i = 0; i < 65; i++) {
     w.add(tag(i), `ex ${i}`);
     if (i < 55) w.add(tag(i), `ex ${i} bis`); // 55 viejos con count=2

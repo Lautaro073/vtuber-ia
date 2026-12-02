@@ -282,6 +282,10 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   en Blender (`~7 cm`), `clav_lift` necesita `~0.20–0.35 rad` (siempre con `clav_fwd=0`). En Antigravity, usar el MCP
   `chrome-devtools` (`evaluate_script`, `take_screenshot`) directo sobre `/obs?3d` para inyectar JS de prueba sin
   modificar `vrm.js` en la copia.
+- **`scuba_dance` en Blender (dic 2026)**: brazo derecho extendido recto al frente (no doblado en L) con `hand_dir`
+  relativo a la muñeca real y paso intermedio suave cada medio barrido dentro de `|x| <= 0.24`; mano izquierda fija frente
+  a nariz/boca con `ClothCollider(arm, include_face=True)`. Mantener cadera y `Spine` quietos al centro y girar solo
+  `Chest`/`UpperChest` siguiendo el barrido del brazo evita rigidez mecánica tipo péndulo.
 - **Cruzar brazos y pensativa en Blender (nov 2026)** (`cruzar_brazos.vrma`, `pensativa.vrma`):
   - **Pliegues del buzo en hombros (`Tops_01_CLOTH`)**: adelantar demasiado la clavícula (`clav_fwd > 0`) junto con codos muy cerrados pincha la malla y genera picos en hombros; validar hombros y axilas en grilla.
   - **`cloth_collision.py` y `pensativa`**: usar `include_face=True` (aislando y cerrando `Face_00_SKIN`, pues `Face` completo tiene bordes abiertos) en gestos faciales. Aun así, contrastar tela-contra-tela, cuello del buzo y paridad radial con renders reales.
