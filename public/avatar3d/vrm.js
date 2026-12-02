@@ -21,11 +21,15 @@ const CLIPS = {
   six_seven_numeros: { file: 'avatar3d/six_seven.vrma', bones: BOTH_ARMS },
   cruzar_brazos: { file: 'avatar3d/cruzar_brazos.vrma', bones: BOTH_ARMS },
   pensativa: { file: 'avatar3d/pensativa.vrma', bones: BOTH_ARMS },
+  suspirar: { file: 'avatar3d/suspirar.vrma', bones: BOTH_ARMS },
+  encogerse_hombros: { file: 'avatar3d/encogerse_hombros.vrma', bones: BOTH_ARMS },
+  scuba_dance: { file: 'avatar3d/scuba_dance.vrma', bones: BOTH_ARMS },
 };
 
 const EMOTION = { happy: 'happy', sad: 'sad', angry: 'angry', surprised: 'surprised', thinking: 'relaxed' };
 const VISEME = { a: ['aa', 0.9], ei: ['ee', 0.75], o: ['oh', 0.9], u: ['ou', 0.85], fv: ['ih', 0.4], l: ['ih', 0.5] };
 const VISEME_SHAPES = ['aa', 'ee', 'ih', 'oh', 'ou'];
+const BASE_EMOS = ['happy', 'sad', 'angry', 'surprised', 'relaxed'];
 // Ojos y cejas separados de la boca por emoción: si no, Fcl_ALL_Surprised/Angry/Sorrow/Fun se suma a aa/oh al hablar y rompe la boca
 const SPLIT_EXPR = {
   happy: { eyes: [['Fcl_EYE_Joy', 0.3], ['Fcl_BRW_Joy', 0.6]], mouth: [['Fcl_MTH_Fun', 0.65]] },
@@ -33,10 +37,15 @@ const SPLIT_EXPR = {
   angry: { eyes: [['Fcl_EYE_Angry', 1], ['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.8]] },
   surprised: { eyes: [['Fcl_EYE_Surprised', 1], ['Fcl_BRW_Surprised', 1]], mouth: [['Fcl_MTH_Surprised', 0.7]] },
   relaxed: { eyes: [['Fcl_EYE_Fun', 1], ['Fcl_BRW_Fun', 1]], mouth: [['Fcl_MTH_Fun', 0.55]] },
+  wink: { eyes: [['Fcl_EYE_Joy_R', 1], ['Fcl_BRW_Joy', 0.45]], mouth: [['Fcl_MTH_Fun', 0.45]] },
+  smirk: { eyes: [['Fcl_EYE_Fun', 0.45], ['Fcl_EYE_Close_L', 0.34], ['Fcl_BRW_Joy', 0.72]], mouth: [['Fcl_MTH_Fun', 0.95], ['Fcl_MTH_Up', 0.35], ['Fcl_MTH_SkinFung_R', 1.0]] },
+  sideeye: { eyes: [['Fcl_EYE_Angry', 0.55], ['Fcl_EYE_Close', 0.14], ['Fcl_BRW_Angry', 0.68]], mouth: [['Fcl_MTH_Down', 0.75], ['Fcl_MTH_Small', 0.30]] },
+  sigh: { eyes: [['Fcl_EYE_Close', 0.78], ['Fcl_BRW_Sorrow', 0.45]], mouth: [['Fcl_MTH_Small', 0.25]] },
+  shrug: { eyes: [['Fcl_BRW_Surprised', 0.58], ['Fcl_EYE_Natural', 0.3]], mouth: [['Fcl_MTH_Fun', 0.3]] },
 };
 const EMO_EYES = Object.keys(SPLIT_EXPR).map(k => `${k}Eyes`);
 const EMO_MOUTHS = Object.keys(SPLIT_EXPR).map(k => `${k}Mouth`);
-const SHAPES = ['happy', 'sad', 'angry', 'surprised', 'relaxed', ...EMO_EYES, ...EMO_MOUTHS, ...VISEME_SHAPES, 'blink'];
+const SHAPES = [...BASE_EMOS, ...EMO_EYES, ...EMO_MOUTHS, ...VISEME_SHAPES, 'blink'];
 
 // Dedos: curl 0 = mano abierta, ~1.2 = puño. En pose T la palma mira abajo: se cierran girando en z
 function hand(side, curl, thumb = curl * 0.6, fingers = ['Index', 'Middle', 'Ring', 'Little']) {
@@ -154,6 +163,117 @@ GESTURES.pensativa = {
         ...hand('right', 0.95, 0.4),
         ...hand('right', 0.22, 0.4, ['Index']),
       }).map(([b, v]) => [b, mix(rest(b), v, k)])),
+    };
+  },
+};
+// Gestos expresivos directos del visor (aprovechan Fcl_EYE_Joy_R, gaze y cabeza/pecho)
+GESTURES.guinar = {
+  dur: 1.65, ownEase: true, expr: 'wink',
+  exprAt: p => band(p, 0.16, 0.96, 0.16),
+  gazeAt: () => [0, 0, 0],
+  pose: (p, rest) => {
+    const k = band(p, 0.08, 1.15, 0.35);
+    return {
+      chest: mix(rest('chest'), [0.02, -0.04, -0.03], k),
+      neck: mix(rest('neck'), [-0.02, -0.04, 0.05], k),
+      head: mix(rest('head'), [-0.03, -0.07, 0.13], k),
+      rightShoulder: mix(rest('rightShoulder'), [0, 0, -0.04], k),
+    };
+  },
+};
+GESTURES.sonreir_de_lado = {
+  // Referencia: Hermione smug grin + Kristen Bell smirk (ladeo marcado de cabeza, hombro izquierdo alzado, mirada directa, boca asimétrica con colmillo/smirk)
+  dur: 2.5, ownEase: true, expr: 'smirk',
+  exprAt: p => band(p, 0.14, 1.92, 0.28),
+  gazeAt: () => [0, 0.04, 0],
+  pose: (p, rest) => {
+    const k = band(p, 0.10, 1.85, 0.42);
+    const nod = Math.sin(smooth((p - 0.35) / 0.7) * Math.PI) * 0.035 * k;
+    return {
+      spine: mix(rest('spine'), [-0.025, 0.04, 0.025], k),
+      chest: mix(rest('chest'), [-0.03, 0.08, 0.045], k),
+      upperChest: mix(rest('upperChest'), [-0.02, 0.05, 0.03], k),
+      neck: mix(rest('neck'), [-0.02, 0.06, -0.07], k),
+      head: mix(rest('head'), [-0.06 + nod, 0.14, -0.24], k),
+      leftShoulder: mix(rest('leftShoulder'), [0, 0, 0.05], k),
+      rightShoulder: mix(rest('rightShoulder'), [0, 0, -0.025], k),
+      leftUpperArm: mix(rest('leftUpperArm'), [-0.04, 0.04, -1.27], k),
+      rightUpperArm: mix(rest('rightUpperArm'), [0.03, -0.03, 1.27], k),
+    };
+  },
+};
+GESTURES.mirar_reojo = {
+  // Referencia: Popeyes Kid + Red Mug side-eye (torso y cabeza girados ~20° hacia afuera con mentón bajo, ceño chato, boca seria y pupilas clavadas al costado mirando a cámara)
+  dur: 2.6, ownEase: true, expr: 'sideeye',
+  exprAt: p => band(p, 0.14, 2.02, 0.24),
+  eyeBoost: p => band(p, 0.14, 2.00, 0.22),
+  gazeAt: p => {
+    const k = band(p, 0.14, 2.00, 0.20);
+    // micro-doble mirada tipo Popeyes Kid: breve amague al medio y vuelve a clavar el reojo
+    const dip = band(p, 1.05, 1.28, 0.10);
+    const side = k * (1 - 0.38 * dip);
+    return [4.5 * side, -0.06 * k, 0];
+  },
+  pose: (p, rest) => {
+    const k = band(p, 0.08, 1.98, 0.38);
+    return {
+      spine: mix(rest('spine'), [0.01, -0.03, -0.005], k),
+      chest: mix(rest('chest'), [0.02, -0.06, -0.01], k),
+      upperChest: mix(rest('upperChest'), [0.01, -0.04, -0.005], k),
+      neck: mix(rest('neck'), [0.02, -0.06, 0.01], k),
+      head: mix(rest('head'), [0.06, -0.18, 0.02], k),
+      rightShoulder: mix(rest('rightShoulder'), [0, 0, -0.03], k),
+      leftShoulder: mix(rest('leftShoulder'), [0, 0, -0.015], k),
+    };
+  },
+};
+// Respaldos procedurales si no cargan suspirar.vrma / encogerse_hombros.vrma / scuba_dance.vrma
+GESTURES.suspirar = {
+  dur: 2.5, ownEase: true, expr: 'sigh',
+  exprAt: p => band(p, 0.62, 1.88, 0.26),
+  gazeAt: p => { const k = band(p, 0.65, 1.85, 0.25); return [0.42 * k, -0.32 * k, 0]; },
+  pose: (p, rest) => {
+    const inh = band(p, 0.05, 0.45, 0.28);
+    const exh = band(p, 0.65, 1.80, 0.42);
+    return {
+      spine: mix(rest('spine'), [0.04 * exh - 0.02 * inh, 0, 0.02 * exh], Math.max(inh, exh)),
+      chest: mix(rest('chest'), [0.05 * exh - 0.025 * inh, 0, 0.02 * exh], Math.max(inh, exh)),
+      leftShoulder: mix(rest('leftShoulder'), [0, 0, 0.06 * inh - 0.06 * exh], Math.max(inh, exh)),
+      rightShoulder: mix(rest('rightShoulder'), [0, 0, -0.06 * inh + 0.06 * exh], Math.max(inh, exh)),
+      head: mix(rest('head'), [0.11 * exh - 0.04 * inh, -0.07 * exh, 0.11 * exh], Math.max(inh, exh)),
+    };
+  },
+};
+GESTURES.encogerse_hombros = {
+  dur: 2.2, ownEase: true, expr: 'shrug',
+  exprAt: p => band(p, 0.22, 1.55, 0.22),
+  pose: (p, rest) => {
+    const k = band(p, 0.12, 1.48, 0.34);
+    return {
+      leftShoulder: mix(rest('leftShoulder'), [0, 0, 0.14], k),
+      rightShoulder: mix(rest('rightShoulder'), [0, 0, -0.16], k),
+      leftUpperArm: mix(rest('leftUpperArm'), [-0.16, 0.15, -1.08], k),
+      rightUpperArm: mix(rest('rightUpperArm'), [-0.16, -0.15, 1.06], k),
+      leftLowerArm: mix(rest('leftLowerArm'), [-0.20, -1.55, -0.25], k),
+      rightLowerArm: mix(rest('rightLowerArm'), [-0.20, 1.55, 0.25], k),
+      head: mix(rest('head'), [0.04, 0.06, -0.12], k),
+      ...Object.fromEntries(Object.entries({ ...hand('left', 0.14), ...hand('right', 0.14) }).map(([b, v]) => [b, mix(rest(b), v, k)])),
+    };
+  },
+};
+GESTURES.scuba_dance = {
+  dur: 3.73, ownEase: true,
+  pose: (p, rest) => {
+    const k = band(p, 0.12, 3.20, 0.35);
+    const s = Math.sin((p - 0.47) * Math.PI / 0.233);
+    return {
+      leftUpperArm: mix(rest('leftUpperArm'), [-0.88, -0.35, -0.98], k),
+      leftLowerArm: mix(rest('leftLowerArm'), [0, -1.95, 0.20], k),
+      rightUpperArm: mix(rest('rightUpperArm'), [-1.08, 0.08 + 0.28 * s, 1.24], k),
+      rightLowerArm: mix(rest('rightLowerArm'), [0, 0.14, 0.08], k),
+      rightHand: mix(rest('rightHand'), [0, 0.16 * s, 0], k),
+      head: mix(rest('head'), [0.02, 0, 0.04 * Math.sin((p - 0.47) * Math.PI / 0.467)], k),
+      ...Object.fromEntries(Object.entries({ ...hand('left', 0.14), ...hand('right', 0.08) }).map(([b, v]) => [b, mix(rest(b), v, k)])),
     };
   },
 };
@@ -443,6 +563,9 @@ export async function start(container, url, face, getState) {
   gaze.position.copy(camera.position);
   scene.add(gaze);
   vrm.lookAt.target = gaze;
+  const lookApplier = vrm.lookAt?.applier;
+  const innerEyeScale = lookApplier?.rangeMapHorizontalInner?.outputScale ?? 8;
+  const outerEyeScale = lookApplier?.rangeMapHorizontalOuter?.outputScale ?? 12;
 
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = container;
@@ -473,9 +596,10 @@ export async function start(container, url, face, getState) {
     const env = g ? (g.ownEase ? 1 : Math.max(0, Math.min(1, p / 0.3, (g.dur - p) / 0.3))) : 0;
 
     // Expresiones: suavizadas para que no salten de un frame al otro
+    const fxP = g?.fxT ? g.fxT(p) : p;
     const target = Object.fromEntries(SHAPES.map(s => [s, 0]));
     const emo = g?.expr || EMOTION[face.emo];
-    const emoWeight = face.emo === 'thinking' && !g?.expr ? 0.4 : 1;
+    const emoWeight = g?.expr ? (g.exprAt ? g.exprAt(fxP) : 1) : (face.emo === 'thinking' ? 0.4 : 1);
     const talking = state.includes('speaking');
     const v = VISEME[face.mouth];
     if (v) target[v[0]] = v[1];
@@ -483,15 +607,15 @@ export async function start(container, url, face, getState) {
       if (splitReady.has(emo)) {
         target[`${emo}Eyes`] = emoWeight;
         if (!talking && !v) target[`${emo}Mouth`] = emoWeight; // boca emocional solo en reposo; al hablar mandan los visemas
-      } else {
+      } else if (BASE_EMOS.includes(emo)) {
         target[emo] = emoWeight;
       }
     }
     if (t > nextBlink) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; }
-    // la cara feliz completa (fallback sin happyEyes) ya cierra los ojos: parpadear encima los deforma
-    target.blink = t < blinkUntil && weights.happy < 0.3 ? 1 : 0;
+    // la cara feliz completa (fallback sin happyEyes), el guiño, el smirk asimétrico, el suspiro y mirar de reojo controlan ojos: no parpadear encima
+    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.smirkEyes < 0.1 && target.sighEyes < 0.1 && target.sideeyeEyes < 0.1 ? 1 : 0;
     for (const s of SHAPES) {
-      const speed = s === 'blink' ? 40 : (s.length === 2 || s.endsWith('Mouth')) ? 25 : 8; // boca rápida; ojos y emociones suaves
+      const speed = s === 'blink' ? 40 : (s.length === 2 || s.endsWith('Mouth') || s === 'winkEyes') ? 25 : 8; // boca y guiño rápidos; emociones suaves
       weights[s] += (target[s] - weights[s]) * Math.min(1, dt * speed);
     }
     // Tope de apertura total: evitar que dos visemas en transición o una emoción residual sumen más de 1.0 y rompan la boca
@@ -503,18 +627,18 @@ export async function start(container, url, face, getState) {
     }
     const mouthBudget = Math.max(0, 1 - visemeSum);
     for (const s of EMO_MOUTHS) weights[s] = Math.min(weights[s], mouthBudget);
-    for (const s of Object.keys(SPLIT_EXPR)) weights[s] = splitReady.has(s) ? 0 : Math.min(weights[s], mouthBudget);
+    for (const s of BASE_EMOS) weights[s] = splitReady.has(s) ? 0 : Math.min(weights[s], mouthBudget);
     for (const s of SHAPES) vrm.expressionManager.setValue(s, weights[s]);
 
     // Cuerpo vivo sin animaciones: respira, se reparte el peso, la cabeza deriva y sigue la voz, la mirada se escapa
     const k = still ? 0 : 1;
     const talk = state.includes('speaking'), think = state.includes('thinking');
     voice += ((talk ? visemeSum : 0) - voice) * Math.min(1, dt * 6); // apertura de boca suavizada = energía de la voz
-    bone('spine').rotation.x = k * Math.sin(t * 1.6) * 0.015;
-    bone('upperChest') && (bone('upperChest').rotation.x = k * Math.sin(t * 1.6 - 0.4) * 0.012); // el pecho sube un poco después
-    bone('chest').rotation.z = k * Math.sin(t * 0.7) * 0.012;
+    const spineRest = [k * Math.sin(t * 1.6) * 0.015, 0, 0];
+    const uchestRest = [k * Math.sin(t * 1.6 - 0.4) * 0.012, 0, 0];
+    const chestRest = [0, 0, k * Math.sin(t * 0.7) * 0.012];
+    const neckRest = [k * voice * 0.07, 0, 0];
     bone('hips').rotation.z = k * wob(t, 0.23, 0.37) * 0.018; // cambia el peso de pierna, lento
-    bone('neck').rotation.x = k * voice * 0.07; // cabecea en las sílabas fuertes, no con un seno fijo
     const headRest = bone('head').userData.rest ??= [0, 0, 0];
     const headTo = [
       k * (wob(t, 0.41, 0.67) * 0.025 + (think ? -0.06 : 0)),
@@ -522,18 +646,25 @@ export async function start(container, url, face, getState) {
       think ? 0.14 : k * Math.sin(t * 0.5) * 0.03,
     ];
     for (let i = 0; i < 3; i++) headRest[i] += (headTo[i] - headRest[i]) * Math.min(1, dt * 4);
-    // Mirada: casi siempre a cámara, con escapes cortos; pensando mira arriba a un costado
+    // Mirada: casi siempre a cámara, con escapes cortos; pensando mira arriba a un costado; un gesto puede fijarla
     if (t > nextGlance) {
       const away = think || Math.random() < 0.3;
       glance.set(away ? (Math.random() - 0.5) * (think ? 1.2 : 0.5) : 0, away ? (think ? 0.45 : (Math.random() - 0.5) * 0.25) : 0, 0);
       nextGlance = t + (away ? 0.6 + Math.random() * 0.9 : 1.5 + Math.random() * 3);
       if (away && Math.random() < 0.4 && t > blinkUntil + 0.5) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; } // se parpadea al mover los ojos
     }
-    gaze.position.lerp(gazeTo.copy(camera.position).add(glance), Math.min(1, dt * 18)); // los ojos saltan rápido
+    const gOff = g?.gazeAt?.(fxP);
+    gazeTo.copy(camera.position).add(gOff ? new THREE.Vector3(...gOff) : glance);
+    gaze.position.lerp(gazeTo, Math.min(1, dt * 18)); // los ojos saltan rápido
+    const eyeBoost = g?.eyeBoost ? g.eyeBoost(fxP) : 0;
+    if (lookApplier?.rangeMapHorizontalInner && lookApplier?.rangeMapHorizontalOuter) {
+      lookApplier.rangeMapHorizontalInner.outputScale = innerEyeScale + (13 - innerEyeScale) * eyeBoost;
+      lookApplier.rangeMapHorizontalOuter.outputScale = outerEyeScale + (16 - outerEyeScale) * eyeBoost;
+    }
 
     // Gesto encima del reposo
-    const base = { ...REST, head: headRest };
-    const pose = g && !g.clip ? { ...g.pose(p, name => base[name]), ...(g.walk ? walkPose(p) : {}) } : {};
+    const base = { ...REST, spine: spineRest, chest: chestRest, upperChest: uchestRest, neck: neckRest, head: headRest };
+    const pose = g && !g.clip ? { ...g.pose(fxP, name => base[name]), ...(g.walk ? walkPose(p) : {}) } : {};
     for (const [name, rest] of Object.entries(base)) {
       const to = pose[name] || rest;
       bone(name)?.rotation.set(...rest.map((r, i) => r + (to[i] - r) * env));
