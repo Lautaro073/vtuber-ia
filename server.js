@@ -35,6 +35,13 @@ import { looksRisky, riskPrompt, parseRisk } from "./lib/moderation/risk-learn.j
 import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
 import { Arena, creatureFor, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
+// Si le preguntan por los bichitos / la arena, NYRA sabe qué son (antes respondía "parecen bichitos del fondo")
+const ARENA_ASK_RE = /bichit|criatur|arena|royale|pvp|pele[ae]|duelo|mascot|pok[eé]m|monstru|animalit|personajit|mis puntos|puntos tengo|!puntos|mi bicho|tu bicho/i; // "puntos" solo no: se confunde con los de las metas
+function arenaNote(username) {
+  const c = creatureFor(username), pts = arena.pointsOf(username);
+  const top = arena.top(3).map(e => `@${shownName(e.user)} (${e.points})`).join(", ");
+  return ` [ARENA (es un juego tuyo del directo, explicalo como tuyo si viene al caso): abajo en pantalla camina un bichito pixel art por cada viewer que entra o escribe, con globos de lo que escribe. Especies: ${arena.config.species.map(s => s.name).join(", ")} (Padoru es una versión tuya de Papá Noel). Pelea 1 contra 1: "!pelea @alguien" o "nyra quiero pvp con…", y el otro acepta con "acepto". Battle royale: "!royale" (pelean todos los presentes). El chat predice gratis quién gana ("!a"/"!b" en peleas, "!gana @nombre" en el royale) y suma puntos; también suman por estar en el live. "!puntos" dice los tuyos. No hay apuestas: los puntos son solo para el ranking.${arena.names().length ? ` Ahora hay ${arena.names().length} bichitos en la arena.` : ""} El de @${shownName(username)} es un ${c.species} (ataque ${c.atk}, defensa ${c.def}, velocidad ${c.spd}, vida ${c.hp}) y tiene ${pts} puntos.${top ? ` Top: ${top}.` : ""} No inventes otras reglas.]`;
+}
 const shownName = n => (isOffensiveName(n) ? "alguien" : n); // nombres que aparecen en pantalla (overlay)
 import { dropLeadingName, searchRankedChunks, formatChatLearningContext, trimAtBoundary, isCleanForLearning } from "./lib/ai/rag-utils.js";
 import { getContextProfile, shouldIncludeBlock, selectHistoryForContext, adaptPersonaForProfile, getContextualSafetyNote, shouldUseTechPriority, TECH_PRIORITY_INSTRUCTION } from "./lib/ai/context-profiles.js";
@@ -2039,6 +2046,7 @@ class StreamChatManager {
       const looksSuggestion = !opts.rawPrompt && SUGGEST_RE.test(text);
       if (looksSuggestion) note += ` Esto es una sugerencia para el stream: respondé y terminá con [SUGERENCIA: resumen en pocas palabras].`;
       if (!opts.rawPrompt) note += diceNote(goalQueryText) + rouletteNote(goalQueryText); // el azar lo pone el server
+      if (!opts.rawPrompt && ARENA_ASK_RE.test(goalQueryText)) note += arenaNote(username); // le preguntan por los bichitos
       if (!opts.rawPrompt && this._trivia) note += ` Hay una trivia abierta en el chat («${this._trivia.q}»): si te dan una respuesta equivocada, decí que no es esa, pero no digas ni insinúes la correcta.`;
       const viewerKey = `${platform}:${String(username || "").toLowerCase()}`;
       const strikes = (this._viewerStrikes ??= new Map()).get(viewerKey) || 0;
