@@ -317,12 +317,15 @@ requestAnimationFrame(frame);
 const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
 function setRoster(list) {
   const names = new Set(list.map(p => p.user));
-  for (const u of [...creatures.keys()]) if (!names.has(u)) creatures.delete(u);
-  for (const p of list) {
-    const old = creatures.get(p.user);
-    if (old) { old.creature = p.creature; old.points = p.points; continue; }
-    creatures.set(p.user, { user: p.user, creature: p.creature, points: p.points, x: 80 + Math.random() * (W - 160), dir: Math.random() < 0.5 ? -1 : 1, phase: Math.random() * 6, bubble: null });
-  }
+  // con mucha gente el server saca de la lista a los más viejos (tope 30): a los que están peleando el royale no se los borra
+  const fighting = event && event.kind === 'royale' ? event.byUser : {};
+  for (const u of [...creatures.keys()]) if (!names.has(u) && !fighting[u]) creatures.delete(u);
+  for (const p of list) addCreature(p);
+}
+function addCreature(p) {
+  const old = creatures.get(p.user);
+  if (old) { old.creature = p.creature; if (p.points !== undefined) old.points = p.points; return; }
+  creatures.set(p.user, { user: p.user, creature: p.creature, points: p.points || 0, x: 80 + Math.random() * (W - 160), dir: Math.random() < 0.5 ? -1 : 1, phase: Math.random() * 6, bubble: null });
 }
 const maxHp = (c) => 20 + c.hp * 3;
 function onMessage(m) {
@@ -337,6 +340,7 @@ function onMessage(m) {
   } else if (m.type === 'arena_royale' && !event) {
     if (!SIM) return; // todavía no cargó la simulación
     const sim = SIM.createRoyale(m.participants || [], m.seed);
+    for (const p of m.participants || []) addCreature(p); // por si alguno ya no estaba en pantalla
     const byUser = Object.fromEntries(sim.f.map(f => [f.user, f])), startX = {};
     for (const f of sim.f) startX[f.user] = creatures.get(f.user)?.x ?? f.x;
     event = { kind: 'royale', t0: performance.now(), sim, byUser, startX, winner: m.winner, duration: m.duration || 30000, el: 0, over: false };

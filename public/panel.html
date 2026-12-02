@@ -55,6 +55,7 @@
   .sub { font-size: 13px; color: var(--dim); line-height: 1.45; }
   .label { font: 600 12px Inter, sans-serif; color: var(--dim); letter-spacing: .02em; }
   .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  [hidden] { display: none !important; } /* si no, .field / .card (display:flex) pisan el atributo hidden */
   .inline { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   .inline > input[type=text], .inline > input[type=url], .inline > .grow { flex: 1 1 160px; min-width: 0; }
   .chip { font: 500 12px 'JetBrains Mono', monospace; display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 999px; background: var(--panel2); border: 1px solid var(--border); color: #c4cdf0; white-space: nowrap; }
@@ -494,18 +495,19 @@
             <div class="field"><label class="label" for="arSpriteSize">TAMAÑO BICHITOS (%)</label><input type="number" id="arSpriteSize" min="50" max="300" step="10"></div>
             <div class="field"><label class="label" for="arPredictSec">PREDICCIÓN (SEG)</label><input type="number" id="arPredictSec" min="15" max="300"></div>
             <div class="field"><label class="label" for="arRoyaleCooldownMin">ESPERA ROYALE VIEWER (MIN)</label><input type="number" id="arRoyaleCooldownMin" min="0" max="60"></div>
-            <div class="field"><label class="label" for="arTickPoints">PUNTOS CADA 5 MIN</label><input type="number" id="arTickPoints" min="0" max="100"></div>
-            <div class="field"><label class="label" for="arPvpReward">ACIERTO EN PELEA</label><input type="number" id="arPvpReward" min="0" max="1000"></div>
-            <div class="field"><label class="label" for="arRoyaleReward">ACIERTO EN ROYALE</label><input type="number" id="arRoyaleReward" min="0" max="1000"></div>
-            <div class="field"><label class="label" for="arWinnerPvp">GANADOR DE PELEA</label><input type="number" id="arWinnerPvp" min="0" max="1000"></div>
-            <div class="field"><label class="label" for="arWinnerRoyale">GANADOR DE ROYALE</label><input type="number" id="arWinnerRoyale" min="0" max="1000"></div>
+            <div class="field" hidden><label class="label" for="arTickPoints">PUNTOS CADA 5 MIN</label><input type="number" id="arTickPoints" min="0" max="100"></div>
+            <div class="field" hidden><label class="label" for="arPvpReward">ACIERTO EN PELEA</label><input type="number" id="arPvpReward" min="0" max="1000"></div>
+            <div class="field" hidden><label class="label" for="arRoyaleReward">ACIERTO EN ROYALE</label><input type="number" id="arRoyaleReward" min="0" max="1000"></div>
+            <div class="field" hidden><label class="label" for="arWinnerPvp">GANADOR DE PELEA</label><input type="number" id="arWinnerPvp" min="0" max="1000"></div>
+            <div class="field" hidden><label class="label" for="arWinnerRoyale">GANADOR DE ROYALE</label><input type="number" id="arWinnerRoyale" min="0" max="1000"></div>
           </div>
           <div class="inline">
             <button class="btn btn-cyan" type="button" onclick="arenaSaveConfig()">Guardar</button>
             <button class="btn btn-pink" type="button" onclick="arenaRoyale()" style="margin-left:auto">Arrancar battle royale ahora</button>
           </div>
         </section>
-        <section class="card" style="flex:1 1 280px" aria-labelledby="h-artop">
+        <!-- Puntos apagados: TikTok restringía el LIVE (interacción incentivada). El ranking y sus campos quedan escondidos. -->
+        <section class="card" style="flex:1 1 280px" aria-labelledby="h-artop" hidden>
           <div class="card-head"><h2 class="h" id="h-artop">Ranking</h2><button class="btn btn-sm btn-pink" type="button" onclick="arenaResetPoints()">Reiniciar puntos</button></div>
           <ol id="arTop" style="margin:0;padding-left:22px;display:flex;flex-direction:column;gap:4px"></ol>
         </section>

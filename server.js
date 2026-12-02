@@ -36,11 +36,10 @@ import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from ".
 import { Arena, creatureFor, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
 // Si le preguntan por los bichitos / la arena, NYRA sabe qué son (antes respondía "parecen bichitos del fondo")
-const ARENA_ASK_RE = /bichit|criatur|arena|royale|pvp|pele[ae]|duelo|mascot|pok[eé]m|monstru|animalit|personajit|mis puntos|puntos tengo|!puntos|mi bicho|tu bicho/i; // "puntos" solo no: se confunde con los de las metas
+const ARENA_ASK_RE = /bichit|criatur|arena|royale|pvp|pele[ae]|duelo|mascot|pok[eé]m|monstru|animalit|personajit|mi bicho|tu bicho/i;
 function arenaNote(username) {
-  const c = creatureFor(username), pts = arena.pointsOf(username);
-  const top = arena.top(3).map(e => `@${shownName(e.user)} (${e.points})`).join(", ");
-  return ` [ARENA (es un juego tuyo del directo, explicalo como tuyo si viene al caso): abajo en pantalla camina un bichito pixel art por cada viewer que entra o escribe, con globos de lo que escribe. Especies: ${arena.config.species.map(s => s.name).join(", ")} (Padoru es una versión tuya de Papá Noel). Pelea 1 contra 1: "!pelea @alguien" o "nyra quiero pvp con…", y el otro acepta con "acepto". Battle royale: "!royale" (pelean todos los presentes). El chat predice gratis quién gana ("!a"/"!b" en peleas, "!gana @nombre" en el royale) y suma puntos${arena.config.tickPoints > 0 ? "; también suman por estar en el live" : ""}. "!puntos" dice los tuyos. No hay apuestas: los puntos son solo para el ranking.${arena.names().length ? ` Ahora hay ${arena.names().length} bichitos en la arena.` : ""} El de @${shownName(username)} es un ${c.species} (ataque ${c.atk}, defensa ${c.def}, velocidad ${c.spd}, vida ${c.hp}) y tiene ${pts} puntos.${top ? ` Top: ${top}.` : ""} No inventes otras reglas.]`;
+  const c = creatureFor(username);
+  return ` [ARENA (es un juego tuyo del directo, explicalo como tuyo si viene al caso): abajo en pantalla camina un bichito pixel art por cada viewer que entra o escribe, con globos de lo que escribe. Especies: ${arena.config.species.map(s => s.name).join(", ")} (Padoru es una versión tuya de Papá Noel). Pelea 1 contra 1: "!pelea @alguien" o "nyra quiero pvp con…", y el otro acepta con "acepto". Battle royale: "!royale" (pelean todos los presentes). El chat puede predecir quién gana ("!a"/"!b" en peleas, "!gana @nombre" en el royale), solo por diversión: no hay puntos, premios ni apuestas, y no los menciones.${arena.names().length ? ` Ahora hay ${arena.names().length} bichitos en la arena.` : ""} El de @${shownName(username)} es un ${c.species} (ataque ${c.atk}, defensa ${c.def}, velocidad ${c.spd}, vida ${c.hp}). No inventes otras reglas.]`;
 }
 const shownName = n => (isOffensiveName(n) ? "alguien" : n); // nombres que aparecen en pantalla (overlay)
 import { dropLeadingName, searchRankedChunks, formatChatLearningContext, trimAtBoundary, isCleanForLearning } from "./lib/ai/rag-utils.js";
@@ -1128,11 +1127,6 @@ class StreamChatManager {
     this.tracer = null;             // observabilidad opcional (Fase 4A, desactivada por defecto)
     setInterval(() => this._refreshTikTok().catch(() => { }), 15000).unref();
     if (IDLE_FACT_MS > 0 || PROMO_MS > 0) setInterval(() => this._idleTick(), 5000).unref();
-    setInterval(() => { // Arena: cada 5 min en vivo, puntos para todos los que están
-      if (![...this.connections.values()].some(c => c.connected)) return;
-      arena.tickPoints();
-      this._arenaRoster(true);
-    }, 300000).unref();
   }
 
   _idleTick() {
@@ -1233,14 +1227,7 @@ class StreamChatManager {
       if (m && arena.predict(username, m[1].trim()).ok) return true;
     }
     if (arena.pending && (/^!\s*acepto\b/i.test(raw) || /^(?:acepto|dale|va|de una)[\s!.¡]*$/i.test(raw)) && this._arenaAccept(username, platform)) return true;
-    if (/^!\s*puntos\b/i.test(raw)) {
-      const cd = this._pointsCd ??= new Map();
-      const k = username.toLowerCase();
-      if (Date.now() - (cd.get(k) || 0) < 60000) return true;
-      cd.set(k, Date.now());
-      this._enqueue("NYRA", `@${shownName(username)}, tenés ${arena.pointsOf(username)} puntos.`, platform, { fixed: true }, PRI.chat);
-      return true;
-    }
+    if (/^!\s*puntos\b/i.test(raw)) return true; // ya no hay puntos (TikTok restringía el LIVE): se ignora sin responder
     if (/^!\s*royale\b/i.test(raw) || (addressed && /(?<!\p{L})(?:battle\s*)?royale(?!\p{L})/iu.test(raw))) {
       if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < arena.config.royaleCooldownMin * 60000) return true; // el streamer no tiene cooldown
       if (this._startRoyale(platform, true) && !streamer) this._lastViewerRoyale = Date.now();
@@ -1272,7 +1259,7 @@ class StreamChatManager {
     const r = arena.accept(username);
     if (!r.ok) return false;
     const { a, b } = r;
-    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Las predicciones son gratis y solo suman puntos (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
+    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Es solo por diversión: no hay premios ni puntos, no los menciones (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
     setTimeout(() => this._arenaResolveFight(a, b, platform), arena.config.predictSec * 1000).unref();
     return true;
   }
@@ -1298,7 +1285,7 @@ class StreamChatManager {
     }
     arena.active = { kind: "royale" };
     arena.openPrediction("royale", users);
-    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Las predicciones son gratis y solo suman puntos (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
+    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Es solo por diversión: no hay premios ni puntos, no los menciones (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
     setTimeout(() => {
       // el server y el overlay corren la misma simulación con la misma semilla: lo que se ve es lo que pasó
       const parts = users.map(user => ({ user, creature: creatureFor(user) }));
@@ -3828,8 +3815,7 @@ overlaySettings.commandList = [
   "🗳 Votá con *!a* o *!b* en el tribunal",
   "🐾 Al entrar al live aparece tu bichito en la arena",
   "⚔ *!pelea @alguien* o «nyra quiero pvp con…» · aceptá con *acepto*",
-  "👑 *!royale* arma un battle royale · predecí con *!gana @nombre*",
-  "⭐ *!puntos* te dice cuántos puntos tenés",
+  "👑 *!royale* arma un battle royale · predecí quién gana con *!gana @nombre*",
 ];
 const setOverlay = (src = {}) => {
   for (const k of OVERLAY_BOXES) if (typeof src[k] === "boolean") overlaySettings[k] = src[k];

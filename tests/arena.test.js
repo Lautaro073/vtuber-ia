@@ -3,7 +3,14 @@ import assert from "node:assert/strict";
 
 import { Arena, creatureFor, fuzzyMatch, SPECIES, DEFAULT_CONFIG, POSES, setSpecies, eligibleSpecies, validateSprite, fileFor } from "../lib/arena.js";
 
-const mk = (t = { v: 1000 }) => ({ t, a: new Arena({ now: () => t.v }) });
+const mk = (t = { v: 1000 }) => ({ t, a: new Arena({ now: () => t.v, points: true }) });
+
+test("los puntos vienen apagados: no se suman ni hay ranking", () => {
+  const a = new Arena();
+  a.addPoints("ana", 50);
+  assert.equal(a.pointsOf("ana"), 0);
+  assert.deepEqual(a.top(3), []);
+});
 
 test("creatureFor: determinista, sin importar mayúsculas ni @", () => {
   assert.deepEqual(creatureFor("Juan"), creatureFor("@juan"));
