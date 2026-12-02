@@ -33,6 +33,7 @@ function box(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(Math.round
 const POSES = ['idle_1', 'idle_2', 'attack', 'hurt', 'faint'];
 let cfg = { bg: false, species: [] }; // viene de /arena-config (panel: sección Arena)
 const SZ = () => (cfg.spriteSize || 100) / 100; // tamaño de los bichitos (panel): en fuentes angostas se ven chicos
+const nameY = () => Math.min(H - 4, H - 52 + 18 * SZ()); // el nombre, justo debajo de los pies
 const speciesOf = name => cfg.species.find(s => s.name === name);
 const fileOf = name => speciesOf(name)?.file;
 const sprites = {}; // "brasin_attack" -> Image (solo si cargó)
@@ -132,20 +133,21 @@ function text(str, x, y, size, color = '#fff', align = 'center', alpha = 1) {
 const short = (u, n = 14) => (u.length > n ? u.slice(0, n - 1) + '…' : u);
 
 function bubble(str, cx, y, alpha) {
+  const k = SZ(); // crece con el tamaño de los bichitos (si no, en fuentes angostas no se lee)
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.font = '600 20px "Segoe UI", Arial, sans-serif';
+  ctx.font = `600 ${20 * k}px "Segoe UI", Arial, sans-serif`;
   const words = str.split(/\s+/); const lines = []; let cur = '';
-  for (const w of words) { if (ctx.measureText(cur + ' ' + w).width > 220 && cur) { lines.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w; }
+  for (const w of words) { if (ctx.measureText(cur + ' ' + w).width > 220 * k && cur) { lines.push(cur); cur = w; } else cur = cur ? cur + ' ' + w : w; }
   lines.push(cur);
   const shown = lines.slice(0, 3);
-  const bw = Math.min(240, Math.max(...shown.map(l => ctx.measureText(l).width)) + 20), bh = shown.length * 24 + 14;
+  const bw = Math.min(240 * k, Math.max(...shown.map(l => ctx.measureText(l).width)) + 20 * k), bh = shown.length * 24 * k + 14 * k;
   const bx = Math.max(6, Math.min(W - bw - 6, cx - bw / 2)), by = y - bh;
-  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 10); ctx.fill(); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(cx - 8, by + bh); ctx.lineTo(cx, by + bh + 12); ctx.lineTo(cx + 8, by + bh); ctx.fillStyle = '#fff'; ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.strokeStyle = '#222'; ctx.lineWidth = 3 * k;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 10 * k); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 8 * k, by + bh); ctx.lineTo(cx, by + bh + 12 * k); ctx.lineTo(cx + 8 * k, by + bh); ctx.fillStyle = '#fff'; ctx.fill();
   ctx.fillStyle = '#111'; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-  shown.forEach((l, i) => ctx.fillText(l, bx + 10, by + 26 + i * 24));
+  shown.forEach((l, n) => ctx.fillText(l, bx + 10 * k, by + 26 * k + n * 24 * k));
   ctx.restore();
 }
 
@@ -177,7 +179,7 @@ function drawStrip(dt, t, dim) {
       const alpha = sinceOut >= 0 ? Math.max(0, 1 - sinceOut / 0.9) : 1;
       const baseY = H - 56 - F.y - bob;
       drawCreature(p.creature, x + dx, baseY, 1.1 * SZ(), t + p.phase, alpha, F.dir < 0, pose);
-      text(short(p.user), x, H - 30, 18, ev.over && p.user === ev.winner ? '#ffd23f' : '#fff', 'center', alpha);
+      text(short(p.user), x, nameY(), 18 * SZ(), ev.over && p.user === ev.winner ? '#ffd23f' : '#fff', 'center', alpha);
       if (sinceOut < 0) hpBar(x, baseY - 106 * SZ() - 12, F.hp / F.max, alpha);
     } else {
       p.x += p.dir * 18 * dt;
@@ -190,7 +192,7 @@ function drawStrip(dt, t, dim) {
       if (p.jump) { const u = (nowS - p.jump.t0) / p.jump.d; if (u >= 1) p.jump = null; else air = p.jump.h * 4 * u * (1 - u); }
       const hop = air + Math.abs(Math.sin(t * 3 + p.phase)) * 8;
       drawCreature(p.creature, p.x, H - 56 - hop, 1.1 * SZ(), t + p.phase, dim ? 0.35 : 1, p.dir < 0);
-      text(short(p.user), p.x, H - 30, 18, '#fff', 'center', dim ? 0.5 : 1);
+      text(short(p.user), p.x, nameY(), 18 * SZ(), '#fff', 'center', dim ? 0.5 : 1);
     }
     if (p.bubble && p.bubble.until > performance.now()) {
       const left = p.bubble.until - performance.now();
