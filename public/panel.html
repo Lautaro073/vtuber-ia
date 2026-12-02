@@ -914,6 +914,8 @@
           <section class="card" aria-labelledby="h-words">
             <h2 class="h" id="h-words">Palabras bloqueadas</h2>
             <div id="wordList" class="inline"></div>
+            <p class="sub" style="margin:10px 0 4px">Las marcadas «NYRA» las agregó ella sola porque se dio cuenta de que la podían banear. Además, el filtro de odio corta siempre esto (no se puede sacar):</p>
+            <div id="builtinList" class="inline"></div>
             <form class="inline" onsubmit="event.preventDefault();addWord()">
               <label class="sr-only" for="newWord">Palabra a bloquear</label><input type="text" id="newWord" placeholder="palabra">
               <button class="btn" type="submit">Bloquear</button>
@@ -2598,7 +2600,9 @@
     const wl = document.getElementById('wordList');
     const tag = (label, value, fn) => `<span class="chip" style="background:#1a1230;border-color:#4a2350;color:#ffc2d6;padding-right:4px">${esc(label)}
         <button type="button" data-v="${esc(value)}" onclick="${fn}(this.dataset.v)" aria-label="Quitar ${esc(label)}" style="width:26px;height:26px;border:0;border-radius:50%;background:transparent;color:var(--pink-soft);cursor:pointer">✕</button></span>`;
-    wl.innerHTML = (data.words || []).map(w => tag(w, w, 'removeWord')).join('') || '<span class="empty">Ninguna.</span>';
+    const auto = new Set(data.autoWords || []); // las que agregó NYRA sola al darse cuenta de que la podían banear
+    wl.innerHTML = (data.words || []).map(w => tag(auto.has(w) ? `${w} · NYRA` : w, w, 'removeWord')).join('') || '<span class="empty">Ninguna.</span>';
+    document.getElementById('builtinList').innerHTML = (data.builtin || []).map(w => `<span class="chip" style="background:#16121f;border-color:#3a2a4a;color:#cbb8e6;white-space:normal;max-width:100%">${esc(w)}</span>`).join('');
 
     const ul = document.getElementById('userList');
     ul.innerHTML = (data.blockedUsers || []).map(u => tag('@' + u, u, 'removeBlockedUser')).join('') || '<span class="empty">Nadie.</span>';

@@ -30,7 +30,8 @@ import { createProviderController } from "./lib/ai/provider-controller.js";
 import { evaluateIgnoreAction, hasHostileEvidence } from "./lib/moderation/ignore-guard.js";
 import { sanitizeModelResponse } from "./lib/moderation/response-sanitizer.js";
 import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
-import { hasHate, scrubHate, isOffensiveName } from "./lib/moderation/hate-filter.js";
+import { hasHate, scrubHate, isOffensiveName, BUILTIN_TERMS } from "./lib/moderation/hate-filter.js";
+import { looksRisky, riskPrompt, parseRisk } from "./lib/moderation/risk-learn.js";
 import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
 import { Arena, creatureFor, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
@@ -315,7 +316,7 @@ const isModelFilterError = msg => MODEL_FILTER_ERR_RE.test(String(msg || ""));
 
 class FilterEngine {
   constructor() {
-    this.data = { words: [], blockedUsers: [], autoLearn: false };
+    this.data = { words: [], blockedUsers: [], autoLearn: false, autoWords: [] }; // autoWords: las que agregó NYRA sola
     this.filePath = join(__dirname, "filters.json");
     this.load();
   }
@@ -354,8 +355,20 @@ class FilterEngine {
     return capLength(out, max) || "...";
   }
 
-  addWord(w) { const word = w.toLowerCase().trim(); if (word && !this.data.words.includes(word)) { this.data.words.push(word); this.save(); } }
-  removeWord(w) { this.data.words = this.data.words.filter(x => x !== w.toLowerCase().trim()); this.save(); }
+  addWord(w, auto = false) {
+    const word = w.toLowerCase().trim();
+    if (!word || this.data.words.includes(word)) return false;
+    this.data.words.push(word);
+    if (auto) (this.data.autoWords ??= []).push(word);
+    this.save();
+    return true;
+  }
+  removeWord(w) {
+    const word = w.toLowerCase().trim();
+    this.data.words = this.data.words.filter(x => x !== word);
+    this.data.autoWords = (this.data.autoWords || []).filter(x => x !== word);
+    this.save();
+  }
   addUser(u) { const user = u.toLowerCase().trim(); if (user && !this.data.blockedUsers.includes(user)) { this.data.blockedUsers.push(user); this.save(); } }
   removeUser(u) { this.data.blockedUsers = this.data.blockedUsers.filter(x => x !== u.toLowerCase().trim()); this.save(); }
 }
@@ -1299,6 +1312,17 @@ class StreamChatManager {
       setTimeout(() => arena.end(), duration + 8000).unref();
     }, arena.config.predictSec * 1000).unref();
     return true;
+  }
+
+  // Después de hablar: si sonó delicado, un modelo auxiliar revisa si eso puede costar una suspensión de LIVE
+  // y la expresión exacta pasa a palabras bloqueadas (en el panel sale marcada "NYRA" y se puede sacar)
+  _learnRisk(spoken) {
+    if (!looksRisky(spoken) || Date.now() - (this._riskAt || 0) < 15000) return;
+    this._riskAt = Date.now();
+    ai.aux.run(riskPrompt(spoken)).then(r => {
+      const added = parseRisk(r, spoken).filter(w => filters.addWord(w, true));
+      if (added.length) console.log(`🛡 NYRA bloqueó sola: ${added.join(", ")}`);
+    }).catch(e => console.log(`⚠️ Revisión de riesgo falló: ${e.message}`));
   }
 
   _tribunalInvite(end) {
@@ -2294,6 +2318,7 @@ class StreamChatManager {
         clearTimeout(grace);
       }
       await done; // tts corta solo si OBS no avisa
+      if (!opts.fixed && !p.refused) this._learnRisk(p.filtered); // si dijo algo que la puede hacer banear, no lo repite
 
       // Solo vos (panel/voz) cambiás su memoria/personalidad: un viewer no puede "envenenarla".
       // A los viewers solo se los cuenta, y así tampoco se gasta la llamada extra de opiniones.
@@ -4474,7 +4499,7 @@ app.post("/api/tts/sglang/test", async (req, res) => {
 });
 
 // ─── Filtros ──────────────────────────────────────────────────────────────────
-app.get("/api/filters", (req, res) => res.json(filters.data));
+app.get("/api/filters", (req, res) => res.json({ ...filters.data, builtin: BUILTIN_TERMS })); // builtin: lo que siempre corta el filtro de odio
 
 app.post("/api/filters/word", (req, res) => {
   const { word, action } = req.body;
