@@ -24,6 +24,7 @@
   #goalFill { background: linear-gradient(90deg, var(--violet), var(--pink)); box-shadow: 0 0 12px var(--pink); }
   #moodFill { background: linear-gradient(90deg, #5b7cff, var(--violet)); transition: width .8s cubic-bezier(.2, .8, .2, 1), background .6s ease; }
   .hidden { display: none !important; }
+  .off { display: none !important; } /* caja apagada desde el panel (sección Overlay) */
 
   /* Tribunal: tira y afloja entre A y B */
   .tug { position: relative; height: 22px; margin-top: 8px; border-radius: 11px; overflow: hidden; display: flex; }
@@ -66,7 +67,7 @@
     <div class="bar"><div class="fill" id="goalFill"></div></div>
   </div>
 
-  <div class="card">
+  <div class="card" id="moodCard">
     <div class="row"><span class="label">Humor de NYRA</span><span class="num" id="moodText">Neutral</span></div>
     <div class="bar"><div class="fill" id="moodFill"></div></div>
   </div>
@@ -82,7 +83,7 @@
     <div class="hint">Escribí <b>!a</b> o <b>!b</b> + tu argumento · tus regalos suman pruebas</div>
   </div>
 
-  <div class="card">
+  <div class="card" id="cmdCard">
     <div class="label">Comandos</div>
     <div class="cmds">
       <div id="cmdMention" class="hidden">💬 Nombrá a <b>NYRA</b> para que te responda</div>
@@ -92,7 +93,7 @@
     </div>
   </div>
 
-  <div class="card">
+  <div class="card" id="chatCard">
     <div class="label">Chat</div>
     <div id="chat"></div>
   </div>
@@ -100,6 +101,9 @@
 <div id="toast"><div class="anim hidden"><img alt=""></div><div class="txt"></div></div>
 
 <script type="module">
+  // Cajas que se pueden apagar desde el panel (sección Overlay); el tribunal se muestra solo cuando hay uno
+  const BOXES = { goal: 'goalCard', mood: 'moodCard', commands: 'cmdCard', chat: 'chatCard' };
+  function applyBoxes(c) { for (const [k, id] of Object.entries(BOXES)) document.getElementById(id)?.classList.toggle('off', c[k] === false); }
   import { getMoodState } from './emotion-config.js';
 
   const $ = id => document.getElementById(id);
@@ -217,6 +221,7 @@
   }
 
   function connect() {
+    fetch('/overlay-config').then(r => r.json()).then(applyBoxes).catch(() => { });
     const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}`);
     ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
@@ -224,6 +229,7 @@
       if (m.type === 'live_event') onEvent(m);
       if (m.type === 'stream_alert') onAlert(m);
       if (m.type === 'chat_line') addChat(m);
+      if (m.type === 'overlay_config') applyBoxes(m);
       if (m.type === 'alerts_updated') loadAnim();
       if (m.type === 'alert_test') testAlert(m.kind);
     };

@@ -210,6 +210,7 @@
     <button class="nav" type="button" data-sec="chat" onclick="switchTab('chat')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Charlar con NYRA</button>
     <button class="nav" type="button" data-sec="metas" onclick="switchTab('metas')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l3 7h7l-5.5 4.5L18.5 21 12 16.5 5.5 21l2-7.5L2 9h7z"/></svg>Metas y tribunal</button>
     <button class="nav" type="button" data-sec="arena" onclick="switchTab('arena')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14.5 17.5L3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2"/></svg>Arena</button>
+    <button class="nav" type="button" data-sec="overlay" onclick="switchTab('overlay')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M3 14h18M8 21h8"/></svg>Overlay</button>
     <div class="nav-group">CONFIGURAR</div>
     <button class="nav" type="button" data-sec="cerebro" onclick="switchTab('cerebro')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/></svg>Cerebro y voz</button>
     <button class="nav" type="button" data-sec="pron" onclick="switchTab('pron')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg>Pronunciación</button>
@@ -463,6 +464,18 @@
     </section>
 
     <!-- ═════════ ARENA ═════════ -->
+    <section class="section" id="tab-overlay" aria-labelledby="h-overlay">
+      <div class="page-head"><div><h1 id="h-overlay">Overlay</h1><p class="sub">Qué cajas se ven en el overlay de alertas y metas (localhost:3000/overlay, 720×1280). Se aplica al instante, sin recargar OBS.</p></div></div>
+      <section class="card" aria-labelledby="h-ovboxes">
+        <h2 class="h" id="h-ovboxes">Cajas</h2>
+        <label class="switch-row"><span><span class="h" style="display:block">Meta de regalos</span><span class="sub">Barra de la meta y qué se desbloquea.</span></span><input type="checkbox" class="switch" id="ov_goal" onchange="saveOverlayCfg()"></label>
+        <label class="switch-row"><span><span class="h" style="display:block">Humor de NYRA</span><span class="sub">La barra de cómo está de ánimo.</span></span><input type="checkbox" class="switch" id="ov_mood" onchange="saveOverlayCfg()"></label>
+        <label class="switch-row"><span><span class="h" style="display:block">Comandos</span><span class="sub">La ayuda de !tribunal, !a, !b y regalos.</span></span><input type="checkbox" class="switch" id="ov_commands" onchange="saveOverlayCfg()"></label>
+        <label class="switch-row"><span><span class="h" style="display:block">Chat</span><span class="sub">Si usás la Arena, los mensajes ya salen en globos arriba de cada bichito.</span></span><input type="checkbox" class="switch" id="ov_chat" onchange="saveOverlayCfg()"></label>
+        <p class="sub">La caja del tribunal aparece sola mientras hay un juicio abierto, y las alertas siempre se muestran.</p>
+      </section>
+    </section>
+
     <section class="section" id="tab-arena" aria-labelledby="h-arena">
       <div class="page-head"><div><h1 id="h-arena">Arena</h1><p class="sub">Las criaturas de los viewers: fondo, tiempos, puntos, especies y sprites. Fuente de OBS: http://localhost:3000/arena (1920×1080).</p></div></div>
       <div class="row">
@@ -1003,6 +1016,7 @@
     try { localStorage.setItem('panelSection', name); } catch { }
     if (name === 'chat') scrollBottom();
     if (name === 'arena') loadArena();
+    if (name === 'overlay') loadOverlayCfg();
     if (name === 'directo' && typeof loadGestures === 'function') loadGestures();
   }
   function memTab(name) {
@@ -2781,6 +2795,18 @@
   const AR_POSES = ['idle_1', 'idle_2', 'attack', 'hurt', 'faint'];
   const AR_NUMS = ['predictSec', 'royaleCooldownMin', 'tickPoints', 'pvpReward', 'royaleReward', 'winnerPvp', 'winnerRoyale'];
   const arId = k => 'ar' + k[0].toUpperCase() + k.slice(1);
+  // ─ Overlay: qué cajas se ven ─
+  const OV_BOXES = ['goal', 'mood', 'commands', 'chat'];
+  async function loadOverlayCfg() {
+    const c = await fetch('/overlay-config').then(r => r.json());
+    for (const k of OV_BOXES) document.getElementById('ov_' + k).checked = c[k] !== false;
+  }
+  async function saveOverlayCfg() {
+    const body = Object.fromEntries(OV_BOXES.map(k => [k, document.getElementById('ov_' + k).checked]));
+    const r = await fetch('/api/overlay/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    toast(r.ok ? 'Overlay actualizado' : 'No se pudo guardar');
+  }
+
   async function loadArena() {
     const r = await fetch('/api/arena').then(r => r.json()).catch(() => null);
     if (!r?.ok) return;

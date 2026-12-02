@@ -3809,6 +3809,19 @@ app.use("/api", (req, res, next) =>
 app.get("/", (req, res) => res.redirect("/panel.html"));
 app.get("/obs", (req, res) => res.sendFile(join(__dirname, "public", "obs.html")));
 app.get("/arena", (req, res) => res.sendFile(join(__dirname, "public", "arena.html")));
+// ─── Overlay (/overlay): qué cajas se ven. Se guarda en overlay_settings.json (fuera de git) ───
+const OVERLAY_FILE = join(__dirname, "overlay_settings.json");
+const OVERLAY_BOXES = ["goal", "mood", "commands", "chat"];
+const overlaySettings = Object.fromEntries(OVERLAY_BOXES.map(k => [k, true]));
+const setOverlay = (src = {}) => { for (const k of OVERLAY_BOXES) if (typeof src[k] === "boolean") overlaySettings[k] = src[k]; };
+try { if (existsSync(OVERLAY_FILE)) setOverlay(JSON.parse(readFileSync(OVERLAY_FILE, "utf8"))); } catch { }
+app.get("/overlay-config", (req, res) => res.json(overlaySettings)); // el overlay no tiene contraseña: solo qué cajas mostrar
+app.post("/api/overlay/config", (req, res) => {
+  setOverlay(req.body);
+  writeFileSync(OVERLAY_FILE, JSON.stringify(overlaySettings, null, 2));
+  broadcast({ type: "overlay_config", ...overlaySettings });
+  res.json({ ok: true, ...overlaySettings });
+});
 app.get("/arena-config", (req, res) => res.json({ bg: arena.config.bg, species: arena.config.species })); // el overlay no tiene contraseña: solo fondo y especies
 app.get("/overlay", (req, res) => res.sendFile(join(__dirname, "public", "overlay.html")));
 app.get("/panel", (req, res) => res.sendFile(join(__dirname, "public", "panel.html")));
