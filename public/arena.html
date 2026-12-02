@@ -5,7 +5,7 @@
 <title>NYRA Arena</title>
 <style>
   html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
-  canvas { display: block; width: 1920px; height: 1080px; background: transparent; }
+  canvas { display: block; width: 100vw; height: 100vh; background: transparent; }
 </style>
 </head>
 <body>
@@ -16,7 +16,10 @@
 const cv = document.getElementById('c');
 const ctx = cv.getContext('2d');
 ctx.imageSmoothingEnabled = false;
-const W = 1920, H = 1080;
+const W = 1920; // ancho lógico fijo (la simulación del royale usa 1920)
+let H = 1080;   // el alto se adapta a la fuente de OBS (ej. 800×300 → 1920×720): el piso queda siempre abajo
+function fit() { H = Math.max(300, Math.round(W * innerHeight / Math.max(1, innerWidth))); cv.height = H; ctx.imageSmoothingEnabled = false; }
+fit(); addEventListener('resize', fit);
 
 const creatures = new Map(); // user -> { user, creature, points, x, dir, phase, bubble }
 let topList = []; // "top" choca con window.top
@@ -286,7 +289,10 @@ function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   const t = now / 1000;
   ctx.clearRect(0, 0, W, H);
-  if (cfg.bg && bgImg.complete && bgImg.naturalWidth) { ctx.imageSmoothingEnabled = true; ctx.drawImage(bgImg, 0, 0, W, H); ctx.imageSmoothingEnabled = false; }
+  if (cfg.bg && bgImg.complete && bgImg.naturalWidth) { // cubre todo, pegado abajo: si la fuente es más baja se recorta el cielo, no el piso
+    const k = Math.max(W / bgImg.naturalWidth, H / bgImg.naturalHeight), bw = bgImg.naturalWidth * k, bh = bgImg.naturalHeight * k;
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(bgImg, (W - bw) / 2, H - bh, bw, bh); ctx.imageSmoothingEnabled = false;
+  }
   if (event && event.kind === 'royale') royaleState(event, now); // antes de la franja: ahí se mueven y pegan
   const lift = cfg.bg ? 170 : 0; // con fondo caminan sobre la arena, no sobre el muro de piedra de abajo
   ctx.save(); ctx.translate(0, -lift);
@@ -294,7 +300,11 @@ function frame(now) {
   if (event && event.kind === 'royale' && drawRoyaleUI(event)) event = null;
   ctx.restore();
   drawTop();
-  if (event && event.kind === 'fight' && drawFight(event, now, t)) event = null;
+  if (event && event.kind === 'fight') { // la pelea está armada para 1080 de alto: se centra en lo que haya
+    ctx.save(); ctx.translate(0, Math.min(0, (H - 540) / 2 - 160)); // lo que ocupa va de y≈160 a y≈700
+    if (drawFight(event, now, t)) event = null;
+    ctx.restore();
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
