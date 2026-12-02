@@ -33,7 +33,7 @@ import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
 import { hasHate, scrubHate, isOffensiveName, BUILTIN_TERMS } from "./lib/moderation/hate-filter.js";
 import { looksRisky, riskPrompt, parseRisk } from "./lib/moderation/risk-learn.js";
 import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
-import { Arena, creatureFor, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
+import { Arena, creatureFor, fuzzyMatch, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
 // Si le preguntan por los bichitos / la arena, NYRA sabe qué son (antes respondía "parecen bichitos del fondo")
 const ARENA_ASK_RE = /bichit|criatur|arena|royale|pvp|pele[ae]|duelo|mascot|pok[eé]m|monstru|animalit|personajit|mi bicho|tu bicho/i;
@@ -1233,11 +1233,21 @@ class StreamChatManager {
       if (this._startRoyale(platform, true) && !streamer) this._lastViewerRoyale = Date.now();
       return true;
     }
-    const pv = raw.match(/^!\s*(?:pelea|pvp)\s+@?([\p{L}\p{N}_.]+)/iu)
-      || (addressed && raw.match(/(?<!\p{L})(?:pvp|pele[aá]|duelo|batalla|combate)(?!\p{L})\s+(?:con|contra)\s+@?([\p{L}\p{N}_.]+)/iu));
-    if (pv) {
+    const N = "@?([\\p{L}\\p{N}_.]+)", FIGHT = "(?<!\\p{L})(?:pvp|pele[aá]|duelo|batalla|combate)(?!\\p{L})";
+    const pv = raw.match(new RegExp(`^!\\s*(?:pelea|pvp)\\s+${N}`, "iu"))
+      || (addressed && raw.match(new RegExp(`${FIGHT}\\s+(?:con|contra)\\s+${N}`, "iu")));
+    // "nyra hacé pelea entre yo y puntitos": "yo/mí" es quien escribe; entre dos ajenos solo lo arma el streamer
+    const between = !pv && addressed && raw.match(new RegExp(`${FIGHT}\\s+entre\\s+${N}\\s+(?:y|e|vs\\.?|contra)\\s+${N}`, "iu"));
+    if (pv || between) {
       if (live.tribunal) return false;
-      const r = arena.challenge(username, pv[1]);
+      const me = q => /^(?:yo|m[ií])$/i.test(q);
+      const byNick = q => me(q) ? username : arena.names().find(u => (ai.memory.getNick(u) || "").toLowerCase() === q.toLowerCase()) || fuzzyMatch(q, arena.names()) || q;
+      let from = username, to = pv?.[1];
+      if (between) {
+        const [x, y] = [between[1], between[2]];
+        if (me(y)) to = x; else if (me(x)) to = y; else if (!streamer) return false; else { from = byNick(x); to = y; }
+      }
+      const r = arena.challenge(from, byNick(to));
       if (r.ok) {
         const p = arena.pending;
         this._arenaSay(`@${shownName(r.a)} desafió a @${shownName(r.b)} a una pelea de criaturas. Anunciá el desafío con tu estilo y decile a @${shownName(r.b)} que tiene 30 segundos para aceptar escribiendo "acepto". 1-2 oraciones.`, platform);
@@ -1247,7 +1257,7 @@ class StreamChatManager {
           this._arenaSay(`@${shownName(r.b)} no aceptó el duelo de @${shownName(r.a)} y se hizo el desentendido. Burlate de su cobardía con tu estilo, suave. 1 oración.`, platform);
         }, 30000).unref();
       } else if (r.reason === "not_present") {
-        this._enqueue("NYRA", `@${shownName(username)}, no veo a ${pv[1]} por acá.`, platform, { fixed: true }, PRI.chat);
+        this._enqueue("NYRA", `@${shownName(username)}, no veo a ${to} por acá.`, platform, { fixed: true }, PRI.chat);
       }
       return !["busy", "self"].includes(r.reason);
     }
