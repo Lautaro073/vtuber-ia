@@ -245,6 +245,7 @@
           <div class="inline" style="flex-basis:100%">
             <label class="sr-only" for="channel-twitch">Canal de Twitch</label>
             <input type="text" id="channel-twitch" placeholder="nombre del canal"><button class="btn btn-sm" type="button" onclick="connectPlatform('twitch')">Conectar</button>
+            <button class="btn btn-sm" type="button" id="login-twitch" onclick="loginTwitch()" title="Iniciar sesión con Twitch (solo hace falta para los follows)">Login</button>
             <button class="btn btn-sm icon-btn" type="button" id="disc-twitch" onclick="disconnectPlatform('twitch')" aria-label="Desconectar Twitch" title="Desconectar">✕</button>
           </div>
         </div>
@@ -2172,6 +2173,30 @@
     if (new URLSearchParams(location.search).get('kick') === 'ok') { toast(`✓ Kick: sesión iniciada como ${s.username}`); switchTab('directo'); }
   }
 
+  // Twitch: el chat va sin login; el login (con código en twitch.tv/activate) solo suma los follows
+  async function loadTwitchStatus() {
+    const s = await fetch('/api/twitch/status').then(r => r.json()).catch(() => null);
+    const btn = document.getElementById('login-twitch');
+    if (!s || !btn) return s;
+    btn.textContent = s.loggedIn ? '✓ ' + s.login : 'Login';
+    btn.title = !s.configured ? 'Falta TWITCH_CLIENT_ID en .env' : s.loggedIn ? 'Sesión iniciada: NYRA ve los follows de tu canal. Tocá para cambiar de cuenta' : 'Iniciar sesión con Twitch (solo hace falta para los follows)';
+    if (s.loggedIn && !document.getElementById('channel-twitch').value) document.getElementById('channel-twitch').value = s.login;
+    return s;
+  }
+  async function loginTwitch() {
+    const r = await fetch('/api/twitch/login', { method: 'POST' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) return toast(d.error || 'No pude iniciar el login de Twitch');
+    window.open(d.url, '_blank', 'noopener');
+    toast(`Twitch: aceptá en la pestaña que se abrió (código ${d.code})`);
+    document.getElementById('login-twitch').textContent = d.code;
+    const t0 = Date.now();
+    const poll = setInterval(async () => {
+      const s = await loadTwitchStatus();
+      if (s?.loggedIn || Date.now() - t0 > 10 * 60000) { clearInterval(poll); if (s?.loggedIn) toast(`✓ Twitch: sesión iniciada como ${s.login}`); else loadTwitchStatus(); }
+    }, 3000);
+  }
+
   async function disconnectPlatform(platform) {
     await fetch('/api/stream/disconnect', {
       method:'POST', headers:{'Content-Type':'application/json'},
@@ -2996,6 +3021,7 @@
     // Chequear estado del stream al cargar
     fetch('/api/stream/status').then(r => r.json()).then(updateStreamStatus);
     loadKickStatus();
+    loadTwitchStatus();
   })();
 </script>
 </body>
