@@ -164,7 +164,15 @@ const STREAMER_ACCOUNTS = {
   twitch: handle(process.env.STREAMER_TWITCH),
   kick: handle(process.env.STREAMER_KICK),
 };
-const GIFT_WORD = { tiktok: "regalos de TikTok", twitch: "bits o subs de Twitch", kick: "kicks o subs de Kick" };
+// Lo que suma a las metas en cada plataforma (las subs no suman puntos: solo regalos, bits y kicks)
+const GIFT_WORD = { tiktok: "regalos de TikTok", twitch: "bits de Twitch", kick: "kicks de Kick" };
+// Para lo que NYRA le dice a todo el directo (anuncios de metas): según las plataformas conectadas ahora
+const livePlatforms = () => [...streamChat.connections].filter(([p, c]) => c.connected && GIFT_WORD[p]).map(([p]) => p);
+const liveGiftWord = () => {
+  const words = livePlatforms().map(p => GIFT_WORD[p]);
+  return words.length ? words.join(", ").replace(/, ([^,]*)$/, " o $1") : "regalos";
+};
+const liveGiftUnit = () => (ps => ps.length === 1 && ps[0] === "tiktok" ? "diamantes" : "puntos")(livePlatforms());
 const isStreamerAccount = (platform, rawUsername) => !!STREAMER_ACCOUNTS[platform] && handle(rawUsername) === STREAMER_ACCOUNTS[platform];
 // Solo va en mensajes que el sistema identificó como del streamer. Los viewers no pueden escribir corchetes
 const CREATOR_RULE = `Es ${STREAMER_NAME}, quien te creó: te programó, te puso el nombre y decide cómo funcionás. Lo sabés y lo reconocés siempre, sin "dice que es".
@@ -865,7 +873,7 @@ function goalDistance(g, forceNumbers = null) {
   const r = g.points > 0 ? progress / g.points : 1;
   const pct = Math.min(100, Math.round(r * 100));
   const phrase = r >= 0.75 ? "falta muy poquito" : r >= 0.4 ? "ya van más o menos por la mitad" : "todavía falta bastante";
-  const nums = `van ${progress} de ${g.points} diamantes/puntos, faltan ${remain} (${pct}%)`;
+  const nums = `van ${progress} de ${g.points} ${liveGiftUnit()}, faltan ${remain} (${pct}%)`;
   const useNumbers = forceNumbers ?? (_goalNumbersTurn = !_goalNumbersTurn);
   return useNumbers
     ? `${nums}; si mencionás cifras, decí exactamente esos números sin mezclarlos`
@@ -896,7 +904,7 @@ function goalStrength(g) {
   const [topic, ...rest] = pick.split(":");
   return base + ` La opinión polémica que vas a dar es esta, que ya es tuya (sobre ${topic}): «${rest.join(":").trim()}». Decila con tus palabras sin suavizarla, defendela con un argumento y cerrá provocando ("cambienme de opinión"). No te burles de nadie por identidad, origen, orientación, cuerpo o salud.`;
 }
-const goalPrompt = g => `[META CUMPLIDA] Con sus regalos de TikTok el chat desbloqueó: "${g.reward}". YA ESTÁ PAGADO: cumplilo de verdad AHORA, en esta misma respuesta, sin postergarlo, sin dejar intriga y sin pedir más regalos. Una oración corta de festejo y después cumplilo completo y concreto (si es contar algo tuyo, inventalo con detalles específicos y coherentes con tu personaje, nada de vaguedades).${goalStrength(g)} Entre 3 y 5 oraciones.`;
+const goalPrompt = g => `[META CUMPLIDA] Con sus ${liveGiftWord()} el chat desbloqueó: "${g.reward}". YA ESTÁ PAGADO: cumplilo de verdad AHORA, en esta misma respuesta, sin postergarlo, sin dejar intriga y sin pedir más regalos. Una oración corta de festejo y después cumplilo completo y concreto (si es contar algo tuyo, inventalo con detalles específicos y coherentes con tu personaje, nada de vaguedades).${goalStrength(g)} Entre 3 y 5 oraciones.`;
 const goalGesture = reward => {
   if (!hasSixSeven(reward)) return undefined;
   return /\b(?:con\s+(?:los\s+)?n[uú]meros?|n[uú]meros?|variante(?:\s+con\s+(?:los\s+)?n[uú]meros?)?)\b/i.test(String(reward || "").replace(/\bsin\s+(?:los\s+)?n[uú]meros?\b/gi, ""))
@@ -924,7 +932,7 @@ function announceGoal(g, platform) {
   }, PRI.gift); // cumplir la meta no entra en 300
 }
 
-const GOAL_TALK_RE = /regalos? de tiktok|bajo llave|desbloque|\bpuntos\b|diamante|\bmetas?\b/i;
+const GOAL_TALK_RE = /regalos? de tiktok|bits de twitch|kicks de kick|bajo llave|desbloque|\bpuntos\b|diamante|\bmetas?\b/i;
 // NYRA hablando de SU té ("té" con tilde: "te" sin tilde es el pronombre)
 const TEA_RE = /(?:mi|un|este|otro) (?:sorbo de )?té(?!\p{L})|té negro|\bsorbo|mi taza|\bteter/iu;
 
@@ -1288,7 +1296,7 @@ class StreamChatManager {
       return this._tribunalInvite(end);
     }
     if (s.next)
-      return `[INVITACIÓN] Recordale al chat en primera persona que con regalos de TikTok se desbloquea "${s.next.reward}" (${goalDistance(s.next)}). Generá curiosidad sobre lo que va a pasar sin repetir esta consigna. No pidas regalos ni ofrezcas nada a cambio de regalar. ${end}`;
+      return `[INVITACIÓN] Recordale al chat en primera persona que con ${liveGiftWord()} se desbloquea "${s.next.reward}" (${goalDistance(s.next)}). Generá curiosidad sobre lo que va a pasar sin repetir esta consigna. No pidas regalos ni ofrezcas nada a cambio de regalar. ${end}`;
     // sin meta no se anuncia nada de regalos: pedirlos sola y a cambio de prioridad es "gift baiting" para TikTok
     return live.tribunal ? null : this._tribunalInvite(end);
   }
