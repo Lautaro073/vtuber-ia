@@ -129,9 +129,15 @@ def palm_toward(arm, side, want_world):
 
 def pose_fingers(arm, side, curl=0.25, thumb_curl=0.18, thumb_open=-0.04, splay=0.0, point_strength=0.0):
     """Posa dedos con bisagra comprobada una sola vez en b1.
-    point_strength in [0..1]: 1.0 = índice extendido firme, medio/anular/meñique cerrados contra palma, pulgar recogido.
+    point_strength in [0..1]: 1.0 = índice completamente recto (3 falanges colineales), resto cerrado en palma, pulgar recogido.
     """
     P = arm.pose.bones
+    # Limpiar la curvatura previa (ej. curl=0.25 de apply_rest) antes de aplicar la nueva pose de dedos
+    for fname in ("Index", "Middle", "Ring", "Little", "Thumb"):
+        for j in (1, 2, 3):
+            pb = P[f"J_Bip_{side}_{fname}{j}"]
+            pb.rotation_quaternion = Quaternion((1.0, 0.0, 0.0, 0.0))
+    refresh()
     n_world = palm_normal(arm, side)
     n_arm = (arm.matrix_world.inverted().to_3x3() @ n_world).normalized()
 
@@ -145,7 +151,7 @@ def pose_fingers(arm, side, curl=0.25, thumb_curl=0.18, thumb_open=-0.04, splay=
             "Little": (0.29, 0.24, 0.19),
         }
         point_tgt = {
-            "Index": (0.02, 0.03, 0.02),       # índice extendido firme
+            "Index": (0.0, 0.0, 0.0),          # índice completamente recto
             "Middle": (1.42, 1.54, 0.92),      # medio doblado firme en palma
             "Ring": (1.48, 1.56, 0.94),        # anular doblado firme
             "Little": (1.54, 1.58, 0.96),      # meñique doblado firme
@@ -165,6 +171,18 @@ def pose_fingers(arm, side, curl=0.25, thumb_curl=0.18, thumb_open=-0.04, splay=
                 for pb, a in ((b2, angs[1]), (b3, angs[2])):
                     if a > 1e-4:
                         rotate_about(arm, pb, Quaternion(hinge, sign * a), pb.head.copy())
+
+        # Enderezar explícitamente Index2 e Index3 sobre la línea exacta de Index1 (corrige la leve curva nativa de la malla VRoid)
+        i1, i2, i3 = (P[f"J_Bip_{side}_Index{j}"] for j in (1, 2, 3))
+        i1_dir = (world_pos(arm, i1, tail=True) - world_pos(arm, i1)).normalized()
+        for pb in (i2, i3):
+            q0 = pb.rotation_quaternion.copy()
+            aim_bone(arm, pb, world_pos(arm, pb) + i1_dir * 0.05)
+            q1 = pb.rotation_quaternion.copy()
+            if q0.dot(q1) < 0.0:
+                q1 = -q1
+            pb.rotation_quaternion = q0.slerp(q1, k).normalized()
+            refresh()
 
         # Pulgar firmemente recogido encima del dedo medio doblado (usando aim_bone para evitar inversión de signo)
         th1, th2, th3 = (P[f"J_Bip_{side}_Thumb{j}"] for j in (1, 2, 3))
@@ -477,11 +495,16 @@ def insert_all_keys(arm, collider):
         itip = world_pos(arm, P["J_Bip_R_Index3"], tail=True)
         ibase = world_pos(arm, P["J_Bip_R_Index1"])
         idir = (itip - ibase).normalized()
+        d1 = (world_pos(arm, P["J_Bip_R_Index1"], tail=True) - ibase).normalized()
+        d2 = (world_pos(arm, P["J_Bip_R_Index2"], tail=True) - world_pos(arm, P["J_Bip_R_Index2"])).normalized()
+        d3 = (itip - world_pos(arm, P["J_Bip_R_Index3"])).normalized()
+        deg12 = math.degrees(d1.angle(d2))
+        deg23 = math.degrees(d2.angle(d3))
         head_p = world_pos(arm, P["J_Bip_C_Head"])
         print(
             f"[POSE f={frame:2d}] R_Wri=({rw.x:+.3f},{rw.y:+.3f},{rw.z:+.3f}) "
             f"IdxTip=({itip.x:+.3f},{itip.y:+.3f},{itip.z:+.3f}) IdxDir=({idir.x:+.2f},{idir.y:+.2f},{idir.z:+.2f}) "
-            f"HeadZ={head_p.z:.3f}"
+            f"Bend12={deg12:4.1f}deg Bend23={deg23:4.1f}deg HeadZ={head_p.z:.3f}"
         )
 
     for bname, items in per_bone_keys.items():

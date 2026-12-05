@@ -312,7 +312,7 @@ GESTURES.senalar = {
     const k = band(p, 0.10, 1.40, 0.34);
     const pointFingers = {
       ...hand('right', 1.42, 0.52, ['Middle', 'Ring', 'Little']),
-      ...hand('right', 0.04, 0.52, ['Index']),
+      ...hand('right', 0.0, 0.52, ['Index']),
     };
     return {
       chest: mix(rest('chest'), [0.04, 0.08, -0.02], k),
