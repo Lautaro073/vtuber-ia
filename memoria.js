@@ -166,18 +166,20 @@ export const GESTURES = {
   encogerse_hombros: /encog(?:er(?:se)?|iendo|e)?(?:\s+de)?\s+hombros|hombros\s+encogidos/,
   guinar: /guin(?:ar|o|ando)/,
   irse_enojada: /enoj|irse|irte|me voy|se va|andar|andate|vete|darse vuelta|salir(?:se)?\s+(?:de\s+(?:la\s+)?pantalla|del\s+cuadro|de\s+aca)/,
+  mostrar_taza: /(?:mostr|ensen|presen|ofrec|presum|levant|acerc)\w*(?:\s+(?:su|tu|la|esa))?\s+taza|taza\s+(?:a\s+(?:la\s+)?camara|orgullos\w*|en\s+alto|con\s+(?:las\s+)?dos\s+manos)/, // antes que tomar_te: "mostrar la taza de té" contiene "taza" y "té"
   tomar_te: /\bte\b|taza/,
   festejar: /festej|celebr|brazos arriba/,
   six_seven_numeros: new RegExp(`(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes).*${SIX_SEVEN_NUM_RE.source}|${SIX_SEVEN_NUM_RE.source}.*(?:${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source})`),
   six_seven: new RegExp(`${SIX_SEVEN_WORDS_RE.source}|${SIX_SEVEN_DIGITS_RE.source}|balanza|sopes`),
   scuba_dance: /scuba|baile\s+del\s+gatito|gatito\s+bailando|bail(?:ar|ando|e|ecito)|danz(?:ar|a)|tirar\s+pasos|pasos\s+prohibidos/,
+  senalar: /senal(?:ar|ando|a|o|e)?|apunt(?:ar|ando|a|o|e)?(?:\s+(?:a\s+(?:la\s+)?camara|con\s+el\s+(?:dedo|indice)|al\s+frente|al\s+chat|con\s+firmeza))|dedo\s+(?:indice|acusador)|veredicto/, // antes que saludar y mirar_reojo: "señalar con la mano" / "señalar ladeando la cabeza"
   saludar: /salud|mano/,
   asentir: /asent|\bsi\b/,
   negar: /neg|\bno\b/,
   mirar_reojo: /reojo|ladear(?:\s+la)?\s+cabeza|inclin(?:ar|acion)(?:\s+levemente)?\s+(?:de\s+|la\s+)?cabeza|arquear(?:\s+una)?\s+ceja|ceja\s+arqueada/,
   sonreir_de_lado: /sonr(?:eir|isa)\s+(?:de\s+(?:lado|costado)|ladeada|con\s+(?:ironia|picardia)|divertida)|media\s+sonrisa/,
 };
-const GESTURE_NEG_RE = /\bsin\s+(?:tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|bail\w*|scuba\b|(?:los\s+)?numeros?\b)/g;
+const GESTURE_NEG_RE = /\bsin\s+(?:mostrar(?:\s+(?:la|tu|su))?\s+taza\b|tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|senal\w*|apunt\w*|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|bail\w*|scuba\b|(?:los\s+)?numeros?\b)/g;
 export function pickGesture(raw) {
   const t = normalizeGesture(raw);
   if (!t) return null;
@@ -240,9 +242,19 @@ const CREATOR_GESTURE_RULES = [
     /\bno\s+(?:festejes|celebres|levantes|hagas)\b|\b(?:deja|para)\s+de\s+(?:festejar|celebrar)\b/,
   ],
   [
+    "mostrar_taza",
+    /\bmostrar[\s-]?taza\b|\b(?:mostra|mostrar|ensena|ensenar|presumi|presumir|presenta|presentar)\s+(?:la|tu|esa)\s+taza(?:\s+de\s+te)?\b|\bhace\s+(?:el\s+gesto\s+de\s+)?mostrar\s+(?:la\s+)?taza\b/,
+    /\bno\s+(?:muestres|ensenes|presumas|presentes|hagas)\b|\b(?:deja|para)\s+de\s+mostrar\b/,
+  ],
+  [
     "tomar_te",
     /\btoma(?:te)?\s+(?:un\s+|tu\s+)?te\b|\btomar[\s-]?te\b|\bhace\s+(?:el\s+gesto\s+de\s+)?tomar\s+te\b/,
     /\bno\s+(?:tomes|hagas)\b|\b(?:deja|para)\s+de\s+tomar\b/,
+  ],
+  [
+    "senalar",
+    /\bsenal(?:a|ar|ame|alo|alos|e)\b(?:\s+(?:a\s+(?:la\s+)?camara|al\s+chat|con\s+el\s+(?:dedo|indice)|como\s+juez))?|\bapunta(?:r)?\s+(?:a\s+(?:la\s+)?camara|con\s+el\s+(?:dedo|indice))\b|\bhace\s+(?:el\s+gesto\s+de\s+)?senalar\b/,
+    /\bno\s+(?:senales|apuntes|hagas)\b|\b(?:deja|para)\s+de\s+(?:senalar|apuntar)\b/,
   ],
   [
     "saludar",

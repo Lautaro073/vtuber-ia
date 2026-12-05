@@ -77,7 +77,9 @@ try {
     ["mirar_reojo", "mirar_reojo"], ["mirar de reojo sonriendo", "mirar_reojo"], ["ladear la cabeza confundida", "mirar_reojo"], ["leve inclinación de cabeza", "mirar_reojo"], ["arquear una ceja curiosa", "mirar_reojo"],
     ["sonreir_de_lado", "sonreir_de_lado"], ["sonreír de lado con ironía", "sonreir_de_lado"], ["sonrisa de costado intrigante", "sonreir_de_lado"], ["sonrisa ladeada complacida", "sonreir_de_lado"], ["sonreír divertida", "sonreir_de_lado"],
     ["negar con la cabeza sonriendo de lado", "negar"], ["asentir con una leve sonrisa", "asentir"],
-    ["scuba_dance", "scuba_dance"], ["hacer el scuba dance", "scuba_dance"], ["baile del gatito", "scuba_dance"], ["bailar", "scuba_dance"], ["tirar pasos prohibidos", "scuba_dance"], ["enojada sin bailar", "irse_enojada"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
+    ["scuba_dance", "scuba_dance"], ["hacer el scuba dance", "scuba_dance"], ["baile del gatito", "scuba_dance"], ["bailar", "scuba_dance"], ["tirar pasos prohibidos", "scuba_dance"], ["enojada sin bailar", "irse_enojada"],
+    ["mostrar_taza", "mostrar_taza"], ["mostrar la taza de té", "mostrar_taza"], ["enseñar la taza orgullosa", "mostrar_taza"], ["presumir su taza", "mostrar_taza"], ["taza a cámara con las dos manos", "mostrar_taza"], ["enojada sin mostrar taza", "irse_enojada"],
+    ["senalar", "senalar"], ["señalar a cámara", "senalar"], ["señalar con el índice firme", "senalar"], ["apuntar a cámara con firmeza", "senalar"], ["señalar con la mano ladeando la cabeza", "senalar"], ["dedo acusador", "senalar"], ["enojada sin señalar", "irse_enojada"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
   for (const [ok, g] of [
     ["andate enojada", "irse_enojada"],
     ["andate de la pantalla", "irse_enojada"],
@@ -105,8 +107,14 @@ try {
     ["hace el scuba dance", "scuba_dance"],
     ["baila un poco", "scuba_dance"],
     ["tira unos pasos", "scuba_dance"],
+    ["mostrá tu taza", "mostrar_taza"],
+    ["enseñá la taza de té", "mostrar_taza"],
+    ["presumí tu taza", "mostrar_taza"],
+    ["señalá a cámara", "senalar"],
+    ["apuntá con el índice", "senalar"],
+    ["señalame como juez", "senalar"],
   ]) assert.equal(pickCreatorGesture(ok), g, `creator:${ok}`);
-  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no suspires", "no te encojas de hombros", "no guiñes", "no bailes", "no hagas el scuba dance", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
+  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no suspires", "no te encojas de hombros", "no guiñes", "no bailes", "no hagas el scuba dance", "no muestres la taza", "no señales", "no apuntes a cámara", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
 
   // Wishes: depura gestos ya implementados y reserva cupo para deseos recientes al llegar al tope de 60
   const wFile = join(dir, "wishes.json");
