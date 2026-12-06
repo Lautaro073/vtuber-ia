@@ -615,6 +615,23 @@ export async function start(container, url, face, getState) {
   const innerEyeScale = lookApplier?.rangeMapHorizontalInner?.outputScale ?? 8;
   const outerEyeScale = lookApplier?.rangeMapHorizontalOuter?.outputScale ?? 12;
 
+  // Micro-brisa asíncrona por mechón sobre SpringBones de pelo (como en anime 2D / Live2D: nunca queda congelado en 0)
+  const hairJoints = [];
+  for (const j of vrm.springBoneManager?.joints || []) {
+    const nm = j.bone?.name || '';
+    if (!nm.includes('Hair')) continue;
+    let h = 0;
+    for (let i = 0; i < nm.length; i++) h = (h * 31 + nm.charCodeAt(i)) | 0;
+    const phase = (Math.abs(h) % 628) / 100;
+    hairJoints.push({
+      j, phase,
+      baseGrav: j.settings.gravityPower || 0.025,
+      amp: nm.includes('Ahoge') ? 0.068 : 0.038,
+      freqA: 1.15 + ((Math.abs(h >> 4) % 9) * 0.09),
+      freqB: 1.95 + ((Math.abs(h >> 8) % 7) * 0.11),
+    });
+  }
+
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = container;
     if (!w || !h) return;
@@ -723,6 +740,19 @@ export async function start(container, url, face, getState) {
     vrm.scene.rotation.y = baseTurn + walk.turn;
     vrm.scene.position.x = walk.x;
     vrm.scene.position.y = g?.walk ? Math.abs(Math.sin(p * 7)) * 0.015 * (band(p, 0.6, 1.85, 0.2) + band(p, 4, 5.25, 0.2)) : 0; // sube y baja con cada paso
+
+    const breezeK = still ? 0 : (1 + voice * 0.6);
+    for (const { j, phase, baseGrav, amp, freqA, freqB } of hairJoints) {
+      if (!breezeK) {
+        j.settings.gravityDir.set(0, -1, 0);
+        j.settings.gravityPower = baseGrav;
+        continue;
+      }
+      const wx = Math.sin(t * freqA + phase) * 0.65 + Math.sin(t * freqB + phase * 1.7) * 0.35;
+      const wz = Math.cos(t * (freqA * 0.83) + phase * 1.3) * 0.45;
+      j.settings.gravityDir.set(wx * 0.58, -1, wz * 0.35).normalize();
+      j.settings.gravityPower = baseGrav + amp * breezeK * (0.55 + 0.45 * Math.sin(t * 0.9 + phase));
+    }
 
     vrm.update(dt);
     if (cup.visible && g.clip && handF[0]) {
