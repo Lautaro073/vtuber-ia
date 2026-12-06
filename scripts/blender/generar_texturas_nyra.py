@@ -27,7 +27,7 @@ def alpha_composite_keep_mask(base_rgba, overlay_rgba):
     return comp
 
 
-def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0, seed=42):
+def make_hair_texture(width=1024, height=2048, lime_start=0.74, inner_darken=0.0, seed=42, sheen_reflection=False):
     """Sintetiza textura de pelo anime 2D (Lit y Shade) en espacio UV de mechón VRoid (u=ancho, y=0 raíz -> y=1 punta)."""
     rng = np.random.default_rng(seed)
     u0 = np.linspace(0.0, 1.0, width, dtype=np.float32)[None, :]      # (1, W)
@@ -46,8 +46,8 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0
     band_edges = np.linspace(0.0, 1.0, n_bands + 1)
     band_edges[1:-1] += rng.uniform(-0.022, 0.022, n_bands - 1)
     band_edges = np.sort(np.clip(band_edges, 0.0, 1.0))
-    band_hl_off = rng.uniform(-0.038, 0.038, n_bands).astype(np.float32)
-    band_tip_off = rng.uniform(-0.11, 0.08, n_bands).astype(np.float32)
+    band_hl_off = rng.uniform(-0.032, 0.032, n_bands).astype(np.float32)
+    band_tip_off = rng.uniform(-0.035, 0.035, n_bands).astype(np.float32)
     band_tone_off = rng.uniform(-9.0, 9.0, n_bands).astype(np.float32)
 
     hl_step = np.zeros_like(u)
@@ -62,8 +62,8 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0
         # Máscara suave pero definida por sub-mechón
         w_band = np.clip(1.0 - np.abs(u - mid) / (half_w * 1.08), 0.0, 1.0)
         hl_step += w_band * band_hl_off[b_idx]
-        # Puntas en forma de V invertida / pincelada aguda dentro de cada sub-mechón
-        v_flame = ((u - mid) / half_w) ** 2 * 0.055
+        # Ligera variación orgánica sin picos duros (degradado airbrush como referencia)
+        v_flame = ((u - mid) / half_w) ** 2 * 0.018
         tip_step += w_band * (band_tip_off[b_idx] + v_flame)
         tone_step += w_band * band_tone_off[b_idx]
         if b_idx > 0:
@@ -95,14 +95,21 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0
     root_k = np.clip(1.0 - y / 0.21, 0.0, 1.0) ** 1.55
     base = base * (1.0 - 0.72 * root_k[:, :, None]) + c_root[None, None, :] * (0.72 * root_k[:, :, None])
 
-    # 4) Transición a verde lima vibrante con borde de pincelada definido (no borroso)
-    y_lime_edge = lime_start + tip_step
-    lime_k = np.clip((y - y_lime_edge) / 0.055, 0.0, 1.0)
-    lime_k = lime_k * lime_k * (3.0 - 2.0 * lime_k)
+    # 4) Transición gradual estilo aerógrafo hacia verde lima en puntas o reflejo difuso de luz lateral
+    if sheen_reflection:
+        y_root_fade = np.clip((y - 0.28) / 0.22, 0.0, 1.0)
+        y_root_fade = y_root_fade * y_root_fade * (3.0 - 2.0 * y_root_fade)
+        y_gauss = np.exp(-0.5 * ((y - (0.61 + tip_step * 0.45)) / 0.21) ** 2)
+        u_env = np.maximum(0.0, np.sin(np.clip(u0, 0.0, 1.0) * math.pi)) ** 0.72
+        lime_k = np.clip(y_root_fade * y_gauss * u_env * 0.82, 0.0, 0.85)
+    else:
+        y_lime_edge = lime_start + tip_step
+        lime_k = np.clip((y - y_lime_edge) / 0.18, 0.0, 1.0)
+        lime_k = lime_k * lime_k * (3.0 - 2.0 * lime_k)
 
-    c_lime_hi = np.array([208, 242, 98], dtype=np.float32)
-    c_lime_lo = np.array([162, 212, 60], dtype=np.float32)
-    c_lime_ink = np.array([82, 120, 30], dtype=np.float32)
+    c_lime_hi = np.array([218, 246, 128] if sheen_reflection else [206, 238, 108], dtype=np.float32)
+    c_lime_lo = np.array([184, 228, 92] if sheen_reflection else [168, 212, 74], dtype=np.float32)
+    c_lime_ink = np.array([94, 128, 48] if sheen_reflection else [88, 124, 38], dtype=np.float32)
     lime_body = c_lime_lo[None, None, :] * (1.0 - ridge[:, :, None]) + c_lime_hi[None, None, :] * ridge[:, :, None] + tone_step[:, :, None] * 0.45
 
     col = base * (1.0 - lime_k[:, :, None]) + lime_body * lime_k[:, :, None]
@@ -124,6 +131,11 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0
             + np.array([245, 255, 184], dtype=np.float32)[None, None, :] * lime_k[:, :, None])
     hl_final = hl_band * hl_cut * 0.86
     col_lit = col_lit * (1.0 - hl_final[:, :, None]) + c_hl * hl_final[:, :, None]
+    if sheen_reflection:
+        # Halo suave luminoso en el centro del reflejo sin tapar fibras ni tinta
+        spec_core = np.clip(lime_k * ridge * np.clip(1.0 - ink_amt, 0.0, 1.0), 0.0, 1.0) ** 1.35 * 0.28
+        c_sheen_spec = np.array([238, 255, 182], dtype=np.float32)[None, None, :]
+        col_lit = col_lit * (1.0 - spec_core[:, :, None]) + c_sheen_spec * spec_core[:, :, None]
 
     if inner_darken > 0.0:
         deep_tint = np.array([104, 80, 136], dtype=np.float32)
@@ -132,7 +144,8 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0
 
     # 6) Textura Shade dedicada para MToon
     shade_lav = col * np.array([0.65, 0.55, 0.78], dtype=np.float32)[None, None, :]
-    shade_lime = col * np.array([0.62, 0.75, 0.46], dtype=np.float32)[None, None, :]
+    lime_sh_mul = [0.64, 0.77, 0.50] if sheen_reflection else [0.62, 0.75, 0.46]
+    shade_lime = col * np.array(lime_sh_mul, dtype=np.float32)[None, None, :]
     col_shade = shade_lav * (1.0 - lime_k[:, :, None]) + shade_lime * lime_k[:, :, None]
     col_shade = col_shade * (1.0 - hl_final[:, :, None] * 0.22) + c_hl * (hl_final[:, :, None] * 0.22)
     if inner_darken > 0.0:
@@ -141,6 +154,11 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.73, inner_darken=0.0
     lit_img = Image.fromarray(np.clip(col_lit, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
     shade_img = Image.fromarray(np.clip(col_shade, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
     return lit_img, shade_img
+
+
+def make_hair_sheen_texture(width=1024, height=2048, seed=77):
+    """Variante con reflejo difuso verde lima sobre mechón lavanda (raíz y bordes lavanda)."""
+    return make_hair_texture(width=width, height=height, lime_start=1.35, inner_darken=0.0, seed=seed, sheen_reflection=True)
 
 
 def upgrade_hairback_texture(src_path):
@@ -406,10 +424,10 @@ def make_headphones_texture(size=512):
 
 def generate_all(src_tex_dir, out_tex_dir):
     os.makedirs(out_tex_dir, exist_ok=True)
-    h_out_lit, h_out_sh = make_hair_texture(1024, 2048, lime_start=0.76, inner_darken=0.0, seed=42)
-    h_str_lit, h_str_sh = make_hair_texture(1024, 2048, lime_start=0.22, inner_darken=0.0, seed=77)
-    h_inn_lit, h_inn_sh = make_hair_texture(1024, 2048, lime_start=0.46, inner_darken=0.22, seed=99)
-    h_top_lit, h_top_sh = make_hair_texture(1024, 2048, lime_start=1.35, inner_darken=0.0, seed=55)  # 100% lavanda para coronilla/ahoge
+    h_out_lit, h_out_sh = make_hair_texture(1024, 2048, lime_start=0.74, inner_darken=0.0, seed=42)
+    h_str_lit, h_str_sh = make_hair_sheen_texture(1024, 2048, seed=77)
+    h_inn_lit, h_inn_sh = make_hair_texture(1024, 2048, lime_start=0.54, inner_darken=0.20, seed=99)
+    h_top_lit, h_top_sh = make_hair_texture(1024, 2048, lime_start=1.45, inner_darken=0.0, seed=55)  # 100% lavanda para flequillo/coronilla/ahoge
     h_out_lit.save(os.path.join(out_tex_dir, "hair_outer_lit.png"))
     h_out_sh.save(os.path.join(out_tex_dir, "hair_outer_shade.png"))
     h_str_lit.save(os.path.join(out_tex_dir, "hair_streak_lit.png"))

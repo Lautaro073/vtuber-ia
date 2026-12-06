@@ -404,13 +404,13 @@ def sculpt_and_layer_hair(arm, hair_obj, mat_dict):
         for rank, m in enumerate(items):
             m["layer_q"] = rank / max(1, n_it - 1) if n_it > 1 else 0.5
 
-    # Elegir exactamente los 2 mechones frontales derechos más limpios para el mechón lima icónico (evita mancha ancha)
+    # Elegir los mechones frontales lado visor izquierdo para reflejo difuso verde lima (descarta tapas minúsculas)
     front_right_candidates = [
         m for m in isl_meta
-        if (-0.066 <= m["c"].x <= -0.040) and (m["c"].y < -0.052) and (m["c"].z > 1.43) and (m["layer_q"] > 0.45)
+        if (-0.066 <= m["c"].x <= -0.042) and (m["c"].y < -0.046) and (1.390 <= m["min_z"] <= 1.436) and (m["n_verts"] >= 50)
     ]
     front_right_candidates.sort(key=lambda m: (abs(m["c"].x + 0.053), m["c"].y))
-    streak_ids = {m["idx"] for m in front_right_candidates[:2]}
+    streak_ids = {m["idx"] for m in front_right_candidates[:4]}
 
     # Seleccionar ~24 mechones exteriores reales de sienes, coronilla alta y mejillas para clonar una capa aérea esponjosa
     clone_sources = []
@@ -454,17 +454,17 @@ def sculpt_and_layer_hair(arm, hair_obj, mat_dict):
         rnd_b = (((h_val >> 8) & 0xFF) / 255.0) * 2.0 - 1.0
 
         is_streak = m["idx"] in streak_ids
-        is_lower_lime = (m["min_z"] < 1.368) and (q < 0.52) and (abs_th > 0.38)
-        is_high_crown = (m["min_z"] > 1.402) and (abs_th > 0.32)
+        is_lower_lime = (m["min_z"] <= 1.398) and (q < 0.52) and (abs_th > 0.38)
+        is_high_crown = (m["min_z"] > 1.398)
 
-        if is_streak or is_lower_lime:
-            mat_idx = 2  # MatHairStreak
+        if is_streak:
+            mat_idx = 2  # MatHairStreak (reflejo difuso verde lima sobre lavanda)
         elif is_high_crown:
-            mat_idx = 3  # MatHairCrown (100% lavanda arriba/sienes)
-        elif q < 0.36 and abs_th > 0.28:
-            mat_idx = 1  # MatHairInner
+            mat_idx = 3  # MatHairCrown (100% lavanda para todo el flequillo frontal y coronilla)
+        elif is_lower_lime or (q < 0.36 and abs_th > 0.28):
+            mat_idx = 1  # MatHairInner (lavanda profundo arriba + degradado verde suave en puntas bajas)
         else:
-            mat_idx = 0  # MatHairOuter
+            mat_idx = 0  # MatHairOuter (lavanda + degradado suave verde en puntas bajas)
 
         island_faces = set()
         for v in comp:
@@ -478,7 +478,7 @@ def sculpt_and_layer_hair(arm, hair_obj, mat_dict):
             rad_dir = rad_xy.normalized() if rad_xy.length > 1e-4 else Vector((math.sin(theta), -math.cos(theta), 0.0))
             tang_xy = Vector((-rad_dir.y, rad_dir.x, 0.0))
 
-            side_back_mask = max(0.0, min(1.0, (abs_th - 0.30) / 0.42))
+            side_back_mask = max(0.0, min(1.0, (abs_th - 0.58) / 0.38))
 
             # Doble arco esponjoso en coronilla con raya central
             crown_k = max(0.0, min(1.0, (p.z - 1.485) / 0.095)) * math.sin(min(1.0, s * 2.2) * math.pi * 0.5)
@@ -497,36 +497,68 @@ def sculpt_and_layer_hair(arm, hair_obj, mat_dict):
                 d_tang = side_back_mask * (0.007 * rnd_a * (s ** 1.4) + 0.005 * math.sin(s * 4.2 + rnd_b) * s)
                 dz_flick = side_back_mask * (0.005 + 0.010 * q) * flick
             else:
-                d_tang = 0.002 * rnd_a * (s ** 1.5)
+                d_tang = 0.0
                 dz_flick = 0.0
 
-            new_p = p + rad_dir * d_rad + tang_xy * d_tang + Vector((0.0, 0.0, dz_crown + dz_flick))
+            # Peinado de flequillo anime continuo en espacio (p, s) para no separar tapas de mechón
+            v_theta = math.atan2(p.x - head_center.x, -(p.y - head_center.y))
+            front_w = (
+                max(0.0, min(1.0, (0.72 - abs(v_theta)) / 0.26))
+                * max(0.0, min(1.0, (p.z - 1.385) / 0.045))
+                * max(0.0, min(1.0, (-0.025 - p.y) / 0.035))
+            )
+            dy_bang = (-0.012 * math.sin(min(1.0, s * 0.90) * math.pi) - 0.005 * (s ** 1.4)) * front_w
+            w_c = math.exp(-((p.x + 0.002) / 0.017) ** 2)
+            dx_center = (0.014 * (s ** 1.35) + (0.003 - p.x) * 0.30 * (s ** 1.1)) * w_c * front_w
+            dz_center = (0.017 * (s ** 1.20) + 0.004 * math.sin(s * math.pi)) * w_c * front_w
 
-            # Despeje limpio respecto a la capucha trasera y a las paredes internas laterales de la capucha
+            w_gl = math.exp(-((p.x + 0.026) / 0.016) ** 2)
+            dx_gap_l = -0.013 * (s ** 1.25) * w_gl * front_w
+            dz_gap_l = 0.022 * (s ** 1.15) * w_gl * front_w
+
+            w_gr = math.exp(-((p.x - 0.026) / 0.016) ** 2)
+            dx_gap_r = 0.014 * (s ** 1.25) * w_gr * front_w
+            dz_gap_r = 0.022 * (s ** 1.15) * w_gr * front_w
+
+            w_fr = math.exp(-((abs(p.x) - 0.054) / 0.016) ** 2)
+            frame_s = max(0.0, (s - 0.42) / 0.58) ** 1.5
+            dx_frame = -math.copysign(0.006, p.x if abs(p.x) > 1e-4 else 1.0) * frame_s * w_fr * max(0.0, min(1.0, (-0.025 - p.y) / 0.04))
+
+            d_bang = Vector((
+                dx_center + dx_gap_l + dx_gap_r + dx_frame,
+                dy_bang,
+                dz_center + dz_gap_l + dz_gap_r,
+            ))
+
+            new_p = p + rad_dir * d_rad + tang_xy * d_tang + Vector((0.0, 0.0, dz_crown + dz_flick)) + d_bang
+
+            # Despeje limpio respecto a la capucha trasera y al borde del cuello de la capucha
             if new_p.y > 0.075 and new_p.z < 1.425:
                 hood_push = max(0.0, (1.425 - new_p.z) / 0.095) * max(0.0, (new_p.y - 0.075) / 0.065)
                 new_p.z += 0.026 * min(1.2, hood_push)
                 new_p.y -= 0.012 * min(1.2, hood_push)
-            if new_p.z < 1.355 and abs(new_p.x) > 0.074 and -0.045 < new_p.y < 0.075:
-                side_in = (abs(new_p.x) - 0.074) * 0.68
+            if new_p.z < 1.368 and 0.064 < abs(new_p.x) < 0.148 and -0.065 < new_p.y < 0.095:
+                hood_rim_k = max(0.0, min(1.0, (1.368 - new_p.z) / 0.055))
+                side_in = (abs(new_p.x) - 0.064) * 0.42 * hood_rim_k
                 new_p.x -= math.copysign(side_in, new_p.x)
-                new_p.z += 0.010 * max(0.0, (1.355 - new_p.z) / 0.065)
+                new_p.z += 0.024 * hood_rim_k
+                new_p.y -= 0.008 * hood_rim_k
 
             v.co = new_p
 
         for f in island_faces:
             f.material_index = mat_idx
 
-    # Ahoge superior arqueado limpio en 100% lavanda (slot 3 = MatHairCrown)
+    # Ahoge superior arqueado limpio y afilado en 100% lavanda (slot 3 = MatHairCrown)
     ahoge_pts = catmull_rom_chain([
-        ( 0.002,  0.012, 1.588),
-        (-0.016,  0.006, 1.622),
-        ( 0.010, -0.004, 1.630),
-        ( 0.042, -0.012, 1.616),
-        ( 0.066, -0.018, 1.592),
+        ( 0.002,  0.010, 1.588),
+        (-0.022,  0.004, 1.624),
+        ( 0.012, -0.006, 1.634),
+        ( 0.048, -0.014, 1.616),
+        ( 0.072, -0.018, 1.592),
     ], samples_per_seg=7)
     ahoge_verts = append_flat_ribbon_to_bmesh(
-        bm, uv_layer, ahoge_pts, width_base=0.019, thick_base=0.0068,
+        bm, uv_layer, ahoge_pts, width_base=0.014, thick_base=0.0056,
         normal_hint=Vector((0.0, -0.82, 0.57)).normalized(), mat_index=3,
     )
 
