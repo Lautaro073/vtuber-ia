@@ -45,6 +45,7 @@ next-env.d.ts
 # tokens de Kick (OAuth)
 kick_tokens.json
 twitch_tokens.json
+tiktok_tokens.json
 
 # estado del live (metas y progreso)
 live_state.json
