@@ -1356,7 +1356,7 @@ class StreamChatManager {
     }
     const bare = raw.replace(/^(?:@\S+\s*)+/, ""); // "@✧Magui✧ dale": la mención adelante no cambia la respuesta
     // acepto/aceptado/acepta/acepté... en cualquier parte del mensaje del desafiado, salvo "no acepto"
-    if (arena.pending && (/(?<!\bno\s+)(?<!\p{L})acept\p{L}*/iu.test(raw) || /^(?:dale|va|de una)[\s!.¡]*$/i.test(bare)) && this._arenaAccept(username, platform)) return true;
+    if (arena.pending && (/(?<!\bno\s+)(?<!\p{L})ac[ae]pt\p{L}*/iu.test(raw) || /^(?:dale|va|de una)[\s!.¡]*$/i.test(bare)) && this._arenaAccept(username, platform)) return true;
     if (/^!\s*puntos\b/i.test(raw)) return true; // ya no hay puntos (TikTok restringía el LIVE): se ignora sin responder
     if (/^!\s*royale\b/i.test(raw) || (addressed && /(?<!\p{L})(?:battle\s*)?royale(?!\p{L})/iu.test(raw))) {
       if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < arena.config.royaleCooldownMin * 60000) return true; // el streamer no tiene cooldown
@@ -1365,7 +1365,7 @@ class StreamChatManager {
     }
     const N = "@?(\\S+)", FIGHT = "(?<!\\p{L})(?:pvp|pele[aá]|duelo|batalla|combate)(?!\\p{L})";
     // "!pelea @x" o "@x !pelea" (al responder, TikTok pone la mención adelante)
-    const cmd = raw.match(/^(?:@(\S+)\s+)?!\s*(?:pelea|pvp)(?:\s+@?(\S+))?/iu);
+    const cmd = raw.match(/^(?:@(\S+)\s+)?!\s*(?:pelea|pvp)(?:(?:\s+@?|\s*@)(\S+))?/iu); // "!pelea@x" sin espacio también
     const pv = (cmd && (cmd[2] || cmd[1]) ? [cmd[0], cmd[2] || cmd[1]] : null)
       || (addressed && raw.match(new RegExp(`${FIGHT}\\s+(?:con|contra)\\s+${N}`, "iu")));
     // "nyra hacé pelea entre yo y puntitos": "yo/mí" es quien escribe; entre dos ajenos solo lo arma el streamer
