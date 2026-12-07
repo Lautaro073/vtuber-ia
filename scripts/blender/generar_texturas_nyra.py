@@ -39,7 +39,7 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.74, inner_darken=0.0
     u = np.clip(u_center_pull + u_wave, 0.0, 1.0)
 
     edge_dist = np.minimum(u0, 1.0 - u0) * 2.0
-    ridge = np.clip(edge_dist ** 0.52, 0.0, 1.0)
+    ridge = np.clip(edge_dist ** 0.35, 0.0, 1.0)
 
     # 2) División discreta en cintas/sub-mechones estilo anime (para escalonar brillo y puntas con bordes limpios)
     n_bands = 11
@@ -48,7 +48,7 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.74, inner_darken=0.0
     band_edges = np.sort(np.clip(band_edges, 0.0, 1.0))
     band_hl_off = rng.uniform(-0.032, 0.032, n_bands).astype(np.float32)
     band_tip_off = rng.uniform(-0.035, 0.035, n_bands).astype(np.float32)
-    band_tone_off = rng.uniform(-9.0, 9.0, n_bands).astype(np.float32)
+    band_tone_off = rng.uniform(-7.0, 7.0, n_bands).astype(np.float32)
 
     hl_step = np.zeros_like(u)
     tip_step = np.zeros_like(u)
@@ -69,7 +69,7 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.74, inner_darken=0.0
         if b_idx > 0:
             # Línea de tinta anime en la frontera entre sub-mechones
             w_ink = rng.uniform(0.0032, 0.0068)
-            g = np.exp(-0.5 * ((u - lo) / w_ink) ** 2) * rng.uniform(0.65, 0.98)
+            g = np.exp(-0.5 * ((u - lo) / w_ink) ** 2) * rng.uniform(0.60, 0.92)
             groove = np.maximum(groove, g)
 
     # Fibras secundarias finas ahusadas
@@ -78,24 +78,24 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.74, inner_darken=0.0
         w_ink = rng.uniform(0.0014, 0.0030)
         y_start = rng.uniform(0.0, 0.35)
         y_mask = np.clip((y - y_start) / 0.20, 0.0, 1.0)
-        g = np.exp(-0.5 * ((u - c) / w_ink) ** 2) * rng.uniform(0.16, 0.36) * y_mask
+        g = np.exp(-0.5 * ((u - c) / w_ink) ** 2) * rng.uniform(0.14, 0.32) * y_mask
         groove = np.maximum(groove, g)
 
-    edge_ink = np.clip((0.095 - edge_dist) / 0.095, 0.0, 1.0) ** 1.35
+    edge_ink = np.clip((0.088 - edge_dist) / 0.088, 0.0, 1.0) ** 1.40
 
-    # 3) Paleta lavanda/lila anime fiel a la hoja de personaje
-    c_root = np.array([112, 90, 142], dtype=np.float32)      # sombra rica de raya/coronilla
-    c_mid_hi = np.array([222, 206, 240], dtype=np.float32)   # lavanda luminoso
-    c_mid_lo = np.array([180, 160, 208], dtype=np.float32)   # lila medio
-    c_ink = np.array([78, 60, 104], dtype=np.float32)        # trazo tinta violeta oscuro
+    # 3) Paleta lila pálido polvoriento del v3 (conservando intacto el verde lima de la v2 en la sección 4)
+    c_root = np.array([132, 114, 144], dtype=np.float32)      # sombra suave de raya/coronilla
+    c_mid_hi = np.array([224, 212, 228], dtype=np.float32)    # lila pálido luminoso
+    c_mid_lo = np.array([194, 180, 204], dtype=np.float32)    # lila grisáceo medio
+    c_ink = np.array([88, 74, 102], dtype=np.float32)         # trazo tinta malva oscuro
 
     base = c_mid_lo[None, None, :] * (1.0 - ridge[:, :, None]) + c_mid_hi[None, None, :] * ridge[:, :, None]
-    base = base + tone_step[:, :, None] * np.array([0.7, 0.6, 0.9], dtype=np.float32)
+    base = base + tone_step[:, :, None] * np.array([0.60, 0.55, 0.70], dtype=np.float32)
 
     root_k = np.clip(1.0 - y / 0.21, 0.0, 1.0) ** 1.55
-    base = base * (1.0 - 0.72 * root_k[:, :, None]) + c_root[None, None, :] * (0.72 * root_k[:, :, None])
+    base = base * (1.0 - 0.68 * root_k[:, :, None]) + c_root[None, None, :] * (0.68 * root_k[:, :, None])
 
-    # 4) Transición gradual estilo aerógrafo hacia verde lima en puntas o reflejo difuso de luz lateral
+    # 4) Transición gradual estilo aerógrafo hacia verde lima en puntas o reflejo difuso de luz lateral (100% v2)
     if sheen_reflection:
         y_root_fade = np.clip((y - 0.28) / 0.22, 0.0, 1.0)
         y_root_fade = y_root_fade * y_root_fade * (3.0 - 2.0 * y_root_fade)
@@ -115,41 +115,39 @@ def make_hair_texture(width=1024, height=2048, lime_start=0.74, inner_darken=0.0
     col = base * (1.0 - lime_k[:, :, None]) + lime_body * lime_k[:, :, None]
     ink_col = c_ink[None, None, :] * (1.0 - lime_k[:, :, None]) + c_lime_ink[None, None, :] * lime_k[:, :, None]
 
-    ink_amt = np.clip(groove * 0.68 + edge_ink * 0.78, 0.0, 0.90)
+    ink_amt = np.clip(groove * 0.56 + edge_ink * 0.65, 0.0, 0.82)
     col = col * (1.0 - ink_amt[:, :, None]) + ink_col * ink_amt[:, :, None]
 
-    # 5) Brillo anime nítido ("Angel Ring" escalonado con reborde oscuro superior estilo estudio de anime)
-    hl_y = 0.275 + hl_step
+    # 5) Reflejo suave anime mate-satinado del v3 (sin franjas blancas plásticas)
+    hl_y = 0.295 + hl_step
     dy = y - hl_y
-    # Banda blanca-lila nítida + pequeño reborde oscuro justo arriba del brillo para máximo contraste 2D
-    hl_band = np.clip(1.0 - np.abs(dy) / 0.019, 0.0, 1.0) ** 1.35
-    hl_upper_rim = np.clip(1.0 - np.abs(dy + 0.024) / 0.012, 0.0, 1.0) * 0.28
-    hl_cut = np.clip(1.0 - groove * 1.15, 0.0, 1.0) * np.clip((edge_dist - 0.08) / 0.22, 0.0, 1.0)
+    hl_band = np.clip(1.0 - np.abs(dy) / 0.072, 0.0, 1.0) ** 1.65
+    hl_cut = np.clip(1.0 - groove * 0.90, 0.0, 1.0) * np.clip((edge_dist - 0.12) / 0.28, 0.0, 1.0)
 
-    col_lit = col * (1.0 - hl_upper_rim[:, :, None] * hl_cut[:, :, None]) + ink_col * (hl_upper_rim[:, :, None] * hl_cut[:, :, None])
-    c_hl = (np.array([252, 248, 255], dtype=np.float32)[None, None, :] * (1.0 - lime_k[:, :, None])
+    col_lit = col
+    c_hl = (np.array([240, 234, 244], dtype=np.float32)[None, None, :] * (1.0 - lime_k[:, :, None])
             + np.array([245, 255, 184], dtype=np.float32)[None, None, :] * lime_k[:, :, None])
-    hl_final = hl_band * hl_cut * 0.86
+    hl_final = hl_band * hl_cut * 0.22
     col_lit = col_lit * (1.0 - hl_final[:, :, None]) + c_hl * hl_final[:, :, None]
     if sheen_reflection:
-        # Halo suave luminoso en el centro del reflejo sin tapar fibras ni tinta
+        # Halo suave luminoso en el centro del reflejo sin tapar fibras ni tinta (v2)
         spec_core = np.clip(lime_k * ridge * np.clip(1.0 - ink_amt, 0.0, 1.0), 0.0, 1.0) ** 1.35 * 0.28
         c_sheen_spec = np.array([238, 255, 182], dtype=np.float32)[None, None, :]
         col_lit = col_lit * (1.0 - spec_core[:, :, None]) + c_sheen_spec * spec_core[:, :, None]
 
     if inner_darken > 0.0:
-        deep_tint = np.array([104, 80, 136], dtype=np.float32)
+        deep_tint = np.array([112, 94, 128], dtype=np.float32)
         amt = inner_darken * (1.0 - 0.42 * lime_k[:, :, None])
         col_lit = col_lit * (1.0 - amt) + deep_tint[None, None, :] * amt
 
-    # 6) Textura Shade dedicada para MToon
-    shade_lav = col * np.array([0.65, 0.55, 0.78], dtype=np.float32)[None, None, :]
+    # 6) Textura Shade dedicada para MToon (lila pálido del v3 + sombra lima de la v2)
+    shade_lav = col * np.array([0.72, 0.64, 0.78], dtype=np.float32)[None, None, :]
     lime_sh_mul = [0.64, 0.77, 0.50] if sheen_reflection else [0.62, 0.75, 0.46]
     shade_lime = col * np.array(lime_sh_mul, dtype=np.float32)[None, None, :]
     col_shade = shade_lav * (1.0 - lime_k[:, :, None]) + shade_lime * lime_k[:, :, None]
-    col_shade = col_shade * (1.0 - hl_final[:, :, None] * 0.22) + c_hl * (hl_final[:, :, None] * 0.22)
+    col_shade = col_shade * (1.0 - hl_final[:, :, None] * 0.15) + c_hl * (hl_final[:, :, None] * 0.15)
     if inner_darken > 0.0:
-        col_shade *= 0.82
+        col_shade *= 0.85
 
     lit_img = Image.fromarray(np.clip(col_lit, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
     shade_img = Image.fromarray(np.clip(col_shade, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
@@ -168,10 +166,11 @@ def upgrade_hairback_texture(src_path):
     lum = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]) / 255.0
     greenness = np.clip((rgb[:, :, 1] - 0.5 * (rgb[:, :, 0] + rgb[:, :, 2])) / 35.0, 0.0, 1.0)
     blur = np.array(im.convert("RGB").filter(ImageFilter.GaussianBlur(radius=6)), dtype=np.float32)
-    detail = (rgb - blur) * 1.9
-    lav = np.stack([130.0 + lum * 84.0, 110.0 + lum * 76.0, 162.0 + lum * 72.0], axis=-1) + detail
-    lime = np.stack([135.0 + lum * 68.0, 184.0 + lum * 58.0, 52.0 + lum * 42.0], axis=-1) + detail * 0.8
-    out_rgb = (lav * (1.0 - greenness[:, :, None]) + lime * greenness[:, :, None]) * 0.86
+    detail_lav = (rgb - blur) * 1.4
+    detail_lime = (rgb - blur) * 1.9 * 0.8
+    lav = np.stack([146.0 + lum * 72.0, 130.0 + lum * 68.0, 160.0 + lum * 62.0], axis=-1) + detail_lav
+    lime = (np.stack([135.0 + lum * 68.0, 184.0 + lum * 58.0, 52.0 + lum * 42.0], axis=-1) + detail_lime) * 0.86
+    out_rgb = lav * (1.0 - greenness[:, :, None]) + lime * greenness[:, :, None]
     return Image.fromarray(np.concatenate([np.clip(out_rgb, 0, 255), a], axis=-1).astype(np.uint8), mode="RGBA")
 
 
@@ -336,7 +335,8 @@ def upgrade_eyewhite_and_iris(white_path, iris_path):
     return ew_out, ir_out
 
 
-def upgrade_cloth_purple(src_path, boost_folds=2.25, paint_cord_tips=False):
+def upgrade_cloth_purple(src_path, boost_folds=2.35, paint_cord_tips=False, add_ribbing=False):
+    """Tela en ciruela oscuro apagado fiel a la referencia, con opción de puños/borde acanalados."""
     im = Image.open(src_path).convert("RGBA")
     arr = np.array(im, dtype=np.float32)
     rgb, a = arr[:, :, :3], arr[:, :, 3:4]
@@ -347,30 +347,39 @@ def upgrade_cloth_purple(src_path, boost_folds=2.25, paint_cord_tips=False):
     lum_raw = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]) / 255.0
     fold_delta = (lum_raw - lum_blur) * boost_folds
 
-    lit_lvl = np.clip(0.52 + (lum_blur - 0.20) * 1.35 + fold_delta * 2.1, 0.08, 1.18)
-    c_dark = np.array([42.0, 23.0, 56.0], dtype=np.float32)
-    c_mid = np.array([94.0, 60.0, 112.0], dtype=np.float32)
-    c_hi = np.array([134.0, 94.0, 154.0], dtype=np.float32)
+    lit_lvl = np.clip(0.50 + (lum_blur - 0.20) * 1.25 + fold_delta * 2.0, 0.06, 1.12)
+    c_dark = np.array([32.0, 21.0, 38.0], dtype=np.float32)
+    c_mid = np.array([64.0, 43.0, 70.0], dtype=np.float32)
+    c_hi = np.array([86.0, 60.0, 93.0], dtype=np.float32)
 
     low_k = np.clip(lit_lvl / 0.55, 0.0, 1.0)
     hi_k = np.clip((lit_lvl - 0.55) / 0.55, 0.0, 1.0)
     col_lit = c_dark[None, None, :] * (1.0 - low_k[:, :, None]) + c_mid[None, None, :] * low_k[:, :, None]
     col_lit = col_lit * (1.0 - hi_k[:, :, None]) + c_hi[None, None, :] * hi_k[:, :, None]
 
+    if add_ribbing:
+        yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+        yn, xn = yy / H, xx / W
+        cuffs = ((xn < 0.31) | (xn > 0.69)) & (yn >= 0.39) & (yn <= 0.475)
+        waist = (yn >= 0.91) & (yn <= 0.985)
+        rib_mask = (cuffs | waist) & (a[:, :, 0] > 128)
+        rib_wave = (1.0 + 0.11 * np.sin(xx * (2.0 * math.pi / 11.0)))[:, :, None]
+        col_lit = np.where(rib_mask[:, :, None], col_lit * rib_wave, col_lit)
+
     if paint_cord_tips:
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
         yn, xn = yy / H, xx / W
         aglet_zone = (xn > 0.32) & (xn < 0.68) & (yn > 0.40) & (yn < 0.56) & (lum_raw > 0.35)
-        col_lit[aglet_zone] = np.array([104.0, 68.0, 124.0], dtype=np.float32)
+        col_lit[aglet_zone] = np.array([72.0, 48.0, 80.0], dtype=np.float32)
 
-    col_shade = col_lit * np.array([0.56, 0.48, 0.66], dtype=np.float32)[None, None, :]
+    col_shade = col_lit * np.array([0.64, 0.56, 0.70], dtype=np.float32)[None, None, :]
     lit_out = Image.fromarray(np.concatenate([np.clip(col_lit, 0, 255), a], axis=-1).astype(np.uint8), mode="RGBA")
     shade_out = Image.fromarray(np.concatenate([np.clip(col_shade, 0, 255), a], axis=-1).astype(np.uint8), mode="RGBA")
     return lit_out, shade_out
 
 
 def upgrade_shoes_sneakers(src_path):
-    """Zapatillas de lona violeta con suela, puntera y cordones blancos preservando medias/suela claras."""
+    """Zapatillas de lona ciruela oscuro apagado con suela completa, puntera y cordones claros."""
     im = Image.open(src_path).convert("RGBA")
     arr = np.array(im, dtype=np.float32)
     rgb, a = arr[:, :, :3], arr[:, :, 3:4]
@@ -379,46 +388,66 @@ def upgrade_shoes_sneakers(src_path):
     yn, xn = yy / H, xx / W
 
     lum = (0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]) / 255.0
-    # Solo convertir en lona violeta las partes originalmente oscuras del calzado (lum < 0.68)
     dark_shoe = lum < 0.68
-    c_canvas = np.stack([72.0 + lum * 96.0, 44.0 + lum * 72.0, 90.0 + lum * 106.0], axis=-1)
+    c_canvas = np.stack([38.0 + lum * 54.0, 25.0 + lum * 40.0, 44.0 + lum * 60.0], axis=-1)
 
     alpha_mask = (a[:, :, 0] > 128).astype(np.uint8) * 255
-    eroded = np.array(Image.fromarray(alpha_mask).filter(ImageFilter.MinFilter(25)), dtype=np.float32) / 255.0
-    rim_band = (a[:, :, 0] > 128) & (eroded < 0.5) & (yn > 0.42)
+    erode_img = Image.fromarray(alpha_mask)
+    k_sz = max(9, int(round(19 * W / 1024.0)) | 1)
+    for _ in range(3):
+        erode_img = erode_img.filter(ImageFilter.MinFilter(k_sz))
+    eroded = np.array(erode_img, dtype=np.float32) / 255.0
+    d_sym = np.minimum(xn, 1.0 - xn)
+    yn_seam = 0.388 + 1.859 * (d_sym - 0.103)
+    sole_side = (a[:, :, 0] > 128) & (yn >= 0.385) & (yn > yn_seam)
+    sole_toe = (a[:, :, 0] > 128) & (eroded < 0.5) & (yn > 0.84)
+    rim_band = sole_side | sole_toe
     toe_cap = (((xn - 0.50) / 0.155) ** 2 + ((yn - 0.93) / 0.135) ** 2) < 1.0
 
-    off_white = np.array([232.0, 226.0, 234.0], dtype=np.float32) * (0.86 + 0.16 * lum[:, :, None])
+    off_white = np.array([204.0, 194.0, 204.0], dtype=np.float32) * (0.88 + 0.14 * lum[:, :, None])
     out_rgb = rgb.copy()
     out_rgb[dark_shoe] = c_canvas[dark_shoe]
     white_zone = dark_shoe & (rim_band | toe_cap)
     out_rgb[white_zone] = off_white[white_zone]
+    foxing = dark_shoe & (a[:, :, 0] > 128) & (yn >= 0.39) & (yn < 0.86) & (np.abs(yn - yn_seam) < 0.005)
+    out_rgb[foxing] = np.array([36.0, 24.0, 42.0], dtype=np.float32)
 
     base_img = Image.fromarray(np.concatenate([np.clip(out_rgb, 0, 255), a], axis=-1).astype(np.uint8), mode="RGBA")
     overlay = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay, "RGBA")
-    draw.arc([int(0.345 * W), int(0.795 * H), int(0.655 * W), int(1.065 * H)], start=195, end=345, fill=(52, 34, 64, 210), width=3)
+    draw.arc([int(0.345 * W), int(0.795 * H), int(0.655 * W), int(1.065 * H)], start=195, end=345, fill=(40, 26, 46, 210), width=3)
     for ly in (0.62, 0.665, 0.71, 0.755):
         x0, x1 = int(0.442 * W), int(0.558 * W)
         y0, y1 = int((ly - 0.014) * H), int((ly + 0.014) * H)
-        draw.line([(x0, y0), (x1, y1)], fill=(238, 234, 242, 245), width=6)
-        draw.line([(x0, y1), (x1, y0)], fill=(224, 218, 230, 245), width=6)
+        draw.line([(x0, y0), (x1, y1)], fill=(214, 206, 218, 245), width=6)
+        draw.line([(x0, y1), (x1, y0)], fill=(198, 188, 204, 245), width=6)
         for ex in (x0, x1):
-            draw.ellipse([ex - 4, int(ly * H) - 4, ex + 4, int(ly * H) + 4], fill=(45, 28, 56, 255))
+            draw.ellipse([ex - 4, int(ly * H) - 4, ex + 4, int(ly * H) + 4], fill=(32, 20, 38, 255))
     return alpha_composite_keep_mask(base_img, overlay)
 
 
 def make_headphones_texture(size=512):
-    """Textura 2x2 zonas para auriculares: mitad izq (u<0.5) carcasa grafito satinado, mitad der (u>=0.5) almohadilla mate."""
+    """Textura 3 zonas para auriculares: u<0.36 carcasa grafito satinado, 0.36..0.72 almohadilla acolchada, u>=0.72 malla interior."""
     arr = np.zeros((size, size, 4), dtype=np.uint8)
     arr[:, :, 3] = 255
-    # Carcasa exterior negro-grafito con leve tinte violeta nocturno
-    arr[:, :size // 2, :3] = np.array([42, 38, 48], dtype=np.uint8)
-    # Almohadilla interior cuero mate oscuro con finas estrías radiales
+    u1, u2 = int(0.36 * size), int(0.72 * size)
     y = np.linspace(0.0, 1.0, size, dtype=np.float32)[:, None]
-    pleats = (0.90 + 0.10 * np.sin(y * math.pi * 38.0))[:, :, None]
-    pad = np.clip(np.array([28.0, 25.0, 33.0]) * pleats, 0, 255).astype(np.uint8)
-    arr[:, size // 2:, :3] = np.broadcast_to(pad, (size, size - size // 2, 3))
+
+    # Zona 1: carcasa exterior grafito mate oscuro con sutil aro biselado
+    shell_sh = (0.92 + 0.08 * np.sin(y * math.pi))[:, :, None]
+    arr[:, :u1, :3] = np.clip(np.array([36.0, 33.0, 42.0]) * shell_sh, 0, 255).astype(np.uint8)
+    rim_band = (np.abs(np.linspace(0.0, 1.0, u1, dtype=np.float32)[None, :] - 0.62) < 0.07)
+    arr[:, :u1, :3] = np.where(rim_band[:, :, None], np.array([50, 46, 58], dtype=np.uint8), arr[:, :u1, :3])
+
+    # Zona 2: almohadilla acolchada de cuero mate con pliegues radiales bien marcados
+    pleats = (0.84 + 0.16 * np.sin(y * math.pi * 42.0))[:, :, None]
+    pad = np.clip(np.array([26.0, 23.0, 31.0]) * pleats, 0, 255).astype(np.uint8)
+    arr[:, u1:u2, :3] = np.broadcast_to(pad, (size, u2 - u1, 3))
+
+    # Zona 3: malla acústica interior muy oscura con microtrama sutil
+    yy, xx = np.mgrid[0:size, u2:size].astype(np.float32)
+    mesh_pat = (0.88 + 0.12 * np.sin(xx * 0.9) * np.sin(yy * 0.9))[:, :, None]
+    arr[:, u2:, :3] = np.clip(np.array([16.0, 14.0, 20.0]) * mesh_pat, 0, 255).astype(np.uint8)
     return Image.fromarray(arr, mode="RGBA")
 
 
@@ -454,11 +483,11 @@ def generate_all(src_tex_dir, out_tex_dir):
     ew.save(os.path.join(out_tex_dir, "eye_white.png"))
     ir.save(os.path.join(out_tex_dir, "eye_iris.png"))
 
-    tops_lit, tops_sh = upgrade_cloth_purple(os.path.join(src_tex_dir, "_12.png"), boost_folds=2.25, paint_cord_tips=True)
+    tops_lit, tops_sh = upgrade_cloth_purple(os.path.join(src_tex_dir, "_12.png"), boost_folds=2.35, paint_cord_tips=True, add_ribbing=True)
     tops_lit.save(os.path.join(out_tex_dir, "tops_lit.png"))
     tops_sh.save(os.path.join(out_tex_dir, "tops_shade.png"))
 
-    bot_lit, bot_sh = upgrade_cloth_purple(os.path.join(src_tex_dir, "_14.png"), boost_folds=2.35, paint_cord_tips=False)
+    bot_lit, bot_sh = upgrade_cloth_purple(os.path.join(src_tex_dir, "_14.png"), boost_folds=2.45, paint_cord_tips=False, add_ribbing=False)
     bot_lit.save(os.path.join(out_tex_dir, "bottoms_lit.png"))
     bot_sh.save(os.path.join(out_tex_dir, "bottoms_shade.png"))
 

@@ -50,7 +50,8 @@ def load_img(path, colorspace="sRGB"):
 
 
 def set_mtoon_textures_and_style(mat, lit_img=None, shade_img=None, shade_factor=None,
-                                 toony=None, shift=None, outline_width=None, outline_color=None, rim=None):
+                                 toony=None, shift=None, outline_width=None, outline_color=None, rim=None,
+                                 clear_matcap=False):
     ext = getattr(mat, "vrm_addon_extension", None)
     mt = getattr(ext, "mtoon1", None) if ext else None
     if not mt:
@@ -78,6 +79,10 @@ def set_mtoon_textures_and_style(mat, lit_img=None, shade_img=None, shade_factor
         mtoon.outline_color_factor = outline_color
     if rim is not None:
         mtoon.parametric_rim_color_factor = rim
+    if clear_matcap:
+        mtoon.matcap_factor = (0.0, 0.0, 0.0)
+        mtoon.matcap_texture.index.source = None
+        mtoon.parametric_rim_lift_factor = 0.0
 
 
 def catmull_rom_chain(pts, samples_per_seg=8):
@@ -213,48 +218,49 @@ def upgrade_materials(tex_dir):
     set_mtoon_textures_and_style(
         mats["N00_000_00_HairBack_00_HAIR (Instance)"],
         lit_img=imgs["hair_back"], shade_img=imgs["hair_back"],
-        shade_factor=(0.68, 0.56, 0.80), toony=0.88, shift=-0.10,
-        outline_width=0.0,
+        shade_factor=(0.74, 0.66, 0.80), toony=0.84, shift=-0.10,
+        outline_width=0.0, clear_matcap=True,
     )
 
     set_mtoon_textures_and_style(
         mats["N00_005_01_Tops_01_CLOTH (Instance)"],
         lit_img=imgs["tops_lit"], shade_img=imgs["tops_sh"],
-        shade_factor=(1.0, 1.0, 1.0), toony=0.92, shift=-0.06,
-        outline_width=0.00095, outline_color=(0.05, 0.02, 0.08),
-        rim=(0.06, 0.04, 0.08),
+        shade_factor=(1.0, 1.0, 1.0), toony=0.90, shift=-0.06,
+        outline_width=0.00095, outline_color=(0.03, 0.015, 0.045),
+        rim=(0.025, 0.018, 0.035), clear_matcap=True,
     )
     set_mtoon_textures_and_style(
         mats["N00_001_01_Bottoms_01_CLOTH (Instance)"],
         lit_img=imgs["bot_lit"], shade_img=imgs["bot_sh"],
-        shade_factor=(1.0, 1.0, 1.0), toony=0.92, shift=-0.06,
-        outline_width=0.00095, outline_color=(0.05, 0.02, 0.08),
-        rim=(0.06, 0.04, 0.08),
+        shade_factor=(1.0, 1.0, 1.0), toony=0.90, shift=-0.06,
+        outline_width=0.00095, outline_color=(0.03, 0.015, 0.045),
+        rim=(0.025, 0.018, 0.035), clear_matcap=True,
     )
     set_mtoon_textures_and_style(
         mats["N00_004_01_Shoes_01_CLOTH (Instance)"],
         lit_img=imgs["shoes_lit"], shade_img=imgs["shoes_lit"],
-        shade_factor=(0.68, 0.62, 0.78), toony=0.92, shift=-0.05,
-        outline_width=0.00090, outline_color=(0.05, 0.02, 0.08),
+        shade_factor=(0.70, 0.65, 0.76), toony=0.90, shift=-0.05,
+        outline_width=0.00090, outline_color=(0.03, 0.015, 0.045),
+        rim=(0.02, 0.015, 0.03), clear_matcap=True,
     )
 
-    # 4 materiales coordinados de pelo: outer (con puntas lima), inner (profundidad), streak (lima alto), crown (100% lavanda)
+    # 4 materiales coordinados de pelo: tono lila pálido y material mate-satinado del v3 sobre la geometría/verde de la v2
     mat_h_outer = mats["N00_000_Hair_00_HAIR_01 (Instance)"]
     set_mtoon_textures_and_style(
         mat_h_outer,
         lit_img=imgs["hair_outer_lit"], shade_img=imgs["hair_outer_sh"],
-        shade_factor=(1.0, 1.0, 1.0), toony=0.88, shift=-0.10,
-        outline_width=0.00060, outline_color=(0.09, 0.05, 0.14),
-        rim=(0.08, 0.06, 0.12),
+        shade_factor=(1.0, 1.0, 1.0), toony=0.84, shift=-0.10,
+        outline_width=0.00058, outline_color=(0.10, 0.07, 0.14),
+        rim=(0.02, 0.015, 0.03), clear_matcap=True,
     )
 
     mat_h_inner = mats["N00_000_Hair_00_HAIR_04 (Instance)"]
     set_mtoon_textures_and_style(
         mat_h_inner,
         lit_img=imgs["hair_inner_lit"], shade_img=imgs["hair_inner_sh"],
-        shade_factor=(1.0, 1.0, 1.0), toony=0.88, shift=-0.14,
-        outline_width=0.00042, outline_color=(0.08, 0.04, 0.12),
-        rim=(0.04, 0.03, 0.06),
+        shade_factor=(1.0, 1.0, 1.0), toony=0.84, shift=-0.14,
+        outline_width=0.00042, outline_color=(0.09, 0.06, 0.13),
+        rim=(0.015, 0.01, 0.02), clear_matcap=True,
     )
 
     mat_h_streak = mat_h_outer.copy()
@@ -262,9 +268,9 @@ def upgrade_materials(tex_dir):
     set_mtoon_textures_and_style(
         mat_h_streak,
         lit_img=imgs["hair_streak_lit"], shade_img=imgs["hair_streak_sh"],
-        shade_factor=(1.0, 1.0, 1.0), toony=0.88, shift=-0.08,
-        outline_width=0.00060, outline_color=(0.09, 0.11, 0.05),
-        rim=(0.08, 0.11, 0.05),
+        shade_factor=(1.0, 1.0, 1.0), toony=0.84, shift=-0.08,
+        outline_width=0.00058, outline_color=(0.10, 0.11, 0.07),
+        rim=(0.02, 0.03, 0.015), clear_matcap=True,
     )
 
     mat_h_crown = mat_h_outer.copy()
@@ -272,9 +278,9 @@ def upgrade_materials(tex_dir):
     set_mtoon_textures_and_style(
         mat_h_crown,
         lit_img=imgs["hair_crown_lit"], shade_img=imgs["hair_crown_sh"],
-        shade_factor=(1.0, 1.0, 1.0), toony=0.88, shift=-0.10,
-        outline_width=0.00060, outline_color=(0.09, 0.05, 0.14),
-        rim=(0.09, 0.07, 0.13),
+        shade_factor=(1.0, 1.0, 1.0), toony=0.84, shift=-0.10,
+        outline_width=0.00058, outline_color=(0.10, 0.07, 0.14),
+        rim=(0.02, 0.015, 0.03), clear_matcap=True,
     )
 
     mat_hp = mats["N00_005_01_Tops_01_CLOTH (Instance)"].copy()
@@ -289,6 +295,7 @@ def upgrade_materials(tex_dir):
 
     mat_cord = mats["N00_005_01_Tops_01_CLOTH (Instance)"].copy()
     mat_cord.name = "N00_007_01_CordLocks_01_ACC"
+    set_mtoon_textures_and_style(mat_cord, clear_matcap=True)
 
     return {
         "hair_outer": mat_h_outer,
@@ -629,9 +636,12 @@ def sculpt_and_layer_hair(arm, hair_obj, mat_dict):
             j.gravity_power = grav
 
 
+# El usuario eligió los auriculares del v3 pero más chicos: copas, horquilla y vincha escaladas.
+HP_SCALE = 0.78
+
+
 def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
-    """Crea un objeto Mesh separado `Accessories` bajo `Armature` para auriculares y topes de cordón.
-    Así NO se tocan las normales split originales de `Body` (evita sombra oscura en el cuello)."""
+    """Crea malla separada `Accessories` con los auriculares acolchados del v3 achicados a HP_SCALE y los topes de cordón."""
     me_body = body_obj.data
     vg_map = {g.name: g.index for g in body_obj.vertex_groups}
     cord_tips = {}
@@ -661,36 +671,38 @@ def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
     uv_layer = bm.loops.layers.uv.new("UVMap")
 
     hp_verts = []
-    # 1) Dos copas over-ear anguladas hacia adentro como en la referencia frontal (muestra almohadilla + carcasa escalonada)
+    # 1) Copas over-ear grandes y acolchadas apoyadas arriba sobre el cuello de la capucha
     for sign_x in (1.0, -1.0):
-        center = Vector((sign_x * 0.050, -0.068, 1.298))
-        inward = Vector((-sign_x * 0.90, 0.36, 0.24)).normalized()
-        up_hint = Vector((-sign_x * 0.12, -0.20, 0.97)).normalized()
+        center = Vector((sign_x * 0.056, -0.044, 1.334))
+        inward = Vector((-sign_x * 0.86, 0.44, 0.24)).normalized()
+        up_hint = Vector((-sign_x * 0.14, -0.18, 0.97)).normalized()
         up_axis = (up_hint - inward * up_hint.dot(inward)).normalized()
         fwd_axis = inward.cross(up_axis).normalized()
 
         profile = [
-            ( 0.015, 0.52, 0.60, True),
-            ( 0.020, 0.80, 0.86, True),
-            ( 0.013, 1.00, 1.02, True),
-            ( 0.002, 0.98, 1.00, True),
-            ( 0.000, 0.95, 0.97, False),
-            (-0.012, 0.90, 0.92, False),
-            (-0.014, 0.76, 0.78, False),
-            (-0.020, 0.70, 0.72, False),
-            (-0.018, 0.62, 0.64, False),
-            (-0.018, 0.04, 0.04, False),
+            ( 0.008, 0.02, 0.02, 0.86),  # centro malla acústica interior
+            ( 0.009, 0.58, 0.62, 0.86),  # borde malla interior
+            ( 0.016, 0.64, 0.68, 0.54),  # cara interna almohadilla
+            ( 0.026, 0.86, 0.90, 0.54),  # corona esponjosa almohadilla
+            ( 0.022, 1.03, 1.05, 0.54),  # abombado lateral almohadilla
+            ( 0.008, 1.04, 1.06, 0.54),  # costado almohadilla
+            ( 0.002, 0.97, 0.99, 0.18),  # costura hacia carcasa
+            ( 0.000, 0.99, 1.00, 0.18),  # labio carcasa exterior
+            (-0.013, 0.96, 0.97, 0.18),  # cuerpo carcasa
+            (-0.018, 0.86, 0.88, 0.22),  # aro biselado sutil
+            (-0.023, 0.76, 0.78, 0.14),  # tapa escalonada
+            (-0.027, 0.56, 0.58, 0.14),  # domo exterior
+            (-0.029, 0.04, 0.04, 0.14),  # centro tapa externa
         ]
-        rx_f, rz_u = 0.036, 0.044
+        rx_f, rz_u = 0.044 * HP_SCALE, 0.051 * HP_SCALE
         n_seg = 28
         cup_rings = []
-        for ax_off, sf, su, is_pad in profile:
+        for ax_off, sf, su, u_uv in profile:
             ring = []
-            u_uv = 0.75 if is_pad else 0.25
             for k in range(n_seg):
                 ang = (k / n_seg) * 2.0 * math.pi
                 p = (center
-                     + inward * ax_off
+                     + inward * (ax_off * HP_SCALE)
                      + fwd_axis * (math.cos(ang) * rx_f * sf)
                      + up_axis * (math.sin(ang) * rz_u * su))
                 v = bm.verts.new(p)
@@ -709,17 +721,44 @@ def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
                 for lp, (_, _, vv) in zip(fc.loops, (r0[k], r0[kn], r1[kn], r1[k])):
                     lp[uv_layer].uv = (u_use, vv)
 
-    # 2) Vincha trasera posada encima del borde superior de la capucha en la nuca (visible de espalda como en ref 2)
+        # Horquilla / brazo conector desde la carcasa hacia la vincha trasera
+        yoke_pts = catmull_rom_chain([
+            (sign_x * 0.072, -0.048, 1.338),
+            (sign_x * 0.078, -0.042, 1.352),
+            (sign_x * 0.074, -0.026, 1.356),
+        ], samples_per_seg=4)
+        y_rings = []
+        for yi, yp in enumerate(yoke_pts):
+            t_v = Vector((-sign_x * 0.2, 0.8, 0.5)).normalized()
+            s1 = Vector((sign_x * 0.9, 0.2, 0.0)).normalized()
+            s2 = t_v.cross(s1).normalized()
+            ring = []
+            for ang in (0.0, 1.57, 3.14, 4.71):
+                v = bm.verts.new(Vector(yp) + s1 * (math.cos(ang) * 0.008 * HP_SCALE) + s2 * (math.sin(ang) * 0.011 * HP_SCALE))
+                hp_verts.append(v)
+                ring.append(v)
+            y_rings.append(ring)
+        for ri in range(len(y_rings) - 1):
+            r0, r1 = y_rings[ri], y_rings[ri + 1]
+            for k in range(4):
+                kn = (k + 1) % 4
+                fc = bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
+                fc.material_index = 0
+                fc.smooth = True
+                for lp in fc.loops:
+                    lp[uv_layer].uv = (0.18, 0.5)
+
+    # 2) Vincha trasera gruesa acolchada descansando encima del borde superior de la capucha en la nuca
     band_ctrl = [
-        ( 0.062, -0.052, 1.314),
-        ( 0.088, -0.008, 1.334),
-        ( 0.094,  0.052, 1.356),
-        ( 0.052,  0.104, 1.370),
-        ( 0.000,  0.114, 1.374),
-        (-0.052,  0.104, 1.370),
-        (-0.094,  0.052, 1.356),
-        (-0.088, -0.008, 1.334),
-        (-0.062, -0.052, 1.314),
+        ( 0.072, -0.028, 1.338),
+        ( 0.094,  0.004, 1.348),
+        ( 0.098,  0.046, 1.356),
+        ( 0.062,  0.090, 1.362),
+        ( 0.000,  0.108, 1.366),
+        (-0.062,  0.090, 1.362),
+        (-0.098,  0.046, 1.356),
+        (-0.094,  0.004, 1.348),
+        (-0.072, -0.028, 1.338),
     ]
     band_pts = catmull_rom_chain(band_ctrl, samples_per_seg=6)
     band_rings = []
@@ -735,10 +774,10 @@ def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
         rad_out = (rad_out - tang * rad_out.dot(tang)).normalized()
         binorm = tang.cross(rad_out).normalized()
 
-        w_h, th_r = 0.0105, 0.0046
+        w_h, th_r = 0.0150 * HP_SCALE, 0.0075 * HP_SCALE
         sec = [
-            (-w_h, -th_r), (-w_h * 0.7,  th_r), ( w_h * 0.7,  th_r),
-            ( w_h, -th_r), ( w_h * 0.7, -th_r * 1.2), (-w_h * 0.7, -th_r * 1.2),
+            (-w_h, -th_r * 0.6), (-w_h * 0.85, th_r), (0.0, th_r * 1.15), (w_h * 0.85, th_r),
+            (w_h, -th_r * 0.6), (w_h * 0.75, -th_r * 1.15), (0.0, -th_r * 1.2), (-w_h * 0.75, -th_r * 1.15),
         ]
         ring = []
         for sb_y, sr_x in sec:
@@ -749,15 +788,15 @@ def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
 
     for i in range(len(band_rings) - 1):
         r0, r1 = band_rings[i], band_rings[i + 1]
-        for k in range(6):
-            kn = (k + 1) % 6
+        for k in range(8):
+            kn = (k + 1) % 8
             fc = bm.faces.new((r0[k], r0[kn], r1[kn], r1[k]))
             fc.material_index = 0
             fc.smooth = True
             for lp in fc.loops:
-                lp[uv_layer].uv = (0.25, 0.5)
+                lp[uv_layer].uv = (0.18 if k in (1, 2, 3) else 0.54, 0.5)
 
-    # 3) Topes rectangulares violetas en las puntas de los cordones
+    # 3) Topes rectangulares ciruela oscuro en las puntas de los cordones
     cord_new_verts = {"L": [], "R": []}
     for side, tip_co in cord_tips.items():
         for box_cz, wx, wy, wz in (
@@ -786,8 +825,8 @@ def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
 
     vg_uch = acc_obj.vertex_groups.new(name="J_Bip_C_UpperChest")
     vg_neck = acc_obj.vertex_groups.new(name="J_Bip_C_Neck")
-    vg_uch.add(hp_indices, 0.80, "REPLACE")
-    vg_neck.add(hp_indices, 0.20, "REPLACE")
+    vg_uch.add(hp_indices, 0.85, "REPLACE")
+    vg_neck.add(hp_indices, 0.15, "REPLACE")
 
     for side, idxs in cord_indices.items():
         if idxs:
@@ -796,7 +835,7 @@ def create_accessories_mesh(arm, body_obj, mat_hp, mat_cord):
 
 
 def sculpt_hoodie_and_baggy_cargo(body_obj):
-    """Abullona mangas del buzo y ensancha el pantalón cargo ESTRICTAMENTE debajo del elástico del buzo (z < 0.735)."""
+    """Buzo y pantalón cargo mucho más oversize (mangas largas, capucha arrugada atrás, cargo amontonado en tobillos)."""
     me = body_obj.data
     top_slots = {i for i, m in enumerate(me.materials) if m and "Tops_01_CLOTH" in m.name}
     bot_slots = {i for i, m in enumerate(me.materials) if m and "Bottoms_01_CLOTH" in m.name}
@@ -809,27 +848,92 @@ def sculpt_hoodie_and_baggy_cargo(body_obj):
         elif p.material_index in bot_slots:
             bot_verts.update(p.vertices)
 
-    # 1) Mangas abullonadas cerca del puño
+    vg_ll = body_obj.vertex_groups.get("J_Bip_L_LowerArm") or body_obj.vertex_groups.new(name="J_Bip_L_LowerArm")
+    vg_lh = body_obj.vertex_groups.get("J_Bip_L_Hand") or body_obj.vertex_groups.new(name="J_Bip_L_Hand")
+    vg_rl = body_obj.vertex_groups.get("J_Bip_R_LowerArm") or body_obj.vertex_groups.new(name="J_Bip_R_LowerArm")
+    vg_rh = body_obj.vertex_groups.get("J_Bip_R_Hand") or body_obj.vertex_groups.new(name="J_Bip_R_Hand")
+
+    cuff_reweight = []
+
     for vi in top_verts:
-        co = me.vertices[vi].co
-        ax = abs(co.x)
-        if 0.16 < ax < 0.505 and co.z > 1.12:
-            t_slv = (ax - 0.16) / (0.505 - 0.16)
-            puff = math.sin(t_slv * math.pi) * (0.45 + 0.78 * (t_slv ** 1.2))
+        co = me.vertices[vi].co.copy()
+        orig_ax = abs(co.x)
+
+        # 1) Mangas largas oversize + hombro caído + puño extendido (+3.2 cm, cubriendo mitad del dorso sin tapar dedos!)
+        if orig_ax > 0.14 and co.z > 1.08:
+            t_arm = max(0.0, min(1.0, (orig_ax - 0.14) / (0.544 - 0.14)))
+            # Volumen generoso colgante hasta antes del puño (se ciñe limpio al entrar al puño acanalado >0.51)
+            cuff_taper = max(0.0, min(1.0, (0.535 - orig_ax) / 0.040)) if orig_ax > 0.495 else 1.0
+            puff = math.sin(min(1.0, t_arm * 0.95) * math.pi) * (0.55 + 0.85 * (t_arm ** 1.15)) * (0.28 + 0.72 * cuff_taper)
+            # Pliegues suaves de tela acumulada antes del puño
+            pleat = 1.0 + 0.18 * math.sin(t_arm * math.pi * 4.5) * (t_arm ** 1.2)
             rad = Vector((0.0, co.y - 0.0255, co.z - 1.2742))
             if rad.length > 1e-4:
                 rad_n = rad.normalized()
-                dr = 0.016 * puff
-                dz_drop = -0.013 * puff * max(0.0, -rad_n.z + 0.35)
-                me.vertices[vi].co = co + rad_n * dr + Vector((0.0, 0.0, dz_drop))
+                # Más abultamiento lateral/inferior que frontal para no rozar pecho al cruzar brazos
+                dr = 0.024 * puff * pleat
+                dz_drop = -0.024 * puff * max(0.0, -rad_n.z + 0.42)
+                co = co + rad_n * dr + Vector((0.0, 0.0, dz_drop))
 
-    # 2) Cargo baggy debajo de z = 0.735 (el elástico inferior del buzo queda 100% por encima sin ser tapado!)
+            # Extender puño acanalado +3.2 cm hacia la mano (termina en |x|=0.576, antes de Thumb2=0.582 y nudillos=0.609)
+            if orig_ax > 0.495:
+                u_ext = max(0.0, min(1.0, (orig_ax - 0.495) / (0.544 - 0.495)))
+                co.x += math.copysign(0.032 * u_ext, co.x)
+                # Suave ajuste radial en la boca extendida del puño
+                dy_c = co.y - 0.0255
+                dz_c = co.z - 1.2742
+                rc = math.hypot(dy_c, dz_c)
+                if rc > 0.042:
+                    squeeze = 0.22 * (u_ext ** 1.2)
+                    co.y = 0.0255 + dy_c * (1.0 - squeeze)
+                    co.z = 1.2742 + dz_c * (1.0 - squeeze)
+                if orig_ax > 0.515:
+                    w_hand = 0.65 * max(0.0, min(1.0, (orig_ax - 0.515) / (0.544 - 0.515)))
+                    cuff_reweight.append((vi, co.x > 0.0, w_hand))
+
+        # 2) Capucha trasera grande y arrugada, dejando borde superior acolchado por debajo de la vincha (z ~ 1.365)
+        elif co.z > 1.20 and orig_ax < 0.23 and co.y > 0.005:
+            back_k = max(0.0, min(1.0, (co.y - 0.02) / 0.11))
+            rim_cap = max(0.0, min(1.0, (1.365 - co.z) / 0.055))
+            # Bolsa trasera cae y se abomba hacia atrás/afuera con arrugas asimétricas
+            pouch_y = (0.048 + 0.020 * math.sin(max(0.0, min(1.0, (1.36 - co.z) / 0.15)) * math.pi)) * back_k * (0.25 + 0.75 * rim_cap)
+            wrinkle = 0.009 * math.sin(co.x * 46.0 + co.z * 32.0) * back_k * rim_cap
+            co.y += pouch_y + wrinkle
+            co.x += math.copysign(0.026 * back_k * (0.35 + 0.65 * rim_cap), co.x if abs(co.x) > 1e-4 else 1.0)
+            if co.z < 1.355:
+                co.z -= 0.022 * back_k * max(0.0, min(1.0, (1.355 - co.z) / 0.11))
+            else:
+                # Mantener borde superior justo debajo de la vincha de los auriculares (z ~ 1.365)
+                co.z = min(co.z, 1.365)
+
+        # 3) Costados de cuello y hombros caídos oversize + abombado suave encima del elástico (sin inflar frente pecho)
+        elif orig_ax <= 0.19:
+            if co.z >= 1.28 and -0.07 < co.y < 0.06 and 0.055 < orig_ax < 0.14:
+                co.x += math.copysign(0.011, co.x)
+            elif 0.79 <= co.z <= 1.24:
+                t_waist = math.sin(max(0.0, min(1.0, (co.z - 0.785) / (0.94 - 0.785))) * math.pi) if co.z < 0.94 else 0.0
+                if co.y >= -0.07:
+                    co.x += math.copysign(0.012, co.x if abs(co.x) > 1e-4 else 1.0) * (0.35 + 0.65 * (1.0 - max(0.0, min(1.0, (1.24 - co.z) / 0.30))))
+                    co.y += 0.010 * (1.0 if co.y > 0.0 else 0.4)
+                else:
+                    # Frente del torso muy contenido (<= +5 mm) para no atravesar brazos en cruzar_brazos/tomar_te
+                    co.y -= 0.005 * t_waist
+                    co.x += math.copysign(0.008 * max(0.0, (orig_ax - 0.04) / 0.12), co.x if abs(co.x) > 1e-4 else 1.0)
+
+        me.vertices[vi].co = co
+
+    for vi, is_left, w_hand in cuff_reweight:
+        vg_la, vg_hd = (vg_ll, vg_lh) if is_left else (vg_rl, vg_rh)
+        vg_la.add([vi], 1.0 - w_hand, "REPLACE")
+        vg_hd.add([vi], w_hand, "REPLACE")
+
+    # 4) Cargo muy ancho y amontonado sobre las zapatillas en los tobillos (z < 0.755, caída continua desde bajo el buzo)
     for vi in bot_verts:
         co = me.vertices[vi].co
-        if co.z >= 0.745:
+        if co.z >= 0.755:
             continue
         leg_cx = 0.0772 if co.x >= 0.0 else -0.0772
-        t_down = max(0.0, min(1.0, (0.745 - co.z) / (0.745 - 0.088)))
+        t_down = max(0.0, min(1.0, (0.755 - co.z) / (0.755 - 0.088)))
         leg_cy = 0.005 + 0.027 * t_down
 
         rx = co.x - leg_cx
@@ -840,28 +944,53 @@ def sculpt_hoodie_and_baggy_cargo(body_obj):
         nx, ny = rx / r_len, ry / r_len
 
         crotch_guard = 1.0
-        if co.z > 0.65 and abs(co.x) < 0.045:
-            crotch_guard = max(0.0, (abs(co.x) - 0.018) / 0.027)
-        inner_seam = 1.0 if (co.x * rx > 0) else 0.44
+        if co.z > 0.64 and abs(co.x) < 0.052:
+            crotch_guard = max(0.56, (abs(co.x) - 0.012) / 0.040)
+        inner_seam = (0.72 if co.z < 0.62 else 0.68) if (co.x * rx <= 0) else 1.0
 
-        # Corte baggy recto-holgado desde muslo alto hasta botamanga (sin ensanchar cintura z>=0.745)
-        ramp_top = min(1.0, t_down / 0.16) ** 1.4
-        baggy_env = ramp_top * (0.68 + 0.34 * math.sin(t_down * math.pi * 0.88)) * crotch_guard
-        fold_wave = 1.0 + 0.18 * math.sin(t_down * math.pi * 3.8 + ny * 0.7)
-        expand = 0.045 * baggy_env * fold_wave
+        ramp_top = min(1.0, t_down / 0.30) ** 1.05
+        # Caída ancha y recta desde abajo del elástico (sin escalón triangular en cadera)
+        baggy_env = (0.28 + 0.72 * ramp_top) * (0.76 + 0.24 * t_down) * crotch_guard
+        fold_wave = 1.0 + 0.10 * math.sin(t_down * math.pi * 4.2 + ny * 0.8)
+
+        stack_bump = 0.0
+        if co.z < 0.30:
+            stack_t = max(0.0, min(1.0, (0.30 - co.z) / (0.30 - 0.088)))
+            stack_bump = 0.014 * math.sin(stack_t * math.pi * 5.0 + nx * 1.4) * (stack_t ** 0.7)
+            if 0.11 <= co.z <= 0.28:
+                stack_bump += 0.010 * math.sin(((0.28 - co.z) / 0.17) * math.pi)
+
+        expand = 0.054 * baggy_env * fold_wave + stack_bump
 
         pocket_bump = 0.0
-        if 0.44 <= co.z <= 0.66 and (co.x * rx > 0) and abs(rx) > 0.055:
-            pz_k = math.sin(((co.z - 0.44) / 0.22) * math.pi)
-            pocket_bump = 0.010 * pz_k
+        if 0.42 <= co.z <= 0.65 and (co.x * rx > 0) and abs(rx) > 0.052:
+            pz_k = math.sin(((co.z - 0.42) / 0.23) * math.pi)
+            pocket_bump = 0.015 * pz_k
 
-        new_x = co.x + nx * (expand * inner_seam + pocket_bump)
-        new_y = co.y + ny * (expand * 1.10)
+        hem_cinch = 1.0
+        if co.z < 0.13:
+            hem_cinch = max(0.74, 1.0 - 0.22 * ((0.13 - co.z) / 0.088))
+
+        dx_out = nx * (expand * inner_seam + pocket_bump)
+        dy_out = ny * (expand * 1.02)
+        if hem_cinch < 1.0:
+            new_x = leg_cx + (rx + dx_out) * hem_cinch
+            new_y = leg_cy + (ry + dy_out) * hem_cinch
+        else:
+            new_x = co.x + dx_out
+            new_y = co.y + dy_out
+
+        if co.x >= 0.0:
+            new_x = max(0.008, new_x)
+        else:
+            new_x = min(-0.008, new_x)
 
         dz = 0.0
-        if co.z < 0.34:
-            hem_k = ((0.34 - co.z) / (0.34 - 0.088)) ** 1.35
-            dz = -0.040 * min(1.15, hem_k)
+        if co.z < 0.32:
+            hem_k = ((0.32 - co.z) / (0.32 - 0.088)) ** 1.20
+            dz = -0.044 * min(1.08, hem_k)
+            if co.y < -0.035 and (co.z + dz) < 0.042:
+                dz = max(dz, 0.042 - co.z)
 
         me.vertices[vi].co = Vector((new_x, new_y, co.z + dz))
 
