@@ -1370,7 +1370,11 @@ class StreamChatManager {
     // "nyra hacé pelea entre yo y puntitos": "yo/mí" es quien escribe; entre dos ajenos solo lo arma el streamer
     const between = !pv && addressed && raw.match(new RegExp(`${FIGHT}\\s+entre\\s+${N}\\s+(?:y|e|vs\\.?|contra)\\s+${N}`, "iu"));
     if (pv || between) {
-      if (live.tribunal) return false;
+      // con tribunal abierto no hay duelos (los dos votan con !a/!b): se avisa en vez de ignorarlo callado
+      if (live.tribunal || arena.busy()) {
+        this._enqueue("NYRA", `@${shownName(username)}, ${live.tribunal ? "hay un tribunal abierto" : "ya hay una pelea en curso"}; el duelo cuando termine.`, platform, { fixed: true }, PRI.chat);
+        return true;
+      }
       const me = q => /^(?:yo|m[ií])$/i.test(q);
       const byNick = q => (q = q.replace(/[,.!?¡¿:;]+$/, "")) && me(q) ? username : arena.names().find(u => (ai.memory.getNick(u) || "").toLowerCase() === q.toLowerCase()) || displayNames.get(nameKey(q)) || fuzzyMatch(q, arena.names()) || fuzzyMatch(nameKey(q), arena.names()) || q;
       let from = username, to = pv?.[1];
