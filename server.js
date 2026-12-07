@@ -1367,7 +1367,7 @@ class StreamChatManager {
     // "!pelea @x" o "@x !pelea" (al responder, TikTok pone la mención adelante)
     const cmd = raw.match(/^(?:@(\S+)\s+)?!\s*(?:pelea|pvp)(?:(?:\s+@?|\s*@)(\S+))?/iu); // "!pelea@x" sin espacio también
     const pv = (cmd && (cmd[2] || cmd[1]) ? [cmd[0], cmd[2] || cmd[1]] : null)
-      || (addressed && raw.match(new RegExp(`${FIGHT}\\s+(?:con|contra)\\s+${N}`, "iu")));
+      || (addressed && raw.match(new RegExp(`${FIGHT}\\s+(?:con|contra|conta|cont|vs\\.?)\\s+${N}`, "iu"))); // "conta"/"cont": typos que ya pasaron en vivo
     // "nyra hacé pelea entre yo y puntitos": "yo/mí" es quien escribe; entre dos ajenos solo lo arma el streamer
     const between = !pv && addressed && raw.match(new RegExp(`${FIGHT}\\s+entre\\s+${N}\\s+(?:y|e|vs\\.?|contra)\\s+${N}`, "iu"));
     if (pv || between) {
@@ -3772,7 +3772,8 @@ class TTSEngine {
     mkdirSync(tmp, { recursive: true });
     const finalPath = join(dir, `${id}.mp3`);
     try {
-      await edgeTts.toFile(tmp, text);
+      // msedge-tts mete el texto crudo en el SSML: un "<nombre>" o "&" rompía el XML y cortaba la síntesis
+      await edgeTts.toFile(tmp, text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"));
       renameSync(join(tmp, "audio.mp3"), finalPath);
       const url = `/tts/${id}.mp3`;
       if (jobIds) {
