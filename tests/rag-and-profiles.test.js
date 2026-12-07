@@ -97,6 +97,9 @@ test("getContextualSafetyNote detects self-harm and protected-group queries with
   assert.match(getContextualSafetyNote("quiero hacer las de el kurt cobain"), /autolesión o suicidio/);
   assert.match(getContextualSafetyNote("que opinas de los judios"), /estereotipos discriminatorios/);
   assert.equal(getContextualSafetyNote("sos re aburrida jaja"), "");
+  // el tema sigue activo unos turnos después aunque el mensaje nuevo no lo nombre
+  assert.match(getContextualSafetyNote("chazzy se rinde y se duerme", "siento que es una metáfora del suicidio"), /dejar de luchar/);
+  assert.equal(getContextualSafetyNote("chazzy se rinde y se duerme", "hola nyra"), "");
 });
 
 test("H01-H02: searchRankedChunks blocks contaminated, sensitive, factual chatLearning, and 1-term 3+-token noise", () => {

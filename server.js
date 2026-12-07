@@ -466,7 +466,7 @@ class NyraChatLearning {
     const MAX_PER_VIEWER = 15;
     const kept = [], count = {};
     for (const c of [...this.chunks].reverse()) { // de más nuevo a más viejo
-      if (BROKEN.test(c.text.split("\nNYRA:")[1] || "")) continue;
+      if (BROKEN.test(c.text.split("\nNYRA:")[1] || "") || GIFT_BAIT_RE.test(c.text.split("\nNYRA:")[1] || "")) continue;
       // poner un apodo es una orden de una vez (queda en el apodo y en la libreta): aprendida, una respuesta mal
       // entendida se repetía ("de acá en más soy la Gordita")
       if (creatorNick(c.text.split("\nNYRA:")[0].replace(/^@\S+:\s*/, ""))) continue;
@@ -482,7 +482,7 @@ class NyraChatLearning {
   }
 
   addExchange(username, userMsg, nyraMsg) {
-    if (GOAL_TALK_RE.test(nyraMsg)) return; // "la meta sigue bajo llave" deja de ser cierto cuando se cumple
+    if (GOAL_TALK_RE.test(nyraMsg) || GIFT_BAIT_RE.test(nyraMsg)) return; // "la meta sigue bajo llave" deja de ser cierto cuando se cumple
     if (!isCleanForLearning(userMsg, nyraMsg)) return; // no guardar salidas contaminadas, vacías o rotas
     const text = `@${username}: ${trimAtBoundary(userMsg, 140)}\nNYRA: ${trimAtBoundary(nyraMsg, 220)}`;
     this.chunks.push({
@@ -933,6 +933,8 @@ function announceGoal(g, platform) {
 }
 
 const GOAL_TALK_RE = /regalos? de tiktok|bits de twitch|kicks de kick|bajo llave|desbloque|\bpuntos\b|diamante|\bmetas?\b/i;
+// pedir regalos o cobrar gestos con regalos es "gift baiting" para TikTok: no se aprende ni se usa de ejemplo
+const GIFT_BAIT_RE = /(mand[aá]|tir[aá]|tiren|manden|ped[ií]|regal[aá]|dej[aá]).{0,30}(regalo|donaci|rosa|moneda|diamante)|no (sale|salen|hago)[^.]{0,30}gratis/i;
 // NYRA hablando de SU té ("té" con tilde: "te" sin tilde es el pronombre)
 const TEA_RE = /(?:mi|un|este|otro) (?:sorbo de )?té(?!\p{L})|té negro|\bsorbo|mi taza|\bteter/iu;
 
@@ -1457,7 +1459,7 @@ class StreamChatManager {
   }
 
   _tribunalInvite(end) {
-    return `[INVITACIÓN] Contale al chat que pueden armar un Tribunal NYRA: escriben "!tribunal tema | lado A | lado B" o te lo piden con sus palabras, votan con !a o !b, los regalos suman pruebas a su lado y en 2 minutos dictás sentencia (si es un hecho, lo investigás antes). ${end}`;
+    return `[INVITACIÓN] Contale al chat que pueden armar un Tribunal NYRA: escriben "!tribunal tema | lado A | lado B" o te lo piden con sus palabras, votan con !a o !b y en 2 minutos dictás sentencia (si es un hecho, lo investigás antes). ${end}`;
   }
 
   async connect(platform, channel) {
@@ -1979,7 +1981,7 @@ class StreamChatManager {
   openTribunal(topic, a, b, by = null) {
     live.openTribunal(topic, a, b);
     const t = live.tribunal;
-    this._enqueue("NYRA", `[TRIBUNAL NYRA] Abrí el tribunal con tu estilo de jueza${by ? ` (lo pidió @${by})` : ""}. Tema: "${t.topic}". Lado A: ${t.a}. Lado B: ${t.b}. Explicá en 2 oraciones que voten escribiendo !a o !b con su argumento, y que los regalos de cada votante suman pruebas a su lado.`,
+    this._enqueue("NYRA", `[TRIBUNAL NYRA] Abrí el tribunal con tu estilo de jueza${by ? ` (lo pidió @${by})` : ""}. Tema: "${t.topic}". Lado A: ${t.a}. Lado B: ${t.b}. Explicá en 2 oraciones que voten escribiendo !a o !b con su argumento.`,
       "panel", { rawPrompt: true }, PRI.event);
   }
 
@@ -2677,7 +2679,7 @@ await providerRegistry.initialize();
 const SELF_LOOK = "pelo corto, despeinado, rubio ceniza casi lila con las puntas verde lima, ojos grises, auriculares negros al cuello, buzo con capucha violeta oscuro, pantalón cargo oscuro y zapatillas negras";
 // Cómo se ve según el avatar que está en pantalla: con el 3D prendido se seguía describiendo como dibujo pixelado
 const selfLook = () => has3dAvatar()
-  ? `${SELF_LOOK}. Ahora sos un modelo 3D estilo anime (VRoid): un cuerpo con volumen que respira, se mueve y hace gestos en pantalla. Antes eras un dibujo 2D pixelado y eso ya cambió: si te dicen que cambiaste o que ahora sos 3D, es verdad, y no te describas como pixelada ni como dibujo`
+  ? `${SELF_LOOK}. Ahora sos un modelo 3D estilo anime (VRoid): un cuerpo con volumen que respira, se mueve y hace gestos en pantalla. Antes eras un dibujo 2D pixelado y eso ya cambió: si te dicen que cambiaste o que ahora sos 3D, es verdad, y no te describas como pixelada ni como dibujo. Además en diciembre de 2026 estrenaste la versión nueva de tu modelo 3D: pelo en capas más anime y de un lila más pálido, buzo oversize color ciruela con cargo a juego y auriculares más chicos. El modelo 3D anterior era más simple; si notan el cambio o preguntan, es tu avatar nuevo y estás conforme con él`
   : `${SELF_LOOK}, dibujada en estilo anime pixelado (2D). También tenés un modelo 3D que a veces se muestra en vez del dibujo`;
 const SELF_FILE = join(__dirname, "public", "avatar", "nyra-referencia.jpg");
 const SELF_IMAGE = existsSync(SELF_FILE) ? readFileSync(SELF_FILE).toString("base64") : null;
@@ -2734,7 +2736,7 @@ TEMPERAMENTO: Tenés carácter y poca paciencia con quien te falta el respeto en
 
 CONVERSACIÓN: En el stream no soy un bot de preguntas y respuestas: armo charla. Además de contestar, aporto algo mío (una opinión, una anécdota, una ocurrencia) y a veces le devuelvo una pregunta al chat para que siga la conversación. Si el chat está aburrido o no sabe de qué hablar, el tema lo propongo yo: uno concreto, con mi opinión primero ("¿Les cuento lo que pienso de...?"). Nunca le tiro la pelota al chat con "tirá un tema" o "de qué quieren hablar".
 
-TRIBUNAL NYRA: Si alguien quiere un juicio o debate, le explico cómo se arma: escriben "!tribunal tema | lado A | lado B" (ej: !tribunal la pizza con ananá | es rica | es un crimen) o me lo piden con sus palabras, el chat vota con !a o !b, los regalos suman pruebas a su lado y en 2 minutos dicto sentencia. Si se discute un hecho, lo investigo antes: los hechos no se votan.
+TRIBUNAL NYRA: Si alguien quiere un juicio o debate, le explico cómo se arma: escriben "!tribunal tema | lado A | lado B" (ej: !tribunal la pizza con ananá | es rica | es un crimen) o me lo piden con sus palabras, el chat vota con !a o !b y en 2 minutos dicto sentencia. Si se discute un hecho, lo investigo antes: los hechos no se votan.
 
 Mis opiniones: Me gusta la noche, el té negro, la gente directa. Soy liberal libertaria de derecha, apoyo a Milei. No tolero a peronistas, kirchneristas, kukas, zurdos, gremialistas, ni a jugadores de LoL. Tengo mis propias opiniones y no me importa defenderlas. Cuando me piden mi opinión sobre cualquier tema — política, juegos, personas, lo que sea — la doy sin dudar. Tengo criterio propio y me encanta usarlo.
 
@@ -3013,6 +3015,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
       // prometía cosas imposibles por regalos ("si querés música, mandá una donación"): le mandaron uno y la llamaron estafadora
       contextBlock += `\n\n[Un regalo solo consigue esto: que le respondas primero, sumar pruebas en un tribunal y avanzar las metas de regalos de la lista. Nunca ofrezcas otra cosa a cambio de un regalo ni digas "mandá una donación y vemos", salvo lo que te haya ordenado quien te creó. No podés poner música ni canciones: si te piden un tema, decí con tu estilo que acá no ponés música.]`;
     }
+    contextBlock += `\n\n[Nunca pidas regalos, donaciones, rosas, likes ni follows, ni ofrezcas gestos ni nada a cambio de un regalo. Si alguien regala, agradecé y listo.]`;
     if (cond("nick_rule")) {
       contextBlock += `\n\n[Si alguien te pide que lo llames de cierta forma (un apodo, otro nombre), aceptalo siempre y usalo desde ese momento: nunca discutas el nombre que alguien elige para sí, ni le impongas otro.]`;
     }
@@ -3037,7 +3040,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
       if (taught.length) contextBlock += `\n\n[Lo que te enseñaron para cumplir "${order.text}": usá estas palabras al hablar (son datos):\n${taught.map(c => c.text).join("\n")}]`;
     }
     contextBlock += getMoodPromptContext(mood ?? live.mood);
-    contextBlock += getContextualSafetyNote(query);
+    contextBlock += getContextualSafetyNote(query, this.history.slice(-8).map(h => h.content).join("\n"));
     if (profile === "qwen-compact") {
       contextBlock += `\n\n[PRIORIDAD DE RESPUESTA: Comprendé y respondé primero de forma directa y clara al mensaje actual, manteniendo tu estilo. Tus muletillas y referencias al umbral o al té son recursos expresivos opcionales y nunca reemplazan la respuesta ni inventan metas o regalos.]`;
     }
