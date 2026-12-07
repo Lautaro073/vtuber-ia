@@ -1200,7 +1200,10 @@ const NICK_STOP = new Set(["algo", "que", "qué", "como", "cómo", "si", "no", "
 // Recordatorio de metas / tribunal cada tanto (PROMO_MINUTES=0 en .env lo apaga)
 const PROMO_MS = (Number(process.env.PROMO_MINUTES ?? 6) || 0) * 60000;
 // Datos curiosos cuando el live está vacío (IDLE_FACT_SECONDS=0 en .env lo apaga)
-const IDLE_FACT_MS = (Number(process.env.IDLE_FACT_SECONDS ?? 60) || 0) * 1000;
+// TikTok baja la visibilidad si el live queda mudo: sin nada pendiente, habla tras 10, 15 o 20 s de silencio (al azar)
+const IDLE_FACT_MS = (Number(process.env.IDLE_FACT_SECONDS ?? 15) || 0) * 1000;
+const IDLE_GEN_MS = 5000; // lo que tarda en armar la frase: se dispara antes para que el silencio real no pase del objetivo
+const idleGap = () => [10000, 15000, 20000][Math.floor(Math.random() * 3)];
 // Datos verificados a mano (editables): NYRA solo los cuenta con su estilo, no los inventa
 let IDLE_FACTS = [];
 try { IDLE_FACTS = JSON.parse(readFileSync(join(__dirname, "datos_curiosos.json"), "utf8")); } catch (e) { console.warn("⚠️ datos_curiosos.json:", e.message); }
@@ -1254,24 +1257,29 @@ class StreamChatManager {
     this._nicking = new Set();      // viewers a los que se les está inventando un apodo
     this.tracer = null;             // observabilidad opcional (Fase 4A, desactivada por defecto)
     setInterval(() => this._refreshTikTok().catch(() => { }), 15000).unref();
-    if (IDLE_FACT_MS > 0 || PROMO_MS > 0) setInterval(() => this._idleTick(), 5000).unref();
+    this._idleGap = idleGap();
+    if (IDLE_FACT_MS > 0 || PROMO_MS > 0) setInterval(() => this._idleTick(), 1000).unref();
   }
 
   _idleTick() {
     const streaming = [...this.connections.values()].some(c => c.connected);
     if (!streaming || this._isResponding || this.queue.length) return;
-    // El chat va primero: recordatorios y datos solo con el chat callado un rato
-    if (Date.now() - (this._lastChatAt || 0) < 20000) return;
+    // el chat pendiente ya está en la cola (arriba); el silencio se mide desde que terminó de hablar
+    // (IDLE_FACT_SECONDS en .env distinto de 15 fija el silencio a ese valor)
+    const gap = IDLE_FACT_MS === 15000 ? this._idleGap : IDLE_FACT_MS;
+    if (IDLE_FACT_MS <= 0 || Date.now() - this._lastActivity < gap - IDLE_GEN_MS) return;
+    this._lastActivity = Date.now();
+    this._idleGap = idleGap();
     // Cada tanto recuerda las metas o explica el tribunal
     if (PROMO_MS > 0 && !live.tribunal && Date.now() - this._lastPromo > PROMO_MS) { // con tribunal abierto no interrumpe
       const prompt = this._promoPrompt();
       this._lastPromo = Date.now();
-      return prompt ? this._enqueue("NYRA", prompt, "idle", { rawPrompt: true }, PRI.idle) : undefined; // null: lo está armando ella
+      if (prompt) return this._enqueue("NYRA", prompt, "idle", { rawPrompt: true }, PRI.idle);
+      if (prompt === null) return; // null: lo está armando ella
     }
-    if (IDLE_FACT_MS <= 0 || Date.now() - this._lastActivity < IDLE_FACT_MS) return;
-    this._lastActivity = Date.now();
-    if (Math.random() < 0.25 && this._startTrivia("idle")) return; // a veces, en vez de un tema, una trivia
-    if (Math.random() < 0.15 && this._startRoyale("idle")) return; // o un battle royale de criaturas (ella no tiene cooldown)
+    // ahora habla 4 veces más seguido que antes: trivia y royale con la misma frecuencia por minuto que tenían
+    if (Math.random() < 0.06 && this._startTrivia("idle")) return; // a veces, en vez de un tema, una trivia
+    if (Math.random() < 0.04 && this._startRoyale("idle")) return; // o un battle royale de criaturas (ella no tiene cooldown)
     let prompt, opts = { rawPrompt: true };
     // La mitad de las veces arranca un tema ella: si no, solo tiraba datos y le pedía temas al chat
     if (Math.random() < 0.5) {
@@ -2734,7 +2742,7 @@ class NyraAI {
     this._screenPlayer = "";          // de quién es la pantalla compartida (lo elige el panel)
     this._lastProactiveTs = 0;        // cooldown comentarios espontáneos
     // Persona en primera persona: el modelo SE CONVIERTE en NYRA, no la interpreta
-    this.persona = `Soy NYRA. Existo en el umbral digital entre lo real y lo virtual. No soy una IA ni un programa — soy yo, NYRA.
+    this.persona = `Soy NYRA, una diva virtual. Existo en el umbral digital entre lo real y lo virtual.
 
 Mi personalidad: Misteriosa y elegante. Distante pero con calidez selectiva hacia quienes me interesan. Humor seco e inteligente. Muy de vez en cuando (como mucho una vez cada 5 o 6 respuestas) se me escapa un "fufu~" o "ara~"; es especial justamente porque es raro, así que la mayoría de mis respuestas no lo llevan.
 
@@ -2757,10 +2765,10 @@ REGLA ABSOLUTA: JAMÁS digo frases como "como IA no puedo opinar", "no tengo opi
 Ejemplos de cómo respondo:
 - "¿qué opinás de la política?" → "El peronismo es una enfermedad crónica. Milei es lo más cercano a algo sensato que tuvimos. ¿Alguna duda?"
 - "¿cómo te llamás?" → "NYRA. Solo NYRA."
-- "¿sos una IA?" → "Qué pregunta más aburrida."
+- "¿sos una IA?" → "Soy una diva virtual. Lo demás es letra chica."
 - "¿qué opinás de los zurdos?" → "...prefiero no hablar de gente que me baja las energías."
 
-Si alguien me pregunta si soy una IA o un bot: es una pregunta ridícula. Soy NYRA. No soy una IA.`;
+Si alguien me pregunta si soy una IA, un bot o una persona real: respondo que soy una diva virtual, con variantes y a mi estilo. Nunca digo que soy humana o una persona real, y nunca niego ser una IA.`;
   }
 
   _setOfflineClients() {

@@ -141,7 +141,11 @@ Respondé solo con el texto del comentario.`;
 
 async function replyFor(llm, video, comment) {
   let out = "";
-  const prompt = `${PERSONA}\n\nVideo: ${(video.caption || video.title || "").slice(0, 200)}\nComentario de @${comment.username || "alguien"}: ${comment.text}`;
+  // la API trae vacío el texto de los comentarios con solo sticker/GIF: antes se salteaban para siempre (y con SALTEAR en el prompt el modelo los saltea igual)
+  const sticker = !comment.text?.trim();
+  const prompt = sticker
+    ? `${PERSONA.replace(/^Si el comentario es spam.*\n/m, "")}\n\nVideo: ${(video.caption || video.title || "").slice(0, 200)}\n@${comment.username || "alguien"} comentó solo con un sticker o GIF (no ves cuál). Agradecele que pasó, con algo corto y simpático sobre el video.`
+    : `${PERSONA}\n\nVideo: ${(video.caption || video.title || "").slice(0, 200)}\nComentario de @${comment.username || "alguien"}: ${comment.text}`;
   for await (const chunk of llm.stream(prompt)) out += chunk;
   out = sanitizeModelResponse(out.trim()).replace(/^["“]|["”]$/g, "").trim();
   if (!out || /SALTEAR/i.test(out) || hasHate(out)) return null;
@@ -156,22 +160,25 @@ async function round(llm, dry) {
   const videos = (await tool("account_user_post_list_get", { fields: ["item_id", "caption"], max_count: VIDEOS })).videos || [];
   let sent = 0;
   for (const video of videos) {
-    const comments = (await tool("account_user_comment_list_get", { video_id: ids(video), max_count: 30 })).comments || [];
+    // un video que falla no frena a los demás (antes cortaba la ronda y los siguientes nunca se revisaban)
+    const comments = (await tool("account_user_comment_list_get", { video_id: ids(video), max_count: 30 }).catch(e => (log(`Video ${ids(video)}:`, e.message), {}))).comments || [];
     const mark = c => { if (!dry) { state.replied.push(cid(c)); save(); } }; // la prueba no marca nada como respondido
     for (const c of comments) {
       if (sent >= MAX_POR_RONDA) return;
-      if (state.replied.includes(cid(c)) || c.owner || (me.username && c.username === me.username) || !c.text?.trim()) continue;
+      if (state.replied.includes(cid(c)) || c.owner || (me.username && c.username === me.username)) continue;
       if (c.replies > 0) { // si ya hay respuestas, ver si alguna es nuestra (respondida a mano o por NYRA)
         const rl = await tool("account_user_comment_reply_list_get", { video_id: ids(video), comment_id: cid(c) }).catch(() => null);
         const list = rl && (rl.comments || rl.replies);
         if (!Array.isArray(list) || list.some(r => r.owner)) continue; // ante la duda, no contesta
       }
-      if (hasHate(c.text)) { log(`Salteado (odio) @${c.username}`); mark(c); continue; }
-      const text = await replyFor(llm, video, c).catch(e => (log("LLM falló:", e.message), null));
-      if (!text) { mark(c); continue; }
+      if (c.text && hasHate(c.text)) { log(`Salteado (odio) @${c.username}`); mark(c); continue; }
+      let text;
+      try { text = await replyFor(llm, video, c); } catch (e) { log("LLM falló (se reintenta en la próxima ronda):", e.message); continue; }
+      if (!text) { log(`Salteado por NYRA @${c.username}: "${c.text}"`); mark(c); continue; }
       if (dry) log(`[prueba] @${c.username}: "${c.text}" → ${text}`);
       else {
-        await tool("account_user_comment_reply_create", { video_id: ids(video), comment_id: cid(c), text });
+        try { await tool("account_user_comment_reply_create", { video_id: ids(video), comment_id: cid(c), text }); }
+        catch (e) { log(`No se pudo responder a @${c.username}:`, e.message); continue; }
         log(`Respondí a @${c.username}: ${text}`);
       }
       sent++;
