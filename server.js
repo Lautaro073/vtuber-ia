@@ -1354,22 +1354,25 @@ class StreamChatManager {
       const m = raw.match(/^!\s*gana\s+(\S.*)/i) || raw.match(/^gana\s+(\S.*)/i) || raw.match(/^!\s*([ab])\b/i);
       if (m && arena.predict(username, m[1].trim()).ok) return true;
     }
-    if (arena.pending && (/^!\s*acepto\b/i.test(raw) || /^(?:acepto|dale|va|de una)[\s!.¡]*$/i.test(raw)) && this._arenaAccept(username, platform)) return true;
+    const bare = raw.replace(/^(?:@\S+\s*)+/, ""); // "@✧Magui✧ acepto": la mención adelante no cambia la respuesta
+    if (arena.pending && (/^!\s*acepto\b/i.test(bare) || /^(?:acepto|dale|va|de una)[\s!.¡]*$/i.test(bare)) && this._arenaAccept(username, platform)) return true;
     if (/^!\s*puntos\b/i.test(raw)) return true; // ya no hay puntos (TikTok restringía el LIVE): se ignora sin responder
     if (/^!\s*royale\b/i.test(raw) || (addressed && /(?<!\p{L})(?:battle\s*)?royale(?!\p{L})/iu.test(raw))) {
       if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < arena.config.royaleCooldownMin * 60000) return true; // el streamer no tiene cooldown
       if (this._startRoyale(platform, true) && !streamer) this._lastViewerRoyale = Date.now();
       return true;
     }
-    const N = "@?([\\p{L}\\p{N}_.]+)", FIGHT = "(?<!\\p{L})(?:pvp|pele[aá]|duelo|batalla|combate)(?!\\p{L})";
-    const pv = raw.match(new RegExp(`^!\\s*(?:pelea|pvp)\\s+${N}`, "iu"))
+    const N = "@?(\\S+)", FIGHT = "(?<!\\p{L})(?:pvp|pele[aá]|duelo|batalla|combate)(?!\\p{L})";
+    // "!pelea @x" o "@x !pelea" (al responder, TikTok pone la mención adelante)
+    const cmd = raw.match(/^(?:@(\S+)\s+)?!\s*(?:pelea|pvp)(?:\s+@?(\S+))?/iu);
+    const pv = (cmd && (cmd[2] || cmd[1]) ? [cmd[0], cmd[2] || cmd[1]] : null)
       || (addressed && raw.match(new RegExp(`${FIGHT}\\s+(?:con|contra)\\s+${N}`, "iu")));
     // "nyra hacé pelea entre yo y puntitos": "yo/mí" es quien escribe; entre dos ajenos solo lo arma el streamer
     const between = !pv && addressed && raw.match(new RegExp(`${FIGHT}\\s+entre\\s+${N}\\s+(?:y|e|vs\\.?|contra)\\s+${N}`, "iu"));
     if (pv || between) {
       if (live.tribunal) return false;
       const me = q => /^(?:yo|m[ií])$/i.test(q);
-      const byNick = q => me(q) ? username : arena.names().find(u => (ai.memory.getNick(u) || "").toLowerCase() === q.toLowerCase()) || fuzzyMatch(q, arena.names()) || q;
+      const byNick = q => (q = q.replace(/[,.!?¡¿:;]+$/, "")) && me(q) ? username : arena.names().find(u => (ai.memory.getNick(u) || "").toLowerCase() === q.toLowerCase()) || displayNames.get(nameKey(q)) || fuzzyMatch(q, arena.names()) || fuzzyMatch(nameKey(q), arena.names()) || q;
       let from = username, to = pv?.[1];
       if (between) {
         const [x, y] = [between[1], between[2]];
@@ -1544,7 +1547,11 @@ class StreamChatManager {
     const WebcastPushConnection = lib.WebcastPushConnection || lib.default?.WebcastPushConnection;
     const conn = new WebcastPushConnection(username);
     await conn.connect();
-    conn.on("chat", data => this._onMessage("tiktok", data.uniqueId, data.comment));
+    conn.on("chat", data => {
+      // en TikTok se mencionan por el apodo visible ("✧Magui✧"), pero la arena conoce el uniqueId
+      if (data.nickname) displayNames.set(nameKey(data.nickname), this._sanitize(data.uniqueId));
+      this._onMessage("tiktok", data.uniqueId, data.comment);
+    });
     conn.on("gift", data => {
       // Los regalos en racha (giftType 1) llegan muchas veces: reaccionar solo al final.
       // Los demás (león, universo...) llegan una vez sin repeatEnd: antes nunca disparaban la alerta.
@@ -3994,6 +4001,9 @@ const overlap = new OverlapController({
 tts.sglang.getOverlapStats = () => ({ ...overlap.publicStats(), activeProvider: ai.llm?.providerId || null });
 const filters = new FilterEngine();
 const arena = new Arena({ file: join(__dirname, "nyra_arena.json") });
+// apodo visible de TikTok ("✧༶♡ℳ𝒶ℊ𝓊𝒾♡༶✧" → "magui") → uniqueId; letras "de fantasía" pasan a normales con NFKC
+const nameKey = s => String(s).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const displayNames = new Map(); // shortcut: crece sin tope durante el live, es chico (un par de miles de nombres)
 const streamChat = new StreamChatManager();
 streamChat.tracer = tracer;
 streamChat.settings.respondToAll = !!filters.data.respondToAll; // respetar lo guardado (el panel lo muestra desde filters.json)
