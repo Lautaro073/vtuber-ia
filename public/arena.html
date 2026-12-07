@@ -327,7 +327,7 @@ function addCreature(p) {
   if (old) { old.creature = p.creature; if (p.points !== undefined) old.points = p.points; return; }
   creatures.set(p.user, { user: p.user, creature: p.creature, points: p.points || 0, x: 80 + Math.random() * (W - 160), dir: Math.random() < 0.5 ? -1 : 1, phase: Math.random() * 6, bubble: null });
 }
-const maxHp = (c) => 20 + c.hp * 3;
+const maxHp = (c) => 30 + c.hp * 5; // igual que lib/arena.js
 function onMessage(m) {
   if (m.type === 'arena_config') loadConfig();
   else if (m.type === 'arena_roster') { setRoster(m.present || []); topList = m.top || []; }

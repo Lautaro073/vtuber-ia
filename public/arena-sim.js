@@ -33,7 +33,7 @@ export function createRoyale(parts, seed) {
   for (let i = lineup.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [lineup[i], lineup[j]] = [lineup[j], lineup[i]]; }
   const n = lineup.length;
   const f = lineup.map((p, i) => {
-    const hp = 20 + p.creature.hp * 3;
+    const hp = 30 + p.creature.hp * 5; // mismos pesos que el duelo (lib/arena.js fight)
     return {
       user: p.user, c: p.creature, hp, max: hp,
       x: MIN_X + ((i + 0.5) * (MAX_X - MIN_X)) / n, dir: rnd() < 0.5 ? -1 : 1, y: 0, vy: 0,
@@ -58,9 +58,9 @@ function swingHits(s, a) {
   }
   if (!best) return; // golpe al aire
   const b = best;
-  const miss = s.rnd() < 0.1 + b.c.spd * 0.02;
-  const crit = !miss && s.rnd() < 0.15;
-  const dmg = miss ? 0 : Math.max(2, Math.round(a.c.atk * (0.6 + s.rnd() * 0.8) * 1.4 + 3 - b.c.def * 0.3)) * (crit ? 2 : 1); // con azar: no gana siempre el de mejores números
+  const miss = s.rnd() < 0.05 + b.c.spd * 0.035;
+  const crit = !miss && s.rnd() < 0.05 + a.c.spd * 0.015;
+  const dmg = miss ? 0 : Math.max(2, Math.round((6 + a.c.atk * 1.2) * (0.6 + s.rnd() * 0.8) * (1 - b.c.def * 0.05))) * (crit ? 2 : 1); // con azar: no gana siempre el de mejores números
   b.hp = Math.max(0, b.hp - dmg);
   if (!miss) { b.hurt = 0.35; b.kb = a.dir * 280; }
   s.hits.push({ t: s.t, attacker: a.user, target: b.user, dmg, crit, miss });
