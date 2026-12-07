@@ -107,7 +107,7 @@ test("presencia: tope de 30, se va el más viejo", () => {
   assert.ok(!a.names().includes("u0"));
 });
 
-test("desafío: solo el desafiado acepta y vence a los 30 s", () => {
+test("desafío: solo el desafiado acepta y vence a los 50 s", () => {
   const { t, a } = mk();
   a.seen("ana"); a.seen("juancho");
   assert.equal(a.challenge("ana", "pepe").ok, false);
@@ -118,7 +118,7 @@ test("desafío: solo el desafiado acepta y vence a los 30 s", () => {
   assert.equal(a.challenge("x", "ana").reason, "busy"); // pelea en curso
   a.end();
   assert.equal(a.challenge("ana", "juancho").ok, true);
-  t.v += 31000;
+  t.v += 51000;
   assert.equal(a.accept("juancho").ok, false);
 });
 

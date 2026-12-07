@@ -1354,8 +1354,9 @@ class StreamChatManager {
       const m = raw.match(/^!\s*gana\s+(\S.*)/i) || raw.match(/^gana\s+(\S.*)/i) || raw.match(/^!\s*([ab])\b/i);
       if (m && arena.predict(username, m[1].trim()).ok) return true;
     }
-    const bare = raw.replace(/^(?:@\S+\s*)+/, ""); // "@✧Magui✧ acepto": la mención adelante no cambia la respuesta
-    if (arena.pending && (/^!\s*acepto\b/i.test(bare) || /^(?:acepto|dale|va|de una)[\s!.¡]*$/i.test(bare)) && this._arenaAccept(username, platform)) return true;
+    const bare = raw.replace(/^(?:@\S+\s*)+/, ""); // "@✧Magui✧ dale": la mención adelante no cambia la respuesta
+    // acepto/aceptado/acepta/acepté... en cualquier parte del mensaje del desafiado, salvo "no acepto"
+    if (arena.pending && (/(?<!\bno\s+)(?<!\p{L})acept\p{L}*/iu.test(raw) || /^(?:dale|va|de una)[\s!.¡]*$/i.test(bare)) && this._arenaAccept(username, platform)) return true;
     if (/^!\s*puntos\b/i.test(raw)) return true; // ya no hay puntos (TikTok restringía el LIVE): se ignora sin responder
     if (/^!\s*royale\b/i.test(raw) || (addressed && /(?<!\p{L})(?:battle\s*)?royale(?!\p{L})/iu.test(raw))) {
       if (!streamer && Date.now() - (this._lastViewerRoyale || 0) < arena.config.royaleCooldownMin * 60000) return true; // el streamer no tiene cooldown
@@ -1385,12 +1386,12 @@ class StreamChatManager {
       const r = arena.challenge(from, byNick(to));
       if (r.ok) {
         const p = arena.pending;
-        this._arenaSay(`@${shownName(r.a)} desafió a @${shownName(r.b)} a una pelea de criaturas. Anunciá el desafío con tu estilo y decile a @${shownName(r.b)} que tiene 30 segundos para aceptar escribiendo "acepto". 1-2 oraciones.`, platform);
+        this._arenaSay(`@${shownName(r.a)} desafió a @${shownName(r.b)} a una pelea de criaturas. Anunciá el desafío con tu estilo y decile a @${shownName(r.b)} que tiene 50 segundos para aceptar escribiendo "acepto". 1-2 oraciones.`, platform);
         setTimeout(() => {
           if (arena.pending !== p) return;
           arena.cancelPending();
           this._arenaSay(`@${shownName(r.b)} no aceptó el duelo de @${shownName(r.a)} y se hizo el desentendido. Burlate de su cobardía con tu estilo, suave. 1 oración.`, platform);
-        }, 30000).unref();
+        }, 50000).unref();
       } else if (r.reason === "not_present") {
         this._enqueue("NYRA", `@${shownName(username)}, no veo a ${to} por acá.`, platform, { fixed: true }, PRI.chat);
       }
@@ -3027,6 +3028,8 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
       contextBlock += `\n\n[Un regalo solo consigue esto: que le respondas primero, sumar pruebas en un tribunal y avanzar las metas de regalos de la lista. Nunca ofrezcas otra cosa a cambio de un regalo ni digas "mandá una donación y vemos", salvo lo que te haya ordenado quien te creó. No podés poner música ni canciones: si te piden un tema, decí con tu estilo que acá no ponés música.]`;
     }
     contextBlock += `\n\n[Nunca pidas regalos, donaciones, rosas, likes ni follows, ni ofrezcas gestos ni nada a cambio de un regalo. Si alguien regala, agradecé y listo.]`;
+    // inventaba duelos ("aceptado, que empiece el caos") sin que la arena hubiera armado nada
+    if (!/^\[ARENA\]/.test(query)) contextBlock += `\n\n[Las peleas de la arena las arma solo el sistema con mensajes [ARENA]. Nunca digas que un duelo empezó, fue aceptado o está confirmado, ni inventes golpes o turnos. Si alguien quiere pelear, decile que escriba "!pelea @nombre" y que el desafiado responda "acepto".]`;
     if (cond("nick_rule")) {
       contextBlock += `\n\n[Si alguien te pide que lo llames de cierta forma (un apodo, otro nombre), aceptalo siempre y usalo desde ese momento: nunca discutas el nombre que alguien elige para sí, ni le impongas otro.]`;
     }
