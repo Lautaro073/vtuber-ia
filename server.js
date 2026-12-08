@@ -33,6 +33,7 @@ import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
 import { hasHate, scrubHate, isOffensiveName, BUILTIN_TERMS } from "./lib/moderation/hate-filter.js";
 import { looksRisky, riskPrompt, parseRisk } from "./lib/moderation/risk-learn.js";
 import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
+import { Versus } from "./lib/versus.js";
 import { Arena, creatureFor, fuzzyMatch, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
 // Si le preguntan por los bichitos / la arena, NYRA sabe qué son (antes respondía "parecen bichitos del fondo")
@@ -1600,6 +1601,10 @@ class StreamChatManager {
         points: (data.diamondCount || 0) * count,
       });
     });
+    // Versus: inicio y final (linkMicBattle) y marcador (linkMicArmies)
+    const versusSay = r => { if (r) { console.log(`⚔ Versus (${r.kind})`); this._enqueue("NYRA", r.text, "tiktok", { rawPrompt: true, emotion: r.result === "win" ? "happy" : undefined }, PRI.event); } };
+    conn.on("linkMicBattle", data => versusSay(versus.battle(data)));
+    conn.on("linkMicArmies", data => versusSay(versus.armies(data)));
     conn.on("member", data => this._greetJoin(data.uniqueId, "tiktok"));
     conn.on("follow", data => this._onAlert("tiktok", "follow", data.uniqueId, {}));
     conn.on("share", data => this._onAlert("tiktok", "share", data.uniqueId, {}));
@@ -2025,7 +2030,7 @@ class StreamChatManager {
       donor = true;
       gesture = giftReq;
       const what = type === "cheer" ? `${extra.bits} bits` : `${extra.count > 1 ? extra.count + "x " : ""}"${giftName}"`;
-      const msgNote = cheerText ? ` Además escribió: «${cheerText}».` : "";
+      const msgNote = (cheerText ? ` Además escribió: «${cheerText}».` : "") + (platform === "tiktok" && versus.active() ? " Hay un versus en curso: ese regalo suma puntos para ganarlo." : "");
       if (tier === "medium") prompt = `${P} @${uname} envió ${what}.${msgNote} Agradecé con tu estilo, en 1-2 oraciones.`;
       if (tier === "big") { prompt = `${P} @${uname} envió ${what}, ¡un regalo grande!${msgNote} Agradecé sorprendida y con entusiasmo, en 2 oraciones.`; emotion = "surprised"; }
       if (tier === "epic") { prompt = `${P} @${uname} envió ${what}, ¡un regalo ENORME!${msgNote} Perdé la compostura un segundo: reaccioná de forma épica, exagerada y agradecida, en 2-3 oraciones.`; emotion = "surprised"; }
@@ -4077,6 +4082,7 @@ const overlap = new OverlapController({
 tts.sglang.getOverlapStats = () => ({ ...overlap.publicStats(), activeProvider: ai.llm?.providerId || null });
 const filters = new FilterEngine();
 const arena = new Arena({ file: join(__dirname, "nyra_arena.json") });
+const versus = new Versus({ myHandle: STREAMER_ACCOUNTS.tiktok }); // versus de TikTok LIVE: lo relata NYRA
 // apodo visible de TikTok ("✧༶♡ℳ𝒶ℊ𝓊𝒾♡༶✧" → "magui") → uniqueId; letras "de fantasía" pasan a normales con NFKC
 const nameKey = s => String(s).normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const displayNames = new Map(); // shortcut: crece sin tope durante el live, es chico (un par de miles de nombres)
