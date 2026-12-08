@@ -130,8 +130,8 @@ try {
         continue;
       }
       const persona = adaptPersonaForProfile(fullPersona, { profile, userMessage: msg, isEvent });
-      const kbHits = searchRankedChunks(kb, msg, { topK: 3, minScore: 0.25, filterFn: c => !qKb.has(c.id) });
-      const clHits = searchRankedChunks(cl, msg, { topK: 2, minScore: 0.28, currentUsername: user, isChatLearning: true, filterFn: c => !qCl.has(c.id) });
+      const kbHits = searchRankedChunks(kb, msg, { topK: 3, minScore: 3, filterFn: c => !qKb.has(c.id) });
+      const clHits = searchRankedChunks(cl, msg, { topK: 2, minScore: 5, currentUsername: user, isChatLearning: true, filterFn: c => !qCl.has(c.id) });
       let ctx = "";
       if (kbHits.length) ctx += "\n\n[Cosas que sé]:\n" + kbHits.map((c, i) => `${i + 1}. ${c.text}`).join("\n");
       if (clHits.length) ctx += "\n\n[Conversaciones pasadas]:\n" + formatChatLearningContext(clHits, user).join("\n");

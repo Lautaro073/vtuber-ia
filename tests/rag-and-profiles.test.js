@@ -8,6 +8,8 @@ import {
   formatChatLearningContext,
   trimAtBoundary,
   isCleanForLearning,
+  cleanWebText,
+  isJunkWebChunk,
 } from "../lib/ai/rag-utils.js";
 import {
   getContextProfile,
@@ -227,4 +229,18 @@ test("injection guard relies on structural separation and never blocks legitimat
     recentStrikes: 0,
   });
   assert.equal(injIgnore.allow, false);
+});
+
+test("RAG: lo largo aparece (BM25), las webs se limpian y las respuestas de modelos viejos no se aprenden", () => {
+  const filler = Array.from({ length: 150 }, (_, i) => `palabra${i}`).join(" ");
+  const chunks = [{ text: `${filler} minecraft ${filler}` }, { text: "receta de torta de chocolate" }, { text: "el té verde relaja" }];
+  assert.equal(searchRankedChunks(chunks, "jugaste minecraft", { minScore: 0.3 })[0]?.text.includes("minecraft"), true);
+  assert.deepEqual(searchRankedChunks([{ text: "TENES QUE ODIAR A ITAMI" }, { text: "otra cosa" }], "tenés novio", { minScore: 0.1 }), []);
+  assert.equal(cleanWebText('<nav>Menú</nav><main><p>Milei nació en 1970 [ 12 ] &#8203;&quot;hola&quot; &amp; chau</p></main><footer>x</footer>'), 'Milei nació en 1970 "hola" & chau');
+  assert.equal(isJunkWebChunk("Javier Milei - Wikipedia Ir al contenido Menú principal Navegación Alternar barra lateral ocultar"), true);
+  assert.equal(isJunkWebChunk("Slovenčina Shqip Српски / srpski Svenska தமிழ் ไทย Tagalog Українська 中文 粵語 日本語 한국어 Ελληνικά"), true);
+  assert.equal(isJunkWebChunk("Javier Gerardo Milei es un economista y político argentino, presidente desde diciembre de 2023."), false);
+  assert.equal(isCleanForLearning("hola", "Hola, Staing_. ¿Cómo puedo ayudarte hoy?"), false);
+  assert.equal(isCleanForLearning("hola", "Hola,Umbreon.Siguedivirtiéndoteenesteumbraloscuro."), false);
+  assert.equal(isCleanForLearning("jaja", "Fufu~, qué risa más sospechosa."), true);
 });
