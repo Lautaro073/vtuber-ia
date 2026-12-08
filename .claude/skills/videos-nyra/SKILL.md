@@ -1,153 +1,132 @@
 ---
 name: videos-nyra
-description: Producir videos cortos de NYRA para TikTok (@nyravtia) con Google Flow (Veo 3.1 / Nano Banana) vía el MCP gflow-cli, y montarlos con su voz, subtítulos y loudnorm. Usar cuando el usuario pida un video, short, TikTok, toma, escena o capítulo de una serie de NYRA (ej. "NYRA en el apocalipsis zombie"), quiera generar clips en Flow, o montar/narrar tomas ya generadas.
+description: Crear, investigar, escribir, dirigir, revisar y montar videos cortos, memes, micronovelas y series de NYRA (@nyravtia) para TikTok; producir imágenes y clips en Google Flow mediante gflow-cli/MCP con control de calidad, continuidad y créditos. Usar también para ideas, hooks, cliffhangers, diseños, storyboards, secuelas, auditorías y montaje, aunque no se pida generar.
 ---
 
-# Videos cortos de NYRA (Flow → montaje)
+# Videos de NYRA — producción creativa
 
-Respondé siempre en español rioplatense. Los videos terminados van a `videos-nyra/` (fuera de git).
+Español rioplatense. Materiales y videos en `videos-nyra/` (fuera de git). No confundas esta carpeta de producción con `.claude/skills/videos-nyra/`.
 
-## Reglas que no se negocian
+## 1. Reglas no negociables
 
-- **Créditos:** antes de generar, consultá el saldo (tool de créditos del MCP gflow, o `gflow credits`). Decile al usuario cuántas tomas vas a generar, con qué modelo y cuánto cuesta cada una (el MCP cotiza antes de enviar). Generá **solo con su OK explícito para esa tanda**; un OK no vale para la siguiente. Usá siempre `max_credits` con el número aprobado.
-- Primero **una** toma de prueba de cada escena nueva; recién si le gusta, el resto.
-- **Sesión de Google:** nunca leas, imprimas ni copies cookies, tokens ni el perfil de gflow (`%LOCALAPPDATA%\ffroliva\gflow-cli\`). Si hay que loguearse, lo hace el usuario con `gflow auth login --browser chrome`. Si aparece un captcha o verificación, lo resuelve el usuario.
-- gflow corre con `GFLOW_CLI_TRANSPORT=ui_automation` (maneja la web de Flow como una persona, sin la API privada) y `GFLOW_CLI_TELEMETRY=0`. No los cambies ni actives `patchright`.
-- No tocar el server del puerto 3000 (es el del directo).
-- Al subir a TikTok: activar la **etiqueta de contenido generado con IA**.
-- Cada video terminado lleva al lado un `.txt` con el mismo nombre (`videos-nyra/zombie-p1.mp4` → `videos-nyra/zombie-p1.txt`) con la descripción para TikTok y los hashtags, listo para copiar y pegar. Va solo el texto a publicar, sin notas. Voz de NYRA, rioplatense, entre 9 y 12 hashtags, siempre con #vtuber #vtuberia #ia #nyra #fyp #parati. **No transcribir el video**: la descripción tiene que sumar algo que el video no dice, con un gancho, un remate y una pregunta para que comenten (modelo: `nyra-pov.txt`, `nyra-tribunal.txt`, `nyra-softlaunch.txt`).
+- Consultá saldo, cuota, modelo, resolución, duración y costo unitario/total antes de generar.
+- Mostrá máximo de la tanda y pedí OK explícito, incluso para imágenes, reintentos, extensiones y upscale.
+- Usá `max_credits` conforme al contrato real y controlá también el gasto acumulado. Sin cotización verificable o autorización no generes; no compres créditos.
+- Primero una toma piloto de cada escena nueva; el usuario la aprueba antes de continuar con el resto.
+- No reutilices un OK para otra tanda. Escribir, planear y auditar localmente no requiere créditos.
+- Priorizá calidad, no precio. No cambies modelo, modo o presupuesto a escondidas. Timeout no implica falla: verificá el job antes de reenviar.
+- Nunca leas ni copies cookies, tokens o perfil de gflow (`%LOCALAPPDATA%\ffroliva\gflow-cli\`). Login del usuario con `gflow auth login --browser chrome`; captchas los resuelve él.
+- Conservá `GFLOW_CLI_TRANSPORT=ui_automation`, `GFLOW_CLI_TELEMETRY=0`; no actives patchright ni API privada. No evadas filtros ni límites.
+- No tocar el server del puerto 3000.
+- Para grabación 3D, copia aislada (3010) y comprobación del proceso. No alterar TTS, avatar del directo, memoria, datos o scripts sin pedido.
+- Commit/push solo con autorización explícita del usuario (p. ej. «Sí, subilo») para los cambios y rama correspondientes.
+- Merge requiere autorización específica. No subir videos, referencias ajenas, secretos ni datos privados.
+- No instalar skills de terceros sin revisión y OK.
+- No alterar identidad o canon por conveniencia. No aprobar por cortesía; fundamentá problemas y arreglos. El usuario decide gustos y aprobación final.
+- No prometer recompensas LIVE que no estén verificadas. Separar ficción de capacidad real.
+- CTA voluntario: sin condicionar el desenlace a regalos, inventar cifras ni falsa urgencia.
+- Etiquetá como IA al publicar en TikTok; no publicar sin permiso. Usá referencias y sonidos autorizados.
+- Diferenciá planificado, cotizado, autorizado, enviado, renderizado, inspeccionado, aprobado y publicado. No afirmes haber visto/escuchado algo inaccesible.
 
-## Ficha del personaje (pegar en cada prompt)
+## 2. Identidad vigente (fuente única)
 
-NYRA: chica anime en 3D cel-shading. Pelo plateado lavanda desordenado con mechas verde lima por dentro y en las puntas. Ojos gris verdoso, piel pálida con rubor, sonrisa de lado. Buzo negro oversize. Suele tener una taza de porcelana blanca con té negro. Su mundo es siempre de noche, en tonos violeta y neón verde.
+Referencia oficial: `videos-nyra/personaje/` (retrato, cuerpo y vistas). Entity Flow **NyraHD** `63f350cf-8cdc-4329-87e7-fe3d320adb1d`. No usar el viejo `Nyra` pixel art. Si falta referencia oficial, consultar antes de generar.
 
-Actitud: misteriosa, elegante, calma, de humor seco. No se asusta: cara de póker y mirada de reojo. A veces señala a cámara como jueza.
+Bloque para prompts (conservar literalmente los rasgos):
 
-En Flow ya existe NYRA como **personaje**: usalo como referencia en cada toma para que la cara y el pelo no cambien. Si el personaje no aparece en el MCP, preguntá antes de generar sin referencia.
-
-## Skills de gflow: usalas para la parte de Flow
-
-gflow-cli trae dos skills (`gflow-cli`: comandos y flags; `video-production`: continuidad y fallas). Esta skill manda en estilo, personaje, créditos y montaje. Para la sintaxis de Flow, consultá esas. Lo que importa de ellas para NYRA:
-
-- **Personaje = entity (escalón 1).** Anclá cada toma con el personaje de Flow: `video r2v` / `video generate` con `--reference-entity <id> --reference-entity-name <Nombre>`. Si la cuenta está en `flow.google.com`, t2v/i2v con personaje dan exit 36: usá r2v. Guardá el `entity_id`. Si bajás a una imagen de referencia, anotá por qué.
-- **El entity fija la cara, no la ropa** (4 de 11 prendas bien en sus pruebas): repetí "oversized black hoodie" igual, palabra por palabra, en cada prompt.
-- **Una sola referencia con cara por toma.** El zombie va en prosa ("a blurred figure far behind her"), nunca como otra referencia.
-- **Ningún archivo de la biblioteca de Flow puede llamarse como el personaje** (el `@` de Flow mezcla personajes y archivos y puede agarrar el archivo).
-- **Modelos:** siempre pasá `--model` junto con `--duration` (sin modelo cae en veo-lite y falla). omni-flash, veo-fast y veo-quality se retiran el 2026-12-07: usá veo-lite u omni-1.2. Mirá `gflow models --json`.
-- **Un solo proyecto por serie:** `gflow project create --name <serie> --json > proyecto.json` y `GFLOW_CLI_PROJECT=<id>`; si no, cada toma crea un proyecto nuevo.
-- **Timeout ≠ falla:** exit 9 (`TransportTimeoutError`) puede ser que la toma se siga renderizando. Revisá el proyecto antes de reenviar, o pagás dos veces. Máximo 5 generaciones a la vez.
-- **Continuidad entre tomas** (idea de la skill `google-flow-production` de Mitanshp5; usamos solo la idea, no su MCP): cada toma usa **un solo modo**, o personaje/ingredientes, o frame inicial; mezclarlos falla.
-  - Si la toma sigue el mismo plano de la anterior (ej. 3→4, sale por la puerta y aparece en la calle), sacá el último frame de la anterior (`ffmpeg -sseof -0.1 -i toma3.mp4 -frames:v 1 ultimo.png`) y usalo como frame inicial (`video i2v --initial-frame`, o `video chain` de gflow). Ese frame ya trae a NYRA, así que no hace falta el personaje.
-  - Si la toma es un plano nuevo (ej. 1→2, de la ventana al primer plano de la taza), usá el personaje y repetí palabra por palabra la descripción del lugar ("dark apartment, tall window, violet city glow, neon-green sign reflections").
-  - Anotá en `videos-nyra/<serie>/produccion.json` qué modo usó cada toma, el `entity_id`, el modelo, los créditos y la toma elegida. Sirve para repetir lo que salió bien en la parte 2.
-  - Reportá por separado lo que está planeado, enviado, renderizado y aprobado: no son lo mismo.
-- Antes de planear, chequeá en qué host está la cuenta (`labs.google/fx` = todo; `flow.google.com` = parcial).
-
-## Formato fijo
-
-- Vertical **9:16**, tomas de **8 s** (Veo 3.1).
-- **Sin diálogo ni música**: solo sonido ambiente. La voz la pone nuestro pipeline después.
-- Nada de texto en pantalla generado por Veo (los subtítulos los quemamos nosotros).
-
-## Plantilla de prompt por toma (en inglés, que Veo lo sigue mejor)
-
-```
-Style: anime 3D cel-shading, night, violet and neon-green palette, soft rim light.
-Character: NYRA — messy silver-lavender hair with lime-green streaks inside and at the tips, grey-green eyes, pale skin with blush, half smile, oversized black hoodie[, white porcelain cup of black tea].
-Shot: <plano: close-up / medium / wide / over-the-shoulder>.
-Action: <qué hace en 8 s, una sola acción clara>.
-Camera: <static / slow push-in / slow pan left / subtle handheld>.
-Mood: <calm, mysterious, deadpan...>.
-Audio: ambient only — <ej. distant wind, empty city hum, cup clink>. She stays silent with her mouth closed the whole shot.
-No dialogue, no music, no text, no subtitles, no logos. Full-frame vertical 9:16 image edge to edge.
+```text
+NYRA, clean 2D anime cel-shaded style, smooth lineart, short messy silver-lavender hair with lime-green inner streaks and tips, cool grey eyes, pale skin with subtle blush, small beauty mark just below the lip on the right as in the approved reference, oversized dark-purple hoodie, wide dark-purple cargo pants, black headphones around her neck, purple sneakers with light soles. Preserve exact approved facial identity, proportions and clothing.
 ```
 
-- Una acción por toma, pero que **llene los 8 s** (con un segundo de acción, Veo inventa el resto).
-- Cara de póker = "deadpan expression, side glance", nunca miedo.
-- **Las negaciones no alcanzan:** Veo siempre genera audio y "no dialogue" solo no frena el habla. Decí lo que sí pasa ("silent, mouth closed"). Si igual habla, se descarta la toma.
-- No escribas "35mm", "IMAX" ni "film grain": aparece un borde de película con perforaciones.
-- Carteles, pósters o remeras con texto → Veo inventa letras. Pedilos en blanco ("blank storefront signs").
-- Cámara quieta si hay objetos que tienen que mantener su tamaño (la taza).
+- El lunar sigue la referencia, sin invertirlo; ojos grises, no verde brillante; auriculares al cuello, no en cabeza; taza blanca con té negro solo cuando corresponde.
+- No tramado ni textura pixel art. VRM local es otra modalidad.
+- Misteriosa, elegante, calma, sarcástica, seca y nocturna; mirada de reojo, media sonrisa, humor por contraste. Sorpresa contenida si la historia lo pide.
+- Té negro, Umbral y muletillas cuando aporten, no por obligación.
+- No decir «chat» en TikTok grabado: vos/ustedes.
+- Estética habitual violeta y verde neón, noche; variar ambientes y género con intención. Aprovechá Flow para escenarios ricos imposibles con el VRM. No confundir gusto con defecto.
 
-## Ejemplo: "NYRA en el apocalipsis zombie" — parte 1
+## 3. Elegir el flujo y cargar solo lo necesario
 
-| # | Toma | Narración |
-|---|------|-----------|
-| 1 | Medium, junto a la ventana, ciudad vacía de noche afuera, toma té. Slow push-in. Ambiente: viento, ciudad muerta. | Día uno del apocalipsis zombie. Plan: quedarme en el umbral, los zombies no tienen wifi. |
-| 2 | Close-up de la taza vacía; ella la mira de reojo. Static. Ambiente: clink de porcelana. | Problema: se me acabó el té. |
-| 3 | Medium, se pone la capucha y sale por la puerta. Slow pan. Ambiente: puerta, pasos. | No me dejaron opción. Tengo que salir. |
-| 4 | Medium en la calle, zombie desenfocado al fondo, ella con cara de póker mira de reojo a cámara. Static. Ambiente: gruñido lejano. El corte a negro va en el montaje. | ...Ah, no. Vos no. Parte dos si llegamos a cincuenta seguidores. |
+Rutas relativas a esta skill. Leé cada referencia cuando su tarea se active; no cargues todas por rutina.
 
-## Montaje
+| Pedido | Lectura adicional |
+|---|---|
+| Idea, tendencia, guion, hook o serie | [escritura.md](references/escritura.md) |
+| Crítica profunda, diseño o revisión de borrador | [critica.md](references/critica.md) |
+| Varias tomas, secuela, storyboard o acción dependiente | [continuidad.md](references/continuidad.md) |
+| Generar en Flow, error de herramienta o modo nuevo | [flow.md](references/flow.md) |
+| Montaje, auditoría de clips o grabación VRM | [qa-montaje.md](references/qa-montaje.md) |
+| Repetir un método, investigar falla conocida | [lecciones.md](references/lecciones.md) (buscar sección pertinente) |
 
-Bajá las tomas aprobadas a `videos-nyra/<serie>/` y armá un `plan.json` (rutas relativas al plan):
+- **Ligero:** meme/POV/una toma independiente → idea, hook, diseño, comprobación de viabilidad, piloto y QA. Sin investigación masiva ni subagentes obligatorios.
+- **Estándar:** video narrativo corto → conflicto, guion, storyboard breve, crítica y corrección antes de gastar; continuidad de cada unión; QA real. Investigación si aporta o se solicita.
+- **Profundo:** serie larga, tendencia investigada o pedido de revisión exhaustiva → biblia, investigación documentada, variantes, subagentes si existen, dos rondas de revisión cuando aporten y rúbrica opcional. Ajustá el esfuerzo al riesgo y al pedido.
+- Si pide solo guion/ideas/revisión, detenete en ese entregable. No crear imágenes/clips ni modificar el repo por iniciativa propia.
 
-```json
-{ "salida": "videos-nyra/zombie-p1.mp4",
-  "tomas": [ { "video": "zombie/toma1.mp4", "texto": "Día uno del apocalipsis zombie. ..." },
-             { "video": "zombie/toma2.mp4", "texto": "Problema: se me acabó el té." } ] }
+## 4. Escritura y dirección
+
+- Abrí con una acción, conflicto o anomalía legible en 0–3 s. Coordiná gancho visual, primera frase y texto si aporta; sin saludos, logos o introducción vacía. Es una meta de diseño, no garantía de retención.
+- Para ficción serial: NYRA quiere algo concreto, un obstáculo la obliga a decidir, cada beat cambia el estado, una revelación/remate paga el hook en este capítulo y el final abre otra incógnita con causa y resolución prevista. «Parte 2» no es cliffhanger por sí solo.
+- Cada capítulo debe entenderse sin resumen largo. Para standalone, remate satisfactorio o loop si conviene. Evitá repetir siempre té/zombies/misterio; la voz y el contraste de NYRA deben importar a la historia.
+- Antes de cerrar el guion probá una alternativa si el inicio o final es débil. Revisá sin sonido y solo audio; diálogos breves, concretos, no narrar lo obvio. Medí lectura/TTS y recortá aire muerto, no pausas dramáticas útiles.
+- Por toma: función narrativa, plano/cámara, acción inicial→final, objetos/vestuario, voz/texto, duración útil, referencia/modo y condición de aceptación. Una acción dominante, movimiento motivado, escenario vivo sin distraer.
+- Crítica mínima obligatoria: señalar problemas con evidencia, corregir y comprobar la versión nueva. Para diseños, comparar contra referencia y propósito narrativo; no decir «perfecto» sin inspección. Si no hay evidencia, marcar no verificable. Puntuación y subagentes son herramientas opcionales, no requisitos rutinarios.
+
+## 5. Continuidad (bloqueante cuando hay varias tomas)
+
+- Antes de continuar una serie, revisar material aprobado, final real, cronología y deudas narrativas. Mantener una biblia breve para series cuando haga falta; separar canon, propuesta y universo alternativo.
+- En cada unión comparar **último cuadro realmente usado de A** con primer cuadro útil de B: posición, pose, mirada, ropa, objetos, luz, eje, tiempo, emoción y conocimiento de personajes. No comparar solo prompts ni el final crudo descartado.
+- Continuación del mismo plano: extraer el final útil aprobado y usarlo como frame inicial, o extensión compatible. Nuevo ángulo: conservar estados, layout y descripción exacta; no reiniciar la situación.
+- Reutilizar una misma base solo si todos los estados relevantes coinciden o son variaciones independientes. El zombie no puede volver a la puerta después de acercarse sin una causa visible.
+- Explicitar estado final y permanencia de objetos/ropa/personajes en el prompt. Si cambia un clip, revisar sus vecinos y dependientes. Conservar, recortar o editar antes de regenerar si no perjudica historia ni calidad.
+- Guardar `produccion.json` (o registro equivalente) con modelo, modo, referencias, duración real/útil, prompt, job, costo, estados, versión, evidencia y elección. Para series registrar continuidad entre partes; no duplicar registros por rutina.
+
+## 6. Flow: modelo y producción
+
+- Consultá `gflow models --json`, skills `gflow-cli` y `video-production` si están instaladas (acá no lo están: usar el MCP gflow y `gflow docs`), help/schema y host antes de cada tanda. Disponibilidad, ID, modo, duración, resolución y precio deben coincidir con la cuenta y herramienta reales. Ver [documentación de modelos](https://support.google.com/flow/answer/16352836). No asumir fechas de retiro ni tarifas.
+- Preferí el mejor modelo compatible por fidelidad, movimiento, actuación, continuidad y encuadre. Gemini Omni Flash 1.2 es candidato prioritario **si está disponible**; no se considera probado en NYRA.
+- Nano Banana Pro es candidato preferente para imágenes.
+- Veo Lite es alternativa con resultados históricos; no cambiar a él por costo sin informar y pedir OK. Modelo superior nuevo: evaluar antes de fijarlo.
+- Vertical 9:16; preferir resolución nativa más alta útil (720p o superior si está disponible), entregar 1080×1920. No confundir upscale con detalle nativo.
+- Modelo explícito; duración solo si la herramienta y cuenta la admiten. No exigir 8 s.
+- Proyecto conocido `20034370-4c64-4e68-ab4f-49392c5738eb`; verificar y reutilizar un proyecto por serie (`GFLOW_CLI_PROJECT`), sin perder NyraHD.
+- No nombrar assets igual al entity.
+- Preferí imagen base limpia aprobada → i2v; r2v con NyraHD cuando sea adecuado.
+- Entity no garantiza ropa; repetir ficha.
+- Un modo por toma (frame inicial o ingredientes) salvo soporte combinado verificado. Históricamente `flow.google.com` rechazaba entity con t2v/i2v; comprobar antes de usar. No mezclar caras sin control.
+- Timeout exit 9: revisar job/proyecto antes de retry.
+- No exceder límite real (histórico 5 en paralelo) ni paralelizar clips dependientes. Cotizar nuevamente cambios de modelo o reparación.
+
+Prompt visual en inglés; separar narración y overlays del montaje:
+
+```text
+Format: full-frame vertical 9:16, edge to edge.
+Style/character: [official NYRA block + scene lighting].
+Location: [layout, props, spatial relations].
+Starting state: [approved frame, pose, clothing, props].
+Shot/action: [framing, one dominant action, progression].
+Performance/camera: [intentional expression and motivated movement].
+Ending state: [explicit pose, positions, objects and persistence].
+Audio: silent performance, mouth closed; no dialogue or music.
+Constraints: approved identity; no text, logos, borders or pixel texture.
 ```
 
-```
-node scripts/montar-video-nyra.mjs videos-nyra/zombie-p1.plan.json
-```
+- Evitar cartelería, zoom gratuito, `35mm`, `IMAX`, `film grain` si inducen marcos. Cámara fija cuando importa geometría. Describí qué sí pasa, no solo negaciones. Si habla visualmente sin pedido, mutear no alcanza.
 
-El script `scripts/montar-video-nyra.mjs`:
-- genera la voz con Edge TTS `es-AR-ElenaNeural` (msedge-tts del proyecto), pasando el texto por el mismo `TTSEngine.clean()` de `server.js` ("NYRA"→"Nira") y `applyPhonetics()` de `piper-phonetics.js`;
-- escala/recorta cada toma a 1080x1920, las une, baja el ambiente al 35% y pone cada narración 0,4 s después del inicio de su toma (avisa si la voz dura más que la toma);
-- quema subtítulos (el texto original, con "NYRA") y el handle **@nyravtia** arriba a la derecha;
-- normaliza a **-14 LUFS** (loudnorm, pico -1,5 dBTP).
+## 7. Montaje, QA y entrega
 
-Corte a negro final: agregá como última toma un clip negro sin texto:
-`ffmpeg -f lavfi -i color=black:s=1080x1920:d=1 -f lavfi -i anullsrc=r=48000:cl=stereo -shortest -c:v libx264 -c:a aac negro.mp4`
+- Tomas aprobadas en `videos-nyra/<serie>/`; verificar contrato del script `scripts/montar-video-nyra.mjs`.
+- Plan con `salida`, `tomas` (`video`, `texto` opcional) y `"ambiente": 0` por defecto: no ruidos de Flow debajo de la voz. Efectos elegidos en post cuando corresponda.
+- Ejecutar `node scripts/montar-video-nyra.mjs videos-nyra/<nombre>.plan.json`.
+- Edge `es-AR-ElenaNeural`, limpieza NYRA→Nira y fonética existentes; voz aprox. +0,4 s, subtítulos NYRA y `@nyravtia`. No cambiar voz/pipeline. Medir habla real; referencia histórica ~10 palabras por 7,9 s, no límite universal.
+- Objetivo -14 LUFS y pico ≤-1,5 dBTP para videos con voz; medir, evitar clipping.
+- Sin voz: plan sin `texto` si soportado y audio silencioso para sonido de TikTok. No normalizar silencio. Títulos y subtítulos en montaje, verificar zonas seguras en móvil.
+- Inspeccionar imágenes, clips completos, frames inicial/intermedio/final útil y puntos críticos. Buscar identidad, anatomía, parpadeos, deformaciones, teletransporte, objetos duplicados, cortes, habla no solicitada.
+- Revisar cada unión y video final con sonido y sin sonido; una captura no prueba movimiento/audio.
+- Corregir bloqueantes antes de aprobar; recortar zoom o aire muerto si mantiene sentido.
+- Regenerar solo con OK. Si falta visualización/audio, decir qué quedó sin verificar. Usar comandos de QA de la referencia según necesidad.
+- Entregar MP4 y TXT homónimo con copy publicable, no transcripción ni notas: voz de NYRA, hook/remate/pregunta, 9–12 hashtags según preferencia histórica (`#vtuber #vtuberia #ia #nyra #fyp #parati`), sujeto a límite vigente de TikTok. Etiqueta IA al publicar.
+- Informar modelo real, duración, créditos aprobados/reales, correcciones y pendientes.
+- Registrar lecciones reutilizables con evidencia en `references/lecciones.md`, corrigiendo reglas contradictorias en su lugar; no convertir diario de sesión en regla.
 
-Revisá el resultado antes de mostrarlo: un frame por toma (`ffmpeg -ss <t> -i out.mp4 -frames:v 1 f.png`) y la sonoridad (`ffmpeg -i out.mp4 -af ebur128 -f null -`).
-
-## Lecciones
-
-(Sumá acá lo que aprendas en cada video: prompts que funcionaron, fallas de Veo con el personaje, costos reales.)
-
-- **Datos fijos:** proyecto de Flow `20034370-4c64-4e68-ab4f-49392c5738eb`. Personaje **`NyraHD` = `63f350cf-8cdc-4329-87e7-fe3d320adb1d`** (diseño oficial, anime limpio; creado 2026-12-05 con `videos-nyra/personaje/ref_retrato.png` + `cuerpo.png`). El viejo `Nyra` (`5b2bb9f6…`, vistas pixel art) **no se usa**. Las vistas de referencia están en `videos-nyra/personaje/` (frente, perfiles, espalda, picado); usalas también como `reference_images` o frame inicial. Rasgos para el prompt: pelo corto lavanda desordenado con puntas verde lima, **ojos grises**, rubor, **lunar chiquito abajo del labio a la derecha**, buzo violeta oversize con capucha, cargo ancho violeta, auriculares negros al cuello, zapatillas violeta con suela clara. La cuenta está en `flow.google.com`, así que se usa r2v con `reference_entities` + `reference_entity_names`.
-- **El personaje real manda sobre la ficha:** buzo violeta oscuro (no negro), cargo ancho violeta oscuro, auriculares negros al cuello, zapatillas, pelo corto lavanda con puntas lima. Estilo anime 2D con sombreado plano. Escribí eso en cada prompt.
-- **veo-lite en esta cuenta:** Flow no muestra selector de duración. Con `duration` falla (exit 11, sin cobro); sin `duration` sale de 7,9 s. Cuesta **10 créditos** por toma y sale en 720x1280 (el montaje lo escala a 1080x1920). El archivo queda en `Downloads\gflow-cli\`: copialo a `videos-nyra/<serie>/`.
-- **Toma 1 zombie (2026-12-05):** la cara, el pelo y la ropa salieron fieles. Pero "very slow push-in" igual hizo un zoom grande (de cuerpo entero a primer plano), apareció un cartel vertical con letras inventadas pese a "blank signs" y al final se dio vuelta de perfil en vez de mirar de reojo. Para la próxima: "locked-off static camera, no zoom"; sacar los carteles del prompt ("plain dark buildings, no signage") y describir la mirada final como "turns only her eyes toward the camera".
-- **Toma 1 v2:** la ciudad arrasada (humo, fuego, patrulleros con luces, papeles volando) le dio el clima que buscaba el usuario: **para eso es Flow, no el 3D**. Siempre ambientar a lo grande. Problemas que siguen: aun con "locked-off static camera, no zoom", los últimos 2 s se acercan a primer plano; y en primer plano el pelo muestra textura rayada o tramada, heredada de las vistas pixel art del personaje, aunque se pida "NOT pixel art". Con r2v sobre este personaje el encuadre final no se controla. Solución: imagen limpia con Nano Banana (i2i desde el personaje) + `i2v` desde ese frame.
-- **Toma 1 v3 (el método que funciona):** primero imagen con `nano-pro`, 9:16, `count: 2`, personaje como referencia y "smooth clean lineart… NOT pixel art, no dithering, no halftone" → sale limpia y elegís la mejor (descartá la que tenga texto legible, como "POLICE"). Después `i2v` con veo-lite desde esa imagen: el pelo queda limpio y el movimiento es natural (respira, el pelo se mueve, cambia el peso, toma el sorbo). Costo: imágenes por cuota diaria + 10 créditos el video. Defecto persistente de veo-lite: en los últimos ~2 s hace un acercamiento a primer plano aunque pidas cámara fija. Se resuelve en el montaje recortando la toma (en la v3, hasta 5,4 s), o se usa ese acercamiento como remate si la narración lo pide. Los ojos tienden a verde brillante: pedir "grey-green eyes".
-- **Toma 1 con NyraHD (`videos-nyra/zombie/toma1-hd.mp4`, arranca de `hd-frame1a.jpg`):** el diseño sale fiel (ojos grises, cara limpia, ropa). El movimiento es natural: sorbo, mano al bolsillo, parpadeo. El acercamiento final de veo-lite vuelve a aparecer desde ~6,3 s y termina en primer plano mirando a cámara: usarlo como remate o recortar en el montaje.
-- **Parte 1 terminada (`videos-nyra/zombie-p1.mp4`, plan en `videos-nyra/zombie-p1.plan.json`):** 4 tomas i2v + 1,2 s de negro. Las 4 narraciones entran en sus tomas. Costo total de la parte: 80 créditos, contando pruebas y una toma rehecha.
-- **Trampa de i2v con acciones de ropa:** "finishes pulling the hood over her head", partiendo de un frame con la capucha a medio poner, hizo que **se la sacara**. Arrancá del estado *anterior* (capucha baja, manos agarrándola) y escribí el estado final explícito: "pulls her hood UP… leaves it ON for the rest of the shot". Revisá siempre la continuidad de vestuario entre tomas.
-- **Elegir entre las 2 imágenes:** descartá la que tenga texto legible, fuego dentro de interiores o cosas sin sentido. Preferí el zombie lejos en vez de cerca.
-- **El script de montaje** ahora corrige la ganancia después del loudnorm (que se quedaba en -15,4) y reporta los LUFS finales.
-- **Canasta de invierno (`videos-nyra/nyra-canasta.mp4`, plan `videos-nyra/canasta.plan.json`, 2026-12-06):** 3 tomas i2v (t1a, t2a, t3b), cada una salida en el primer intento: **30 créditos en total**. En planos de detalle (manos y objetos) la referencia de NyraHD igual sirve para mantener las mangas y el color. Cámara fija con objetos: el tamaño se mantuvo, y en la toma 3 no hubo acercamiento final. Veo agregó lucecitas sobre la manta, y quedó lindo. Los carteles de la ciudad en la ventana salen como bloques verdes sin letras: aceptable.
-- **Árbol violeta y lima (`videos-nyra/nyra-arbol.mp4`, plan `videos-nyra/arbol.plan.json`, 2026-12-06):** 3 tomas i2v (t1b, t2a, t3b), todas salidas en el primer intento: **30 créditos**. "the teacup STAYS on top… for the rest of the shot" funcionó: el estado final explícito sirve también para objetos, no solo para ropa. Si en la imagen aparecen los auriculares en la cabeza, descartala (en el diseño van al cuello). El aviso de "la voz se pasa" salta con unas 12 palabras en una toma de 7,9 s: escribí frases de 10 palabras o menos por toma.
-- **En los guiones de TikTok no digas "chat"** (corrección del usuario, 2026-12-07): el que mira no está en el live. Hablale al espectador ("vos", "ustedes") o arrancá directo.
-- **Videos con el 3D (`videos-nyra/nyra-padoru.mp4`, plan `videos-nyra/padoru.plan.json`, 2026-12-07):** grabación del visor sin OBS.
-  - Copia de prueba (`animar-nyra/herramientas/copia_prueba.sh crear` + `arrancar`, puerto 3010). En el `obs.html` de la copia se agregan `__say`, `__n3d` y `__setFace`, y el modelo se elige con `?vrm=` (el viejo sale de `git show d70de06:public/avatar3d/NYRA.vrm`).
-  - Se graba con `.claude/skills/videos-nyra/herramientas/grabar.py`, con el Python de gflow (`%APPDATA%\uv\tools\gflow-cli\Scripts\python.exe`, que ya trae Playwright) y `channel="chrome"` headless con GPU (166 fps).
-  - Viewport 1080x1920 con `device_scale_factor=1`: con 540x960 y escala 2, el video sale en un cuarto del cuadro.
-  - La boca sigue la envolvente RMS del mp3 de Edge TTS, cada 50 ms, y la forma la elige el texto.
-  - En el video, la voz arranca **0,15 s antes** del `t_say` que mide el script: el recorte empieza en `t_say - 0,55` para que la voz caiga en el 0,4 del montaje.
-  - Fondo: `public/backgrounds/lofi-bedroom.png`, puesto por JS.
-  - El "¡puf!" se hace sin créditos: `.claude/skills/videos-nyra/herramientas/puf.py` (nube con PIL) + ruido rosa filtrado, a +9 dB, porque el montaje baja el audio de la toma al 35% (con `"ambiente": 0` no hace falta subirlo: se oye solo lo que mezcles aparte).
-  - Los avisos de "la voz se pasa" aparecen por el silencio final del mp3: no importan si el habla termina antes.
-- **Videos sin voz, con sonido de TikTok (`videos-nyra/nyra-nonchalant.mp4`, 2026-12-07):** el plan puede ir sin `texto`: el script ya no quema subtítulos vacíos, y el audio queda en silencio (-70 LUFS) para que el usuario ponga el sonido desde la app. El texto en pantalla se quema por toma con `drawtext textfile=` (arialbd 70, borde 0x2A0F40), sobre el buzo (y≈1380) y no sobre el pelo. Para el modelo viejo, `scuba_dance` y `six_seven` casi no se leen: `saludar` encadenado (`grabar.py … saludar,six_seven,saludar`) más un zoom pulsado (`scale=…:eval=frame`) da más energía. En la copia, el modelo nuevo es `?vrm=NYRA`.
-- **"El primero que reacciona pierde" (`videos-nyra/nyra-reacciona.mp4`, 2026-12-07): 30 créditos, 1 imagen + 3 i2v, todas al primer intento.**
-  - **Las 3 tomas salen de la misma imagen base** (`reacciona/base_a.jpg`): el escenario queda idéntico entre tomas, sin pelear la continuidad. Sirve para cualquier formato de "misma toma, pasa algo distinto".
-  - Veo hizo bien acciones de caos en segundo plano (gato subiéndose a la cabeza, rayo, zombie contra el vidrio, libros cayendo) mientras ella seguía quieta.
-  - En la toma 3 la taza desaparecía cuando se manchaba y el usuario pidió corregirlo. Se rehízo (10 créditos) con "she keeps holding the same white teacup in both hands for the ENTIRE shot; the cup never leaves her hands and never disappears" y repitiendo "the teacup still in her hands" en la acción final. Así salió bien: **los objetos que tiene en la mano también necesitan estado final explícito.** Si el MCP de gflow no conecta, el CLI anda: `gflow.exe video i2v --initial-frame … --model veo-lite --max-credits 10 --project … --out-file … --json "<prompt>"`, con las 3 variables de entorno.
-  - Para el remate con voz al final de una toma, cortá la toma en dos (`t3a` sin texto y `t3b` con texto) y congelá el último cuadro con `tpad=stop_mode=clone`, así la frase entra completa.
-  - Título fijo arriba con `drawtext box=1` (0x2A0F40@0.8) para que se lea sobre el pelo.
-- **Instalación (Claude desktop en Windows):** la app virtualiza lo que los comandos de Claude escriben en `AppData\Roaming`, así que `uv tool install` corrido por Claude queda invisible para la terminal del usuario. Instalar desde la terminal del usuario, con `--python C:\Python311\python.exe` (el Python de Microsoft Store rompe el ejecutable de uv).
-- **Zombie parte 2 (`videos-nyra/zombie-p2.mp4`, 2026-12-07): 40 créditos, 1 imagen + 4 i2v, todas al primer intento, el MCP volvió a andar.**
-  - La toma 1 arranca del **cuadro base de la última toma de la parte anterior** (`zombie/t4a.jpg`): la continuidad entre partes sale gratis.
-  - Las tomas 2–4 salen de una sola imagen base del kiosco (`zombie2/base_a.jpg`), como en "reacciona".
-  - Cartel de agradecimiento: drawtext sobre la última toma desde 4,5 s, más `tpad` de 2 s con el último cuadro congelado (`zombie2/t4.mp4`).
-  - Veo acerca al zombie de golpe (aparece al lado de ella en ~2 s en vez de caminar), pero se lee bien.
-- **Zombie parte 2, versión 2 (corrección del usuario):** la v1 tenía 3 problemas. (1) El zombie se acercaba en una toma y volvía a la puerta en la siguiente. (2) Se oían los quejidos de Veo debajo de la voz. (3) Era simple y no tenía gancho. Cómo se arregló:
-  - **Continuidad:** si un personaje se mueve en una toma, la base de las siguientes tiene que tenerlo ya en su lugar nuevo. Más fácil: una base con los dos juntos desde el principio y "stays right next to her the whole shot" en cada prompt.
-  - **Sin sonido de los clips:** `"ambiente": 0` en el plan (el script lo soporta) y "Silent" en el prompt. Al usuario no le gustan los ruidos de Veo debajo de la voz.
-  - **Gancho:** arrancar en plena acción (forcejeo por el té), con un cartel grande "PARTE 2 / EL ÚLTIMO TÉ" los primeros 3 s y la frase de conflicto en el primer segundo.
-  - **Ritmo:** recortar cada toma a ~5,5 s para que no haya más de 2 s sin voz (medilo con `silencedetect=n=-45dB:d=1.5`). Veo dura 7,9 s y deja aire muerto.
-  - **Zombie con diseño:** cicatrices cosidas, un ojo lima brillante y uno nublado, camisa de oficina rota, corbata roja, antebrazo vendado. Repetir la descripción corta en cada prompt.
-  - **Cartel de cierre:** el texto completo ("GRACIAS POR LOS 50 SEGUIDORES"), en 2 líneas con `textfile=` y `text_align=C`.
-  - Una toma tuvo una pava duplicada después de 4 s: se recortó en vez de rehacerla.
+Referencias metodológicas externas y casos históricos están fuera del núcleo; leerlos solo cuando aporten. No requieren instalar otras skills.
