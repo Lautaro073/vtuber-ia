@@ -1357,10 +1357,13 @@ class StreamChatManager {
     const raw = String(rawText).trim();
     const streamer = isStreamerAccount(platform, rawUsername);
     const addressed = /nyra/i.test(raw) || (streamer && WAKE_RE.test(raw));
-    // Predicción abierta: "!a" / "!b" (pelea) o "gana x" / "!gana x"
+    // Predicción abierta: "!a"/"!b" (pelea) o el nombre con "gana/voto/apuesto/team", con o sin "!", o "x gana"
     if (arena.prediction) {
-      const m = raw.match(/^!\s*gana\s+(\S.*)/i) || raw.match(/^gana\s+(\S.*)/i) || raw.match(/^!\s*([ab])\b/i);
-      if (m && arena.predict(username, m[1].trim()).ok) return true;
+      const v = raw.replace(/^(?:@\S+\s+)+(?=!?\s*(?:gana|voto|apuesto|team)(?!\p{L}))/iu, ""); // "@nyra gana x": la mención a quien responde no es el voto
+      const m = v.match(/^!?\s*(?:gana(?:dor)?|voto(?:\s+(?:por|a))?|apuesto(?:\s+(?:por|a))?|team)\s*:?\s+@?(\S+)/iu) || v.match(/^@?(\S+)\s+gana(?!\p{L})/iu) || v.match(/^!\s*([ab])\b/i);
+      const q = m && m[1].replace(/[,.!?¡¿:;]+$/, "");
+      // un token de 1 letra solo vale como "!a"/"!b": "gana a..." no es un voto
+      if (q && (q.length > 1 || /^!/.test(v)) && arena.predict(username, displayNames.get(nameKey(q)) || q).ok) return true;
     }
     const bare = raw.replace(/^(?:@\S+\s*)+/, ""); // "@✧Magui✧ dale": la mención adelante no cambia la respuesta
     // acepto/aceptado/acepta/acepté... en cualquier parte del mensaje del desafiado, salvo "no acepto"
@@ -1413,7 +1416,7 @@ class StreamChatManager {
     const r = arena.accept(username);
     if (!r.ok) return false;
     const { a, b } = r;
-    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana <nombre>". Es solo por diversión: no hay premios ni puntos, no los menciones (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
+    this._arenaSay(`@${shownName(b)} aceptó el duelo contra @${shownName(a)}. Anunciá la pelea de criaturas con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!a" (@${shownName(a)}) o "!b" (@${shownName(b)}), o "gana" seguido del nombre de su favorito. Es solo por diversión: no hay premios ni puntos, no los menciones (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
     setTimeout(() => this._arenaResolveFight(a, b, platform), arena.config.predictSec * 1000).unref();
     return true;
   }
@@ -1439,7 +1442,7 @@ class StreamChatManager {
     }
     arena.active = { kind: "royale" };
     arena.openPrediction("royale", users);
-    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "!gana @nombre" o "gana nombre". Es solo por diversión: no hay premios ni puntos, no los menciones (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
+    this._arenaSay(`Arranca un battle royale de criaturas con ${users.length} luchadores del chat. Anunciálo con tu estilo: el chat tiene ${arena.config.predictSec} segundos para predecir quién gana escribiendo "gana" seguido del nombre de su luchador favorito (con o sin "!"). Explicalo con palabras: no leas plantillas como "gana nombre" ni lo plantees como un duelo de dos. Es solo por diversión: no hay premios ni puntos, no los menciones (decí "predecir", nunca "apostar"). 2 oraciones.`, platform);
     setTimeout(() => {
       // el server y el overlay corren la misma simulación con la misma semilla: lo que se ve es lo que pasó
       const parts = users.map(user => ({ user, creature: creatureFor(user) }));
