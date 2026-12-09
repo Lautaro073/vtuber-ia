@@ -12,6 +12,7 @@ const RIGHT_FINGERS = ['Index', 'Middle', 'Ring', 'Little'].flatMap(f => ['Proxi
 const LEFT_FINGERS = ['Index', 'Middle', 'Ring', 'Little'].flatMap(f => ['Proximal', 'Intermediate', 'Distal'].map(j => `left${f}${j}`))
   .concat(['leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal']);
 const BODY = ['spine', 'chest', 'upperChest', 'neck', 'head', 'leftShoulder', 'leftUpperArm', 'leftLowerArm']; // el cuerpo acompaña
+const LEGS = ['hips', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot'];
 const BOTH_ARMS = ['rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', ...RIGHT_FINGERS, ...BODY, 'leftHand', ...LEFT_FINGERS];
 const CLIPS = {
   saludar: { file: 'avatar3d/saludo_agy.vrma', bones: BOTH_ARMS }, // el de agy: más contenido y hacia la cámara
@@ -27,7 +28,7 @@ const CLIPS = {
   mostrar_taza: { file: 'avatar3d/mostrar_taza.vrma', bones: BOTH_ARMS },
   senalar: { file: 'avatar3d/senalar.vrma', bones: BOTH_ARMS },
   shh: { file: 'avatar3d/shh.vrma', bones: BOTH_ARMS }, // silencio de Faker: índice a los labios
-  proyectarse: { file: 'avatar3d/proyectarse.vrma', bones: BOTH_ARMS }, // meme del rayo de los ojos (el rayo lo dibuja createBeamFx)
+  proyectarse: { file: 'avatar3d/proyectarse.vrma', bones: [...BOTH_ARMS, ...LEGS] }, // se arrodilla: piernas + cadera que baja // meme del rayo de los ojos (el rayo lo dibuja createBeamFx)
 };
 
 const EMOTION = { happy: 'happy', sad: 'sad', angry: 'angry', surprised: 'surprised', thinking: 'relaxed' };
@@ -67,7 +68,7 @@ function hand(side, curl, thumb = curl * 0.6, fingers = ['Index', 'Middle', 'Rin
 const REST = {
   leftUpperArm: [0, 0, -1.25], rightUpperArm: [0, 0, 1.25], leftLowerArm: [0, 0, -0.15], rightLowerArm: [0, 0, 0.15],
   leftHand: [0, 0, 0], rightHand: [0, 0, 0], leftShoulder: [0, 0, 0], rightShoulder: [0, 0, 0],
-  leftUpperLeg: [0, 0, 0], rightUpperLeg: [0, 0, 0], leftLowerLeg: [0, 0, 0], rightLowerLeg: [0, 0, 0],
+  leftUpperLeg: [0, 0, 0], rightUpperLeg: [0, 0, 0], leftLowerLeg: [0, 0, 0], rightLowerLeg: [0, 0, 0], leftFoot: [0, 0, 0], rightFoot: [0, 0, 0],
   ...hand('left', 0.25), ...hand('right', 0.25), // relajadas, un poco cerradas
 };
 
@@ -131,7 +132,7 @@ const GESTURES = {
   padoru: { dur: 9.6, ownEase: true, padoru: true, pose: () => ({}) },
   // Meme de "proyectarse": se carga, explota con los brazos abiertos y la cabeza atrás y le sale un rayo de los ojos
   // (proyectarse.vrma + createBeamFx). Sin .vrma queda solo la cara y el rayo
-  proyectarse: { dur: 5.0, ownEase: true, beam: true, camShot: p => band(p, 0.5, 4.35, 0.6), expr: 'blast', exprAt: p => band(p, 0.42, 4.3, 0.12), pose: () => ({}) },
+  proyectarse: { dur: 5.0, ownEase: true, beam: true, camShot: p => band(p, 0.3, 4.55, 0.6), expr: 'blast', exprAt: p => band(p, 0.42, 4.3, 0.12), pose: () => ({}) },
   // Respaldo si no carga six_seven.vrma
   six_seven: {
     dur: 2.67, pose: p => {
@@ -757,13 +758,20 @@ export async function start(container, url, face, getState) {
       const nodes = new Map(bones.map(b => [vrm.humanoid.getNormalizedBoneNode(b)?.name, vrm.humanoid.getNormalizedBoneNode(b)]));
       const tracks = clip.tracks.filter(t => t.name.endsWith('.quaternion') && nodes.has(t.name.split('.')[0]))
         .map(t => ({ node: nodes.get(t.name.split('.')[0]), interp: t.createInterpolant() }));
-      const q = new THREE.Quaternion();
+      // la cadera también se traslada (arrodillarse); solo si el gesto la pide
+      const hipsNode = bones.includes('hips') && vrm.humanoid.getNormalizedBoneNode('hips');
+      const hipsTrack = hipsNode && clip.tracks.find(t => t.name === `${hipsNode.name}.position`);
+      const hipsInterp = hipsTrack?.createInterpolant();
+      const q = new THREE.Quaternion(), v = new THREE.Vector3();
       GESTURES[name] = { ...GESTURES[name], dur: clip.duration, clip: (t, k) => {
-        for (const { node, interp } of tracks) node.quaternion.slerp(q.fromArray(interp.evaluate(Math.min(t, clip.duration))), k);
+        const tt = Math.min(t, clip.duration);
+        for (const { node, interp } of tracks) node.quaternion.slerp(q.fromArray(interp.evaluate(tt)), k);
+        if (hipsInterp) hipsNode.position.lerp(v.fromArray(hipsInterp.evaluate(tt)), k);
       } };
     }).catch(err => console.warn(`No cargó ${file}, sigue el gesto en código:`, err));
   }
   const baseTurn = vrm.scene.rotation.y;
+  const hipsHome = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
 
   const bone = name => vrm.humanoid.getNormalizedBoneNode(name);
   for (const [name, r] of Object.entries(REST)) bone(name)?.rotation.set(...r); // un modelo sin algún dedo no rompe
@@ -808,10 +816,13 @@ export async function start(container, url, face, getState) {
   // Plano de cámara de algunos gestos (proyectarse): se aleja y gira hasta quedar de perfil, y vuelve al encuadre de busto
   const camHome = camera.position.clone(), camTarget = new THREE.Vector3();
   let camShotPrev = 0;
+  const headNow = new THREE.Vector3();
   const camShot = c => {
+    // si se arrodilla, el encuadre baja con la cabeza (drop) para no perderla
+    const drop = Math.max(0, head.y - bone('head').getWorldPosition(headNow).y);
     const th = c * Math.PI / 2, r = 2.4 + c * 4.2;
-    camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.35, Math.cos(th) * r);
-    camera.lookAt(camTarget.set(0, aim.y + c * 0.45, c * 0.35)); // corrido hacia donde va el rayo
+    camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.35 - drop, Math.cos(th) * r);
+    camera.lookAt(camTarget.set(0, aim.y + c * 0.45 - drop, c * 0.35)); // corrido hacia donde va el rayo
   };
   const gaze = new THREE.Object3D(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3();
   gaze.position.copy(camera.position);
@@ -910,6 +921,7 @@ export async function start(container, url, face, getState) {
     const chestRest = [0, 0, k * Math.sin(t * 0.7) * 0.012];
     const neckRest = [k * voice * 0.07, 0, 0];
     bone('hips').rotation.z = k * wob(t, 0.23, 0.37) * 0.018; // cambia el peso de pierna, lento
+    bone('hips').position.copy(hipsHome); // un gesto que la bajó (arrodillarse) no la deja abajo si se corta
     const headRest = bone('head').userData.rest ??= [0, 0, 0];
     const headTo = [
       k * (wob(t, 0.41, 0.67) * 0.025 + (think ? -0.06 : 0)),
@@ -991,8 +1003,8 @@ export async function start(container, url, face, getState) {
     }
     beamFx.update(!!g?.beam && !!rawHead, p, bone('head'), eyePos);
     const cs = g?.camShot ? g.camShot(p) : 0;
-    if (cs || camShotPrev) camShot(cs);
-    camShotPrev = cs;
+    if (g?.camShot || camShotPrev) camShot(cs);
+    camShotPrev = g?.camShot ? 1 : 0;
     renderer.render(scene, camera);
   });
 

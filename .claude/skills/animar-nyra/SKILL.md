@@ -351,8 +351,18 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   y de perfil el error no se notaba.
 - Historial: v1 columna de ancho fijo (parecía salir de la frente) → v2 abanico desde el punto medio → v3 un abanico por iris. Color = verde lima de las puntas del pelo (el usuario lo pidió así, no rosa).
   Brillo de los ojos chico (0.06): más grande tapa toda la cara.
+- **Arrodillarse (primer gesto con piernas)**: `pose_legs` en `proyectarse.py` gira muslo, canilla y pie alrededor del
+  eje X del mundo (`rot_world_x`, en orden de jerarquía) y baja la cadera con `P[HIPS].matrix` + keyframe de `location`.
+  Medidas de NYRA: muslo 35,3 cm, canilla 41,4 cm, cadera a 90,8 cm, tobillo a 10 cm; de rodillas la cabeza baja ~45 cm.
+  - Al pasar de parada a rodillas el pie gira 180° (empeine al piso) y por el medio la punta se mete en el piso (-6 cm).
+    Solución: las rodillas caen primero con los pies en el aire atrás (canilla a 115°) y después caen los pies; al
+    levantarse, al revés. El script imprime `[PISO]` con cada cuadro que queda debajo del piso: tiene que dar "nada".
+  - En vrm.js: `LEGS` (incluye `hips`) en los huesos del clip, el track `hips.position` se aplica con lerp, la cadera
+    vuelve a `hipsHome` en cada cuadro (si el gesto se corta no queda abajo) y los pies están en `REST`.
+  - La grilla de Blender es de busto: las piernas se revisan en el visor (perfil) o en la vista de arriba.
 - Plano de cámara: `camShot: p => band(...)` en el gesto mueve la cámara del visor (y de OBS): se aleja (2,4 → 6,6 m)
   y gira 90° hasta quedar de perfil, con el encuadre corrido hacia donde va el rayo; al terminar vuelve exacto al busto.
+  El encuadre baja con la cabeza (`drop`) para que no se pierda al arrodillarse.
   Los ojos siguen mirando al encuadre de busto (`camHome`), no a la cámara que se mueve.
 - Para la grilla de efectos en el visor: en la copia, `obs.html?manual` congela `performance.now` y `requestAnimationFrame`
   (`__step(ms)` avanza a mano) y `__cam` deja poner cámaras de frente, de perfil y desde abajo en el mismo instante. Las
