@@ -20,7 +20,7 @@ import { v4 as uuidv4 } from "uuid";
 import { DiscordVoice, GREETING } from "./discord-voice.js";
 import { Research } from "./research.js";
 import { FollowUp, JUDGE_SYSTEM } from "./follow-up.js";
-import { IN_GAME_RE, HUD_GUIDE, GAME_PRIMER, matchChamp, MATCH_OVER_RE } from "./wildrift.js";
+import { IN_GAME_RE, HUD_GUIDE, GAME_PRIMER, matchChamp, MATCH_OVER_RE, hideChampGuess, champFromSpeech } from "./wildrift.js";
 import { Orders, Evolution, Wishes, GESTURES, pickGesture, pickCreatorGesture, hasSixSeven, ORDERS_SYSTEM, LEARNER_SYSTEM } from "./memoria.js";
 import { createClientFactory } from "./lib/ai/cli-clients.js";
 import { OpenCodeServerManager } from "./lib/ai/opencode-server.js";
@@ -1708,6 +1708,7 @@ class StreamChatManager {
     const vote = parseVote(text, live.tribunal); // "!a", "voto a", "team b", "voto rojo"...
     if (vote) return live.vote(key, vote.side, vote.arg);
     const streamer = isStreamerAccount(platform, rawUsername);
+    if (streamer) ai.lockChamp(champFromSpeech(text), "lo escribió el streamer");
     if (!streamer) {
       const ignoredUntil = this._ignoredUsers.get(key);
       if (ignoredUntil) {
@@ -2938,7 +2939,7 @@ Si alguien me pregunta si soy una IA, un bot o una persona real: respondo que so
         ? `fijate que junta capturas de los últimos ${span} segundos, una por segundo: la grande de la izquierda es AHORA y las chicas de la derecha son de antes, cada una con su etiqueta (-7 s es hace 7 segundos). Respondé exactamente dos líneas:
 QUÉ PASÓ: si se lee qué campeón usa el jugador, arrancá con "Juega <campeón>."; después, en 1-2 oraciones cortas, qué pasó en ese lapso (jugadas, kills, muertes, objetivos, peleas) y cómo quedó ahora.
 RELATO: lo que dice NYRA como caster de esports en el stream, en español rioplatense, con energía y humor seco, en 1-2 oraciones cortas, relatando la jugada (no describas la pantalla), sin emojis.${this._lastCasterLine ? ` Tu último relato fue «${this._lastCasterLine}»: no repitas esa jugada aunque siga en pantalla; si no pasó nada nuevo, poné RELATO: NADA.` : ""}${game}${champ}${player}${self}${ask}`
-        : `describí en 1-2 oraciones cortas, en español, qué se ve (juego, app o contenido concreto).${game}${player}${self}${ask} Respondé solo la descripción de la captura.`;
+        : `describí en 1-2 oraciones cortas, en español, qué se ve (juego, app o contenido concreto).${game}${champ}${player}${self}${ask} Respondé solo la descripción de la captura.`;
       let response;
       if (this.vision.providerId === "claude-code") {
         response = await this.vision.run(withSelf(imageBase64, `Mirá la captura de pantalla y ${describe}`));
@@ -2964,6 +2965,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
         || desc.length < 8;
       if (isGarbage) { console.log(`👁 Contexto visual: basura, descartado`); return null; }
       this._trackChamp(desc);
+      if (!this._wrChamp) desc = hideChampGuess(desc);
       this._lastScreenContext = this._screenContext;
       this._screenContext = desc;
       this._screenTimestamp = Date.now();
@@ -2997,13 +2999,20 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     return this._screenLog.some(e => Date.now() - e.t < 300000 && IN_GAME_RE.test(e.desc));
   }
 
-  // Fija el campeón del jugador cuando la visión lo nombra dos veces; se suelta al terminar la partida
+  // Fija el campeón del jugador cuando la visión lo nombra 3 veces seguidas; se suelta al terminar la partida
   _trackChamp(desc) {
     if (MATCH_OVER_RE.test(desc)) { this._wrChamp = null; this._wrSeen = {}; return; }
     const c = !this._wrChamp && matchChamp(desc);
     if (!c) return;
-    this._wrSeen = { ...this._wrSeen, [c]: (this._wrSeen?.[c] || 0) + 1 };
-    if (this._wrSeen[c] >= 2) { this._wrChamp = c; console.log(`🎮 Campeón de la partida: ${c}`); }
+    this._wrSeen = { c, n: this._wrSeen?.c === c ? this._wrSeen.n + 1 : 1 };
+    if (this._wrSeen.n >= 3) this.lockChamp(c);
+  }
+
+  // El streamer dice qué juega ("estoy con K'Sante"): manda sobre lo que adivinó la visión
+  lockChamp(c, from = "visión") {
+    if (!c || c === this._wrChamp) return;
+    this._wrChamp = c;
+    console.log(`🎮 Campeón de la partida: ${c} (${from})`);
   }
 
   clearScreenContext() {
@@ -4247,6 +4256,7 @@ async function onDiscordSpeech({ id, name, streamer, text, raw, ms, secs, meta =
     }
     if (calling && !named) { named = true; said = `Nira, ${said}`; }
   }
+  if (streamer) ai.lockChamp(champFromSpeech(said), "lo dijo el streamer");
   const following = !named && await followUp.isReply(who, said, recentTalk()); // le contestan sin nombrarla
   if (following) named = true;
   log({ result: following ? "le contestaron sin nombrarla" : named ? "la nombraron" : "escuchó" });
@@ -5085,6 +5095,7 @@ wss.on("connection", (ws, req) => {
       const said = cleanUntrusted(msg.text, 500);
       if (said.length < 4 && !hasSixSeven(said)) return;
       ai.remember("user", `${STREAMER_NAME} (por voz): «${said}»`);
+      ai.lockChamp(champFromSpeech(said), "lo dijo el streamer");
       if (!WAKE_RE.test(said) && !await followUp.isReply(STREAMER_NAME, said, recentTalk())) return;
       research.notice(said, { streamer: true, voice: true });
       orders.learn(said, recentTalk(), groupPeople());

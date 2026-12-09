@@ -32,3 +32,23 @@ export function matchChamp(desc) {
 }
 // Terminó la partida (o todavía no empezó): se suelta el campeón fijado
 export const MATCH_OVER_RE = /termin[oó]\s+(?:en|con)\s+(?:derrota|victoria)|men[uú] principal|\blobby\b|sala clasificatoria|selecci[oó]n de campe/i;
+
+// Hasta fijar el campeón, la visión adivina por el retrato (con K'Sante decía Darius, Blitzcrank, Graves...): no se lo pasa a NYRA
+export const hideChampGuess = desc => String(desc || "").replace(/^Juega [^.]+\.\s*/i, "").replace(new RegExp(PLAYS_RE.source, "giu"), (m, c) => m.slice(0, m.length - c.length) + "su campeón");
+
+// El streamer dice qué juega ("estoy con K'Sante", "juego Casante"): por voz el nombre puede llegar mal escrito
+const squash = s => String(s).toLowerCase().normalize("NFD").replace(/[^a-z]/g, "");
+const SQUASHED = CHAMPIONS.split(", ").map(c => [squash(c), c]);
+const VOICE_ALIAS = { casante: "K'Sante", kasante: "K'Sante", horn: "Ornn", scarner: "Skarner", blitz: "Blitzcrank", mundo: "Dr. Mundo", nunu: "Nunu y Willump", lee: "Lee Sin" };
+const SAY_RE = /(?:juego|jugando|estoy con|voy con|ando con|agarr[eé]|eleg[ií]|soy)\s+(?:a\s+|el\s+|la\s+|con\s+)?([\p{L}'.]+)(?:\s+([\p{L}'.]+))?/giu;
+const near = (a, b) => { // distancia de edición ≤ 1
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  return [a.slice(i + 1) === b.slice(i + 1), a.slice(i + 1) === b.slice(i), a.slice(i) === b.slice(i + 1)].some(Boolean);
+};
+const findChamp = w => { const s = squash(w); return s.length < 3 ? null : SQUASHED.find(([k]) => k === s)?.[1] || VOICE_ALIAS[s] || (s.length >= 5 ? SQUASHED.find(([k]) => near(k, s))?.[1] : null) || null; };
+export function champFromSpeech(text) {
+  let found = null; // el último que nombra: "no, Darius no, estoy con K'Sante"
+  for (const [, w1, w2] of String(text || "").matchAll(SAY_RE)) found = (w2 && findChamp(`${w1}${w2}`)) || findChamp(w1) || found;
+  return found;
+}
