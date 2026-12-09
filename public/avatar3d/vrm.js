@@ -27,6 +27,7 @@ const CLIPS = {
   mostrar_taza: { file: 'avatar3d/mostrar_taza.vrma', bones: BOTH_ARMS },
   senalar: { file: 'avatar3d/senalar.vrma', bones: BOTH_ARMS },
   shh: { file: 'avatar3d/shh.vrma', bones: BOTH_ARMS }, // silencio de Faker: índice a los labios
+  proyectarse: { file: 'avatar3d/proyectarse.vrma', bones: BOTH_ARMS }, // meme del rayo de los ojos (el rayo lo dibuja createBeamFx)
 };
 
 const EMOTION = { happy: 'happy', sad: 'sad', angry: 'angry', surprised: 'surprised', thinking: 'relaxed' };
@@ -45,6 +46,7 @@ const SPLIT_EXPR = {
   sideeye: { eyes: [['Fcl_EYE_Angry', 0.55], ['Fcl_EYE_Close', 0.14], ['Fcl_BRW_Angry', 0.68]], mouth: [['Fcl_MTH_Down', 0.75], ['Fcl_MTH_Small', 0.30]] },
   sigh: { eyes: [['Fcl_EYE_Close', 0.78], ['Fcl_BRW_Sorrow', 0.45]], mouth: [['Fcl_MTH_Small', 0.25]] },
   shrug: { eyes: [['Fcl_BRW_Surprised', 0.58], ['Fcl_EYE_Natural', 0.3]], mouth: [['Fcl_MTH_Fun', 0.3]] },
+  blast: { eyes: [['Fcl_EYE_Angry', 1], ['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.7], ['Fcl_MTH_A', 0.55]] }, // grito del rayo
   shh: { eyes: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] }, // serena y canchera: cejas firmes, boca cerrada
   verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22], ['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_Fun', 0.45], ['Fcl_MTH_Up', 0.24], ['Fcl_MTH_SkinFung_R', 0.88]] },
 };
@@ -125,6 +127,11 @@ const GESTURES = {
   },
   // Se da vuelta, sale caminando por la derecha, se queda afuera un rato y vuelve
   irse_enojada: { dur: 6.2, expr: 'angry', walk: true, pose: () => ({}) },
+  // ¡Puf! se transforma en la NYRA padoru (imagen chibi 2D), rebota un rato y ¡puf! vuelve (createPadoruFx)
+  padoru: { dur: 9.6, ownEase: true, padoru: true, pose: () => ({}) },
+  // Meme de "proyectarse": se carga, explota con los brazos abiertos y la cabeza atrás y le sale un rayo de los ojos
+  // (proyectarse.vrma + createBeamFx). Sin .vrma queda solo la cara y el rayo
+  proyectarse: { dur: 5.0, ownEase: true, beam: true, camShot: p => band(p, 0.5, 4.35, 0.6), expr: 'blast', exprAt: p => band(p, 0.42, 4.3, 0.12), pose: () => ({}) },
   // Respaldo si no carga six_seven.vrma
   six_seven: {
     dur: 2.67, pose: p => {
@@ -528,6 +535,173 @@ function createSixSevenFx(scene) {
   };
 }
 
+// Rayo de los ojos del meme "proyectarse", verde lima como las puntas del pelo (genérico: sin visor ni arte ajeno)
+const BEAM_ON = [0.47, 4.25]; // segundos: sale con la explosión (f=14) / se corta
+// Centro de cada iris en el marco del hueso crudo de la cabeza (J_Bip_C_Head), medido con un raycast a la malla
+// EyeIris. No sirven los huesos de los ojos: quedan 2,5 cm hacia adentro y 6 cm atrás, y el rayo salía de entre los ojos
+const IRIS_LOCAL = [new THREE.Vector3(0.042, 0.063, 0.08), new THREE.Vector3(-0.042, 0.063, 0.08)];
+function createBeamFx(scene) {
+  const group = new THREE.Group();
+  group.visible = false;
+  scene.add(group);
+  const grad = (w, h, stops, vertical) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const ctx = c.getContext('2d');
+    const g = vertical ? ctx.createLinearGradient(0, 0, w, 0) : ctx.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+    for (const [o, col] of stops) g.addColorStop(o, col);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  // perfil del rayo de lado a lado (centro casi blanco, borde lima) y a lo largo (fuerte en los ojos, se apaga lejos)
+  const beamTex = grad(128, 128, [[0, 'rgba(160,240,60,0)'], [0.25, 'rgba(170,245,70,0.5)'], [0.5, 'rgba(245,255,215,1)'], [0.75, 'rgba(170,245,70,0.5)'], [1, 'rgba(160,240,60,0)']], true);
+  {
+    const ctx = beamTex.image.getContext('2d');
+    const fade = ctx.createLinearGradient(0, 128, 0, 0); // v=0 (ojos) abajo del canvas
+    fade.addColorStop(0, 'rgba(0,0,0,1)'); fade.addColorStop(0.55, 'rgba(0,0,0,0.75)'); fade.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.globalCompositeOperation = 'destination-in'; ctx.fillStyle = fade; ctx.fillRect(0, 0, 128, 128);
+  }
+  const glowTex = grad(128, 128, [[0, 'rgba(230,255,180,0.9)'], [0.3, 'rgba(180,248,80,0.6)'], [1, 'rgba(160,240,60,0)']]);
+  const mat = map => ({ map, transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+  // Abanico como en la referencia: angosto en el ojo (W0) y se abre en V (W1 al final). Uno por ojo: arriba se funden en
+  // una sola V y abajo la base va de ojo a ojo (\____/). Tres planos cruzados para que tenga volumen desde cualquier
+  // lado; el largo va en +Y y se gira hacia donde miran los ojos
+  const LEN = 3, W0 = 0.035, W1 = 2.6;
+  const geo = new THREE.PlaneGeometry(1, LEN, 1, 12).translate(0, LEN / 2, 0);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) pos.setX(i, pos.getX(i) * (W0 + (W1 - W0) * Math.pow(pos.getY(i) / LEN, 0.8)));
+  const beamMat = new THREE.MeshBasicMaterial(mat(beamTex));
+  const beams = [0, 1].map(() => {
+    const b = new THREE.Group();
+    for (const ry of [0, Math.PI / 3, (2 * Math.PI) / 3]) {
+      const m = new THREE.Mesh(geo, beamMat);
+      m.rotation.y = ry;
+      m.renderOrder = 40;
+      b.add(m);
+    }
+    group.add(b);
+    return b;
+  });
+  const glows = [0, 1].map(() => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial(mat(glowTex)));
+    sp.renderOrder = 41;
+    group.add(sp);
+    return sp;
+  });
+  const UPV = new THREE.Vector3(0, 1, 0), hq = new THREE.Quaternion(), fwd = new THREE.Vector3();
+  let fwdLocal = null;
+  // Canción del meme ("California", Los Vaguens): archivo local opcional, en .gitignore. Es el tema entero: arranca
+  // SONG_AMOR - BEAM_ON[0] para que el "amor" caiga justo cuando sale el rayo
+  const SONG_AMOR = 38.44; // primer estribillo; "cariño" termina a los 42,5 s
+  const song = new Audio('avatar3d/proyectarse.mp3');
+  return {
+    update(active, p, head, eyes) {
+      if (active && song.paused && p < 0.3) { song.currentTime = Math.max(0, SONG_AMOR - BEAM_ON[0] - p); song.volume = 0.8; song.play().catch(() => {}); }
+      if (!active && !song.paused) song.pause();
+      if (active && p > BEAM_ON[1]) song.volume = 0.8 * Math.max(0, Math.min(1, (5.0 - p) / 0.75));
+      group.visible = !!active && p > BEAM_ON[0] - 0.05 && p < BEAM_ON[1] + 0.3;
+      if (!head) return;
+      head.getWorldQuaternion(hq);
+      if (!fwdLocal) fwdLocal = new THREE.Vector3(0, 0, 1).applyQuaternion(hq.clone().invert()); // en reposo mira a cámara (+Z)
+      if (!group.visible) return;
+      const k = Math.min(1, (p - BEAM_ON[0] + 0.05) / 0.12) * Math.max(0, Math.min(1, (BEAM_ON[1] + 0.3 - p) / 0.3));
+      const flick = 0.85 + 0.15 * Math.sin(p * 47) * Math.sin(p * 23);
+      fwd.copy(fwdLocal).applyQuaternion(hq).normalize();
+      eyes.forEach((e, i) => {
+        glows[i].position.copy(e);
+        glows[i].scale.setScalar(0.06 * k * flick);
+        beams[i].position.copy(glows[i].position);
+        beams[i].quaternion.setFromUnitVectors(UPV, fwd);
+        beams[i].scale.set(k * flick, 0.4 + 0.6 * k, k * flick); // al salir crece de golpe
+      });
+      beamMat.opacity = 0.6 * k; // los dos se suman donde se cruzan
+    },
+  };
+}
+
+// Transformación padoru: dos nubes de humo tapan el cambio modelo 3D ↔ imagen chibi (avatar3d/padoru.webp)
+const PADORU_SWAP = [0.28, 9.0]; // segundos: se esconde el modelo / vuelve (como en el video: ~8,9 s de padoru)
+function createPadoruFx(scene) {
+  const group = new THREE.Group();
+  group.visible = false;
+  scene.add(group);
+  const canvasTex = (w, h, draw) => {
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    draw(c.getContext('2d'), w, h);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  };
+  const sprite = (map, order) => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, depthTest: false }));
+    sp.renderOrder = order;
+    group.add(sp);
+    return sp;
+  };
+  const chibiTex = new THREE.TextureLoader().load('avatar3d/padoru.webp');
+  chibiTex.colorSpace = THREE.SRGBColorSpace;
+  const chibi = sprite(chibiTex, 20);
+  const title = sprite(canvasTex(1024, 160, (ctx, w, h) => {
+    ctx.font = '900 92px "Arial Black", "Segoe UI", sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+    ctx.lineWidth = 22; ctx.strokeStyle = '#ffffff'; ctx.strokeText('♪ PADORU PADORU ♪', w / 2, h / 2);
+    ctx.fillStyle = '#e8102a'; ctx.fillText('♪ PADORU PADORU ♪', w / 2, h / 2);
+  }), 21);
+  const smokeTex = canvasTex(256, 256, (ctx, w) => {
+    const g = ctx.createRadialGradient(w / 2, w / 2, 10, w / 2, w / 2, w / 2 - 4);
+    g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.55, 'rgba(242,242,250,0.95)'); g.addColorStop(1, 'rgba(235,235,245,0)');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, w);
+  });
+  // nubes fijas (semilla propia): crecen, tapan y se disipan abriéndose, como puf.py de los videos
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const blobs = Array.from({ length: 22 }, () => ({ sp: sprite(smokeTex, 30), x: rnd() * 2 - 1, y: rnd() * 1.6 - 0.8, r: 0.35 + rnd() * 0.35, rot: rnd() * 6 }));
+  const PUFF = 0.6;
+  // Canción del meme: archivo local fuera de git (public/avatar3d/padoru.mp3); si no está, el gesto sigue mudo
+  const song = new Audio('avatar3d/padoru.mp3');
+  song.volume = 0.8;
+  return {
+    update(active, p, model, center) {
+      group.visible = !!active;
+      const singing = active && p > PADORU_SWAP[0] && p < PADORU_SWAP[1] + 0.2;
+      if (singing && song.paused && p < PADORU_SWAP[0] + 0.3) { song.currentTime = 0; song.play().catch(() => {}); }
+      if (!singing && !song.paused) song.pause();
+      if (singing) song.volume = 0.8 * Math.max(0, Math.min(1, (PADORU_SWAP[1] + 0.2 - p) / 0.6)); // se apaga con el segundo puf
+      model.visible = !(active && p > PADORU_SWAP[0] && p < PADORU_SWAP[1]);
+      if (!active) return;
+      // nube: 0-42 % crece y tapa, después se abre y desaparece
+      const puffAt = PADORU_SWAP.map(s => s - PUFF * 0.45).map(t0 => (p - t0) / PUFF).find(q => q >= 0 && q <= 1);
+      for (const b of blobs) {
+        b.sp.visible = puffAt !== undefined;
+        if (!b.sp.visible) continue;
+        const grow = Math.min(1, puffAt / 0.42) ** 0.6, spread = 1 + Math.max(0, puffAt - 0.42) * 1.6;
+        const a = puffAt < 0.45 ? 1 : Math.max(0, 1 - (puffAt - 0.45) / 0.55);
+        const r = b.r * 0.40 * grow;
+        b.sp.position.set(center.x + b.x * 0.18 * grow * spread, center.y + 0.04 + b.y * 0.34 * grow * spread, center.z + 0.25); // tapa de la cabeza a la cintura
+        b.sp.scale.set(r * 2, r * 2, 1);
+        b.sp.material.opacity = a;
+        b.sp.material.rotation = b.rot;
+      }
+      // chibi: aparece con rebote de escala y salta al ritmo (dos saltos por segundo), meneándose
+      const on = p > PADORU_SWAP[0] && p < PADORU_SWAP[1];
+      chibi.visible = title.visible = on;
+      if (!on) return;
+      const k = p - PADORU_SWAP[0];
+      const pop = Math.min(1, k / 0.25), s = (1 - (1 - pop) ** 3) * (1 + 0.15 * Math.sin(pop * Math.PI));
+      const hop = Math.abs(Math.sin(k * Math.PI * 2));
+      const H = 0.53 * s, W = H * 1122 / 1402;
+      chibi.scale.set(W * (1 + (1 - hop) * 0.04), H * (1 - (1 - hop) * 0.04), 1);
+      chibi.position.set(center.x + Math.sin(k * 2.4) * 0.03, center.y + 0.04 + hop * 0.035, center.z + 0.15);
+      chibi.material.rotation = Math.sin(k * Math.PI * 2) * 0.06;
+      title.scale.set(0.46 * s, 0.072 * s, 1);
+      title.position.set(center.x, center.y + 0.37 + Math.sin(k * Math.PI * 4) * 0.006, center.z + 0.2);
+    },
+  };
+}
+
 export async function start(container, url, face, getState) {
   const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
   renderer.setPixelRatio(window.devicePixelRatio);
@@ -619,6 +793,11 @@ export async function start(container, url, face, getState) {
   const handF = [raw('rightHand'), raw('rightIndexProximal'), raw('rightLittleProximal')].filter(Boolean);
   const leftHandBone = raw('leftHand');
   const sixSevenFx = createSixSevenFx(scene);
+  const padoruFx = createPadoruFx(scene);
+  const beamFx = createBeamFx(scene);
+  const rawHead = raw('head');
+  const eyePos = [new THREE.Vector3(), new THREE.Vector3()];
+  const padoruCenter = new THREE.Vector3();
   // Encuadre de busto, como el sprite 2D
   vrm.update(0);
   const head = new THREE.Vector3();
@@ -626,6 +805,14 @@ export async function start(container, url, face, getState) {
   const aim = new THREE.Vector3(0, head.y - 0.18, 0);
   camera.position.set(0, aim.y + 0.03, 2.4);
   camera.lookAt(aim);
+  // Plano de cámara de algunos gestos (proyectarse): se aleja y gira hasta quedar de perfil, y vuelve al encuadre de busto
+  const camHome = camera.position.clone(), camTarget = new THREE.Vector3();
+  let camShotPrev = 0;
+  const camShot = c => {
+    const th = c * Math.PI / 2, r = 2.4 + c * 4.2;
+    camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.35, Math.cos(th) * r);
+    camera.lookAt(camTarget.set(0, aim.y + c * 0.45, c * 0.35)); // corrido hacia donde va el rayo
+  };
   const gaze = new THREE.Object3D(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3();
   gaze.position.copy(camera.position);
   scene.add(gaze);
@@ -697,7 +884,7 @@ export async function start(container, url, face, getState) {
     }
     if (t > nextBlink) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; }
     // la cara feliz completa (fallback sin happyEyes), el guiño, el smirk/verdict asimétrico, el suspiro y mirar de reojo controlan ojos: no parpadear encima
-    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.smirkEyes < 0.1 && target.verdictEyes < 0.1 && target.sighEyes < 0.1 && target.sideeyeEyes < 0.1 ? 1 : 0;
+    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.smirkEyes < 0.1 && target.verdictEyes < 0.1 && target.sighEyes < 0.1 && target.sideeyeEyes < 0.1 && target.blastEyes < 0.1 ? 1 : 0;
     for (const s of SHAPES) {
       const speed = s === 'blink' ? 40 : (s.length === 2 || s.endsWith('Mouth') || s === 'winkEyes') ? 25 : 8; // boca y guiño rápidos; emociones suaves
       weights[s] += (target[s] - weights[s]) * Math.min(1, dt * speed);
@@ -738,7 +925,7 @@ export async function start(container, url, face, getState) {
       if (away && Math.random() < 0.4 && t > blinkUntil + 0.5) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; } // se parpadea al mover los ojos
     }
     const gOff = g?.gazeAt?.(fxP);
-    gazeTo.copy(camera.position).add(gOff ? new THREE.Vector3(...gOff) : glance);
+    gazeTo.copy(camHome).add(gOff ? new THREE.Vector3(...gOff) : glance);
     gaze.position.lerp(gazeTo, Math.min(1, dt * 18)); // los ojos saltan rápido
     const eyeBoost = g?.eyeBoost ? g.eyeBoost(fxP) : 0;
     if (lookApplier?.rangeMapHorizontalInner && lookApplier?.rangeMapHorizontalOuter) {
@@ -796,6 +983,16 @@ export async function start(container, url, face, getState) {
       cup.position.copy(gripPos.divideScalar(pinch.length)).sub(HANDLE.clone().applyQuaternion(cupQ));
     }
     sixSevenFx.update(!!g?.numbers, g?.fxT ? g.fxT(p) : p, g?.fxDur || g?.dur || 2.67, bone('head'), handF[0], leftHandBone);
+    if (g?.padoru) bone('upperChest').getWorldPosition(padoruCenter);
+    padoruFx.update(!!g?.padoru, p, vrm.scene, padoruCenter);
+    if (g?.beam && rawHead) {
+      rawHead.updateWorldMatrix(true, false);
+      IRIS_LOCAL.forEach((v, i) => eyePos[i].copy(v).applyMatrix4(rawHead.matrixWorld));
+    }
+    beamFx.update(!!g?.beam && !!rawHead, p, bone('head'), eyePos);
+    const cs = g?.camShot ? g.camShot(p) : 0;
+    if (cs || camShotPrev) camShot(cs);
+    camShotPrev = cs;
     renderer.render(scene, camera);
   });
 

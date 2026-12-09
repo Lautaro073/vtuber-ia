@@ -324,3 +324,41 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
     durante el sostén la distancia del dedo a ese punto: varió 0,2 mm, la capa automática (respiración, mirada) no despega el dedo.
   - El respaldo en código (`GESTURES.shh`) se calibró midiendo `J_Bip_R_Index3` en el visor hasta que quedó en los labios
     (`rightUpperArm [-0.18, 0.62, 1.18]`, `rightLowerArm [0, 2.6, 0]`); el primer intento copiado de `pensativa` lo dejaba 18 cm adelante.
+- **`padoru` en el visor (dic 2026)**, sin Blender: `createPadoruFx` en `vrm.js` esconde `vrm.scene` (`visible = false`) entre
+  dos nubes de humo y muestra la imagen chibi `avatar3d/padoru.webp` como `THREE.Sprite` que rebota, con el título
+  "♪ PADORU PADORU ♪" en un `CanvasTexture`. La nube copia el ritmo de `puf.py` de los videos (0–42 % crece y tapa, después
+  se abre y se va) con 22 sprites de gradiente blanco, `depthTest: false` y `renderOrder` encima del chibi. Lo que hubo que
+  corregir mirando capturas: centrada en el pecho dejaba ver desaparecer la cara; tiene que ir de la cabeza a la cintura
+  (`center.y + 0.04`, ±0.34 m). El chibi a 0,62 m de alto se cortaba abajo en el encuadre de busto: 0,53 m.
+  Con canción (`avatar3d/padoru.mp3`, en `.gitignore` por derechos): `new Audio()` que arranca al aparecer el chibi y se
+  apaga con el segundo puf; dura 9,6 s para cubrir los ~8,9 s de padoru del video. En la pestaña de fondo los timers se
+  frenan y el audio "no sonaba": medir `currentTime` con la pestaña al frente (`tabs_select`).
+  Para capturar efectos que dependen del tiempo, sin cuadro congelable: `POST /api/gesture` y screenshots con `wait` en
+  el mismo `browser_batch`.
+
+### proyectarse (meme del rayo de los ojos, "Amor es tan corto el cariño", parodia de "California" de Los Vaguens)
+- Referencia: de rodillas, pecho afuera, brazos abiertos ~40° hacia abajo con manos crispadas, cabeza atrás, rayo enorme de
+  los ojos hacia arriba. NYRA lo hace parada y con su ropa; nada de visor ni traje (son de Marvel).
+- Fases en `proyectarse.py`: carga (puños adelante, hombros arriba, cabeza abajo) → explota en f=14 → sostén con temblor
+  alternado cada 6 cuadros → se desinfla. El salto de 130 mm/cuadro en f=14 es a propósito (explosión).
+- La cabeza atrás tiene que ser marcada (`head_pitch_fwd=-0.52`, `pitch_fwd=-0.12`): con -0.34 casi no se notaba en la grilla.
+- El rayo es `createBeamFx` en vrm.js: un abanico por ojo (3,5 cm en el iris → 2,6 m al final, tres planos cruzados con
+  blending aditivo) en la dirección de la cara. Los dos se funden arriba en una V y abajo la base va de ojo a ojo
+  (\____/), como pidió el usuario.
+- **No usar los huesos de los ojos como origen**: en NYRA `J_Adj_*_FaceEye` quedan 2,5 cm hacia adentro y 6 cm atrás del
+  iris, y el rayo "salía de entre los ojos". El centro del iris (`IRIS_LOCAL`, en el marco de `J_Bip_C_Head`) lo medí con
+  un raycast desde la cámara a la malla `EyeIris`. Revisar SIEMPRE de cerca a la cara (cámara a ~1 m): en el plano de busto
+  y de perfil el error no se notaba.
+- Historial: v1 columna de ancho fijo (parecía salir de la frente) → v2 abanico desde el punto medio → v3 un abanico por iris. Color = verde lima de las puntas del pelo (el usuario lo pidió así, no rosa).
+  Brillo de los ojos chico (0.06): más grande tapa toda la cara.
+- Plano de cámara: `camShot: p => band(...)` en el gesto mueve la cámara del visor (y de OBS): se aleja (2,4 → 6,6 m)
+  y gira 90° hasta quedar de perfil, con el encuadre corrido hacia donde va el rayo; al terminar vuelve exacto al busto.
+  Los ojos siguen mirando al encuadre de busto (`camHome`), no a la cámara que se mueve.
+- Para la grilla de efectos en el visor: en la copia, `obs.html?manual` congela `performance.now` y `requestAnimationFrame`
+  (`__step(ms)` avanza a mano) y `__cam` deja poner cámaras de frente, de perfil y desde abajo en el mismo instante. Las
+  capturas quedan como archivos en `tool-results/` y se arman en una grilla junto a los cuadros de la referencia.
+- La canción (`avatar3d/proyectarse.mp3`, tema entero, local y en `.gitignore`) no se recorta: `SONG_AMOR = 38.44` la
+  hace arrancar para que el "Amor" caiga cuando sale el rayo. El segundo lo saqué transcribiendo con el Whisper del
+  proyecto (`.whisper/venv/Scripts/python.exe`, modelo small en CPU, `word_timestamps=True`). La frase dura hasta
+  "cariño" (42,5 s): por eso el gesto dura 5 s y el rayo aguanta hasta los 4,25 s.
+

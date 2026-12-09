@@ -1,0 +1,150 @@
+"""Animación "proyectarse" (meme del rayo de los ojos, "AMOOOR ES TAN CORTO EL CARIÑOOO") para NYRA -> proyectarse.vrma.
+
+Referencia estudiada: Tenor "Proyectada" (proyectada-gif-8397609399832584876) y "Releasing Power"
+(releasing-power-...-5596958111840034330): de rodillas, pecho afuera, brazos tirados hacia abajo y afuera (~40°) con los
+codos apenas doblados y las manos crispadas, cabeza echada atrás y un rayo enorme de los ojos hacia arriba.
+NYRA lo hace con su look; el rayo (genérico, sin visor) lo dibuja vrm.js.
+
+Fases: carga (se encoge, puños, cabeza abajo) -> explosión (f=14) -> sostén temblando hasta f=127 -> se desinfla -> reposo.
+Duración: 150 cuadros @ 30fps = 5.00s (el rayo cubre "Amor, es tan corto el cariño": 38,4-42,5 s del tema).
+
+Uso:
+  blender --background --python scripts/blender/proyectarse.py -- \
+    public/avatar3d/NYRA.vrm public/avatar3d/proyectarse.vrma [carpeta_renders]
+"""
+import os
+import sys
+
+import bpy
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cloth_collision import ClothCollider, audit_clip_detailed, fix_interpolated_frames, measure_continuity, resolve_both_arms
+import senalar as S
+from senalar import apply_rest, pose_body, pose_arm, ALL_ANIMATED, BODY_HEAD
+
+FPS = 30
+FRAME_END = 150
+
+
+def mirror(spec):
+    """Mismo brazo del otro lado (x -> -x en posiciones y palma)."""
+    out = dict(spec)
+    for k in ("elbow", "wrist", "palm_dir", "hand_dir"):
+        if k in out:
+            x, y, z = out[k]
+            out[k] = (-x, y, z)
+    return out
+
+
+# brazo derecho (x < 0); el izquierdo es el espejo
+CHARGE = dict(follow=0.5, clav_lift=0.14, clav_fwd=0.0, elbow=(-0.175, -0.050, 1.085), wrist=(-0.120, -0.150, 0.985),
+              palm_dir=(0.6, 0.6, 0.5), world_palm=True, finger_curl=1.15, thumb_curl=0.5, thumb_open=0.0)
+BLAST = dict(follow=0.5, clav_lift=-0.02, clav_fwd=0.0, elbow=(-0.215, 0.000, 1.095), wrist=(-0.280, -0.060, 0.975),
+             palm_dir=(0.35, 0.90, -0.25), world_palm=True, hand_dir=(-0.45, -0.25, -0.86),
+             finger_curl=0.62, thumb_curl=0.35, thumb_open=0.1)  # manos crispadas, abiertas a medias
+
+
+def blast_body(k=1.0, shake=0.0):
+    """Pecho afuera, cabeza atrás. `shake` en [-1, 1] alterna un temblor chico de esfuerzo."""
+    return dict(lean_left=0.012 * shake, pitch_fwd=-0.12 * k, yaw_left=0.015 * shake,
+                head_tilt_left=0.03 * shake, head_pitch_fwd=-0.52 * k, head_yaw_left=0.02 * shake)
+
+
+def build_specs():
+    specs = [
+        (0, dict(exact_rest=True)),
+        # 7: carga: se encoge, puños, cabeza abajo y hombros arriba
+        (7, dict(lean_left=0.0, pitch_fwd=0.07, head_pitch_fwd=0.22, R=CHARGE, L=mirror(CHARGE))),
+        # 11: aguanta la carga un toque más apretada
+        (11, dict(pitch_fwd=0.085, head_pitch_fwd=0.26, R=dict(CHARGE, clav_lift=0.17), L=mirror(dict(CHARGE, clav_lift=0.17)))),
+        # 15: ¡explota! se pasa un poco
+        (15, dict(blast_body(1.12), R=BLAST, L=mirror(BLAST))),
+        (19, dict(blast_body(1.0), R=BLAST, L=mirror(BLAST))),
+    ]
+    # sostén temblando (cada 6 cuadros alterna)
+    for i, f in enumerate(range(25, 128, 6)):
+        sh = 1.0 if i % 2 == 0 else -1.0
+        specs.append((f, dict(blast_body(1.0, sh), R=BLAST, L=mirror(BLAST))))
+    specs += [
+        # 106: se desinfla: cabeza cae, brazos sueltos
+        (138, dict(pitch_fwd=0.03, head_pitch_fwd=0.10,
+                   R=dict(follow=0.5, elbow=(-0.205, 0.010, 1.075), wrist=(-0.215, -0.050, 0.885), palm_dir=(0.9, 0.3, 0.0), finger_curl=0.3),
+                   L=mirror(dict(follow=0.5, elbow=(-0.205, 0.010, 1.075), wrist=(-0.215, -0.050, 0.885), palm_dir=(0.9, 0.3, 0.0), finger_curl=0.3)))),
+        (FRAME_END, dict(exact_rest=True)),
+    ]
+    return specs
+
+
+def insert_all_keys(arm, collider):
+    apply_rest(arm)
+    P = arm.pose.bones
+    rest_uchest = P["J_Bip_C_UpperChest"].matrix.copy()
+    per_bone = {b: [] for b in ALL_ANIMATED}
+    for frame, spec in build_specs():
+        apply_rest(arm)
+        if not spec.get("exact_rest"):
+            pose_body(arm, **{k: spec.get(k, 0.0) for k in ("lean_left", "pitch_fwd", "yaw_left", "head_tilt_left", "head_pitch_fwd", "head_yaw_left")})
+            delta = P["J_Bip_C_UpperChest"].matrix.copy() @ rest_uchest.inverted()
+            base = collider.capture_arm_quats(("R", "L"))
+            jobs = [dict(side=s, delta=delta, spec=spec[s], margin=0.0025, allow_uncurl=False, init_quats=base[s], solver_stride=2)
+                    for s in ("R", "L")]
+            resolve_both_arms(collider, arm, pose_arm, jobs, passes=2)
+        rw, lw, hd = (S.world_pos(arm, P[n]) for n in ("J_Bip_R_Hand", "J_Bip_L_Hand", "J_Bip_C_Head"))
+        print(f"[PROY f={frame:3d}] R=({rw.x:+.3f},{rw.y:+.3f},{rw.z:+.3f}) L=({lw.x:+.3f},{lw.y:+.3f},{lw.z:+.3f}) head=({hd.x:+.3f},{hd.y:+.3f},{hd.z:+.3f})", flush=True)
+        for b in ALL_ANIMATED:
+            f = frame if frame in (0, FRAME_END) or b not in BODY_HEAD else min(FRAME_END - 1, frame + 1)
+            per_bone[b].append((f, P[b].rotation_quaternion.copy()))
+    for b, items in per_bone.items():
+        pb, prev = P[b], None
+        for f, q in sorted(items, key=lambda x: x[0]):
+            if prev is not None and q.dot(prev) < 0.0:
+                q = -q
+            prev = q
+            pb.rotation_quaternion = q
+            pb.keyframe_insert("rotation_quaternion", frame=f)
+
+
+def main():
+    argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    vrm_in = argv[0] if len(argv) > 0 else "public/avatar3d/NYRA.vrm"
+    vrma_out = argv[1] if len(argv) > 1 else "public/avatar3d/proyectarse.vrma"
+    render_dir = argv[2] if len(argv) > 2 else None
+
+    S.clear_scene()
+    bpy.ops.import_scene.vrm(filepath=vrm_in)
+    arm = next(o for o in bpy.data.objects if o.type == "ARMATURE")
+    bpy.context.view_layer.objects.active = arm
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    scene.frame_start, scene.frame_end = 0, FRAME_END
+
+    collider = ClothCollider(arm)
+    bpy.ops.object.mode_set(mode="POSE")
+    insert_all_keys(arm, collider)
+    fixed = fix_interpolated_frames(collider, arm, range(1, FRAME_END), margin=0.0020, uncurl_sides=())
+    print(f"[CLOTH_FIX] {fixed}", flush=True)
+    aud = audit_clip_detailed(collider, arm, range(0, FRAME_END + 1), margin=0.0, stride=1)
+    for fr, side, items in aud["penetration_report"]:
+        print(f"[PEN f={fr:03d} {side}]", ", ".join(f"{k}={v*1000:.1f}mm" for v, k in items), flush=True)
+    cont = measure_continuity(arm, range(0, FRAME_END + 1))
+    print("[CONT]", sorted(((round(v["max_mm"], 1), k, v["at_frame"]) for k, v in cont.items()), reverse=True)[:4], flush=True)
+    bpy.ops.object.mode_set(mode="OBJECT")
+
+    os.makedirs(os.path.dirname(os.path.abspath(vrma_out)), exist_ok=True)
+    bpy.ops.export_scene.vrma(filepath=vrma_out, armature_object_name=arm.name)
+    print(f"Exportado VRMA: {vrma_out} ({FRAME_END} cuadros = {FRAME_END / FPS:.2f}s)")
+
+    if render_dir:
+        cams = S.setup_render(scene)
+        os.makedirs(render_dir, exist_ok=True)
+        for f in (0, 7, 11, 15, 19, 37, 121, 138):
+            scene.frame_set(f)
+            S.refresh()
+            for v in ("frente", "perfil", "arriba"):
+                scene.camera = cams[v]
+                scene.render.filepath = os.path.join(render_dir, f"{f:03d}_{v}.png")
+                bpy.ops.render.render(write_still=True)
+
+
+if __name__ == "__main__":
+    main()

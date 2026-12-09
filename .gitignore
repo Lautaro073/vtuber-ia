@@ -103,3 +103,7 @@ voices/
 public/Alertas/custom-*
 nyra_arena.json
 overlay_settings.json
+
+# Canciones de memes (con derechos): solo locales, las usan los gestos padoru y proyectarse del visor 3D
+public/avatar3d/padoru.mp3
+public/avatar3d/proyectarse.mp3

@@ -161,6 +161,8 @@ export function hasSixSeven(raw) {
 export const GESTURES = {
   despedir: /despid|despedi|chau|adios|nos vemos/, // antes que irse_enojada: "despedirse" contiene "irse"
   cruzar_brazos: /cruz(?:ar(?:se)?|ando|o|a|ate)?\s+(?:de\s+|los\s+)?brazos|brazos\s+cruzados/, // antes que irse_enojada/saludar: "se cruza de brazos enojada"
+  padoru: /padoru|papa\s+noel/, // antes que festejar/saludar
+  proyectarse: /proyect|ciclope|cyclops|rayo\s+(?:de\s+(?:los\s+)?|laser\s+)?ojos|laser\s+(?:de\s+(?:los\s+)?)?ojos/,
   shh: /\bsh+\b|\bshush\b|silencio|faker|dedo\s+(?:en|sobre)\s+(?:los\s+|la\s+)?(?:labios?|boca)/, // antes que pensativa/senalar: "shh con el dedo índice"
   pensativa: /menton|barbilla|pensativ/, // antes que irse_enojada/saludar: "pensativa enojada", "apoyar mentón en mano"
   suspirar: /suspir/,
@@ -251,6 +253,16 @@ const CREATOR_GESTURE_RULES = [
     "tomar_te",
     /\btoma(?:te)?\s+(?:un\s+|tu\s+)?te\b|\btomar[\s-]?te\b|\bhace\s+(?:el\s+gesto\s+de\s+)?tomar\s+te\b/,
     /\bno\s+(?:tomes|hagas)\b|\b(?:deja|para)\s+de\s+tomar\b/,
+  ],
+  [
+    "proyectarse",
+    /\b(?:proyecta(?:te|rte)?|me\s+proyecto|ciclope|cyclops)\b|\brayo\s+(?:de\s+(?:los\s+)?|laser\s+)?ojos\b/,
+    /\bno\s+(?:hagas|te\s+proyectes)\b|\b(?:deja|para)\s+de\s+(?:hacer|proyectar)/,
+  ],
+  [
+    "padoru",
+    /\bpadoru\b|\b(?:transforma(?:te)?|converti(?:te)?|vestite)\s+(?:en\s+|de\s+)?(?:padoru|papa\s+noel)\b/,
+    /\bno\s+(?:hagas|te\s+transformes|te\s+conviertas)\b|\b(?:deja|para)\s+de\s+hacer\b/,
   ],
   [
     "shh",
