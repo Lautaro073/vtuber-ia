@@ -302,3 +302,25 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   - El estado sale de `#avatar.className`: forzar `'avatar thinking'` con un `setInterval` para revisar la pose de pensar.
   - Para mirar de costado mover `__cam` (el bucle pisa `vrm.scene.rotation.y` en cada cuadro) y devolverla al final.
   - Al copiar un `vrm.js` nuevo a la copia de prueba se pierden los ganchos (`__scene`, `__cam`…): volver a aplicarlos.
+- **`shh` (silencio de Faker) en Blender + visor (dic 2026)** (`shh.vrma`, `scripts/blender/shh.py`, reusa funciones de `senalar.py`):
+  - **Contacto dedo-labio con buscador + medición, no a ojo**: `ik_elbow` (codo por 2 huesos con polo) + bucle que mueve la
+    muñeca hasta que un punto de la falange distal llega al labio, y otro bucle que corre el objetivo adelante/atrás hasta
+    que la piel del índice queda a `−0,5 mm` de `Face_00_SKIN` (`collider._signed_zone_distance(..., "FACE")` sobre
+    `finger_verts["R"]["Index"]`). Apuntando el eje del hueso a "labio + radio del dedo" quedaba 8 mm adentro.
+  - **Medidas de la cara** (Blender, reposo, `x=0`): labio `z 1.383, y −0.073`; base de nariz `z ~1.40`, punta `z 1.408,
+    y −0.089`; mentón `z ~1.354, y −0.055`. La boca es textura plana: el dedo apoyado la tapa entera.
+  - **Índice vertical = puño adentro del cuello**: con el índice 100 % vertical, el puño cae en el cuello del buzo y entre
+    los **auriculares** (`Accessories`, no los cubre `cloth_collision.py`: medir aparte con un BVH). Inclinar el índice
+    ~22° hacia atrás (`index_aim (0.16, 0.36, 0.92)`) deja el puño ~5 cm delante del mentón; de frente se sigue viendo vertical.
+  - **Transiciones de mano que se dan vuelta**: de la cadera (dedos abajo) al mentón (índice arriba) en 5 cuadros la mano
+    giraba 180° de golpe. Paso intermedio con la mano apuntando adelante frente a la panza, y al bajar soltar el índice
+    (`finger_curl`, sin `point_strength`) o parece que señala a cámara.
+  - **Visor con el panel oculto**: `setAnimationLoop` usa `requestAnimationFrame` y en el navegador del panel oculto **no
+    corre nada** (las posiciones no cambian). En la copia, inyectar en `obs.html` antes del `importmap`:
+    `if (location.search.includes('raf=timer')) window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 33);`
+    y abrir `/obs?3d&raf=timer`. `nyra3d` es local del módulo de `obs.html`: disparar con
+    `POST /api/gesture {name}` y `x-panel-key: prueba-local-3d`; congelar con `__G.<gesto> = { ...orig, dur: 999, clip: (t,k) => orig.clip(T,1) }`.
+  - **Contacto en el visor**: guardar el labio en espacio local de `J_Bip_C_Head` en reposo (`head.worldToLocal`) y medir
+    durante el sostén la distancia del dedo a ese punto: varió 0,2 mm, la capa automática (respiración, mirada) no despega el dedo.
+  - El respaldo en código (`GESTURES.shh`) se calibró midiendo `J_Bip_R_Index3` en el visor hasta que quedó en los labios
+    (`rightUpperArm [-0.18, 0.62, 1.18]`, `rightLowerArm [0, 2.6, 0]`); el primer intento copiado de `pensativa` lo dejaba 18 cm adelante.

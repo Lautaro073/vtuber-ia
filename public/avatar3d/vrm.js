@@ -26,6 +26,7 @@ const CLIPS = {
   scuba_dance: { file: 'avatar3d/scuba_dance.vrma', bones: BOTH_ARMS },
   mostrar_taza: { file: 'avatar3d/mostrar_taza.vrma', bones: BOTH_ARMS },
   senalar: { file: 'avatar3d/senalar.vrma', bones: BOTH_ARMS },
+  shh: { file: 'avatar3d/shh.vrma', bones: BOTH_ARMS }, // silencio de Faker: índice a los labios
 };
 
 const EMOTION = { happy: 'happy', sad: 'sad', angry: 'angry', surprised: 'surprised', thinking: 'relaxed' };
@@ -44,6 +45,7 @@ const SPLIT_EXPR = {
   sideeye: { eyes: [['Fcl_EYE_Angry', 0.55], ['Fcl_EYE_Close', 0.14], ['Fcl_BRW_Angry', 0.68]], mouth: [['Fcl_MTH_Down', 0.75], ['Fcl_MTH_Small', 0.30]] },
   sigh: { eyes: [['Fcl_EYE_Close', 0.78], ['Fcl_BRW_Sorrow', 0.45]], mouth: [['Fcl_MTH_Small', 0.25]] },
   shrug: { eyes: [['Fcl_BRW_Surprised', 0.58], ['Fcl_EYE_Natural', 0.3]], mouth: [['Fcl_MTH_Fun', 0.3]] },
+  shh: { eyes: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] }, // serena y canchera: cejas firmes, boca cerrada
   verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22], ['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_Fun', 0.45], ['Fcl_MTH_Up', 0.24], ['Fcl_MTH_SkinFung_R', 0.88]] },
 };
 const EMO_EYES = Object.keys(SPLIT_EXPR).map(k => `${k}Eyes`);
@@ -322,6 +324,23 @@ GESTURES.senalar = {
       rightHand: mix(rest('rightHand'), [-0.06, 0.18, -0.08], k),
       head: mix(rest('head'), [0.05, -0.08, -0.16], k),
       ...Object.fromEntries(Object.entries(pointFingers).map(([b, v]) => [b, mix(rest(b), v, k)])),
+    };
+  },
+};
+// Respaldo si no carga shh.vrma: mano derecha al mentón con el índice recto hacia arriba, sobre los labios
+GESTURES.shh = {
+  dur: 2.6, ownEase: true, expr: 'shh',
+  exprAt: p => band(p, 0.30, 1.75, 0.25),
+  gazeAt: () => [0, 0.02, 0],
+  pose: (p, rest) => {
+    const k = band(p, 0.12, 1.75, 0.32);
+    const fingers = { ...hand('right', 1.42, 0.52, ['Middle', 'Ring', 'Little']), ...hand('right', 0.0, 0.52, ['Index']) };
+    return {
+      rightUpperArm: mix(rest('rightUpperArm'), [-0.18, 0.62, 1.18], k), // medido en el visor: índice en los labios
+      rightLowerArm: mix(rest('rightLowerArm'), [0.0, 2.6, 0.0], k),
+      rightHand: mix(rest('rightHand'), [0.0, -0.2, 0.0], k),
+      head: mix(rest('head'), [0.07, 0.0, -0.03], k),
+      ...Object.fromEntries(Object.entries(fingers).map(([b, v]) => [b, mix(rest(b), v, k)])),
     };
   },
 };
