@@ -8,6 +8,7 @@ import { tmpdir } from "os";
 const pos = d => ({ distanceTo: () => d });
 const fakeBot = ({ logs = false, animal = null, hostile = null, health = 20 } = {}) => ({
   health,
+  nyraMemory: { house: { done: true } }, // con casa terminada, "casa" no aparece como opción
   registry: { blocksByName: { oak_log: { id: 1, name: "oak_log" }, stone: { id: 2, name: "stone" } } },
   entity: { position: pos(0) },
   findBlocks: ({ matching }) => (logs && matching.includes(1) ? [{}] : []),
