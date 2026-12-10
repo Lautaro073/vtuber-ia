@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, MinecraftGame } from "../lib/minecraft.js";
+import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, MinecraftGame } from "../lib/minecraft.js";
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -56,7 +56,18 @@ test("los consejos se guardan sin repetir y persisten", () => {
   assert.equal(new MinecraftGame({ memoryFile: file }).memory.tips[0].user, "ana");
 });
 
+test("elige qué herramienta fabricar", () => {
+  assert.equal(nextTool([]), "wooden_pickaxe");
+  assert.equal(nextTool(["wooden_pickaxe"]), "wooden_sword");
+  assert.equal(nextTool(["wooden_pickaxe", "wooden_sword"], 3), "stone_pickaxe");
+  assert.equal(nextTool(["stone_pickaxe", "wooden_sword"], 2), "stone_sword");
+  assert.equal(nextTool(["stone_pickaxe", "stone_sword"]), "wooden_axe");
+  assert.equal(nextTool(["stone_pickaxe", "stone_sword", "wooden_axe"]), null);
+});
+
 test("detecta cuando arranca la noche", () => {
+  assert.equal(isNight(14000), true);
+  assert.equal(isNight(6000), false);
   assert.equal(nightStarted(12900, 13010), true);
   assert.equal(nightStarted(13010, 13100), false);
   assert.equal(nightStarted(23500, 100), false);
