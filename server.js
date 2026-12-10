@@ -4153,7 +4153,8 @@ app.post("/webhooks/kick", express.raw({ type: "*/*", limit: "1mb" }), async (re
 app.use(express.json({ limit: '10mb' }));
 app.use(express.static(join(__dirname, "public")));
 // Avatar 3D: el navegador importa three y three-vrm directo de node_modules (solo las carpetas que usa)
-app.use("/vendor/three/build", express.static(join(__dirname, "node_modules/three/build")));
+app.use("/mc-textures", express.static(join(__dirname, "node_modules/prismarine-viewer/public/textures"))); // HUD de minecraft.html sin depender de la vista web
+app.use("/vendor/three/build",express.static(join(__dirname, "node_modules/three/build")));
 app.use("/vendor/three/examples/jsm", express.static(join(__dirname, "node_modules/three/examples/jsm")));
 app.use("/vendor/three-vrm", express.static(join(__dirname, "node_modules/@pixiv/three-vrm/lib")));
 app.use("/vendor/three-vrm-animation", express.static(join(__dirname, "node_modules/@pixiv/three-vrm-animation/lib")));

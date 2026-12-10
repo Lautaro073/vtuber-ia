@@ -51,9 +51,10 @@
   const $ = id => document.getElementById(id);
   const overlay = q.get("overlay") === "1";
   document.body.classList.toggle("overlay", overlay);
+  if (overlay) document.documentElement.style.background = "transparent"; // el html también tenía fondo negro
   const setBase = p => {
     port = p;
-    tex = `${location.protocol}//${location.hostname}:${port}/textures/1.21.4/`;
+    tex = "/mc-textures/1.21.4/";
     if (!overlay) $("view").src = `${location.protocol}//${location.hostname}:${port}/`;
     $("cross").src = tex + "gui/sprites/hud/crosshair.png";
     document.querySelector("#bar .bg").src = tex + "gui/sprites/hud/hotbar.png";
@@ -87,7 +88,7 @@
 
   let last = "";
   const render = s => {
-    if (s.viewerPort && String(s.viewerPort) !== String(port)) setBase(s.viewerPort);
+    if (!overlay && s.viewerPort && String(s.viewerPort) !== String(port)) setBase(s.viewerPort);
     $("hud").classList.toggle("off", !!s.off);
     if (s.off) return;
     $("doing").textContent = s.doing ? `NYRA: ${s.doing}` : "";
