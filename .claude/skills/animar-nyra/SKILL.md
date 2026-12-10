@@ -366,7 +366,11 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   - **Pies en triángulo** (lo pidió el usuario): rodilla en el piso, canilla apenas subiendo atrás (`TUCK_A = 98`, tobillo
     a ~13 cm), pie inclinado y la punta del pie en el piso (`tuck_foot`). Los dedos se doblan como mucho 30°
     (`TOE_MAX`): aplanarlos del todo daba ~80° y con zapatilla se veía quebrado (lo marcó el usuario). Con el tobillo a 19 cm el pie no llega al piso. La búsqueda es un barrido de ángulos que,
-    entre los que apoyan, elige el de menor giro (tobillo cerca de neutro). Los dedos (`leftToes`/`rightToes`) van en
+    entre los que apoyan, elige el de menor giro (tobillo cerca de neutro).
+  - **Tocar el cargador de clips rompe TODOS los gestos**: un error dentro del `.then` cae al `catch` y el gesto sigue con
+    la pose de respaldo en código, sin romper nada visible salvo la postura. Pasó con `false?.createInterpolant()` (el `?.`
+    solo frena con null/undefined): shh, six seven y el resto cambiaron de pose. Después de tocarlo, buscar
+    "No cargó" en la consola y comparar la posición de las manos de un gesto viejo antes y después. Los dedos (`leftToes`/`rightToes`) van en
     `LEGS` y `REST` del visor.
 - Plano de cámara: `camShot: p => band(...)` en el gesto mueve la cámara del visor (y de OBS): se aleja (2,4 → 7,4 m, cuerpo entero)
   y gira 90° hasta quedar de perfil, con el encuadre corrido hacia donde va el rayo; al terminar vuelve exacto al busto.

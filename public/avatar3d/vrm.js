@@ -759,7 +759,7 @@ export async function start(container, url, face, getState) {
       const tracks = clip.tracks.filter(t => t.name.endsWith('.quaternion') && nodes.has(t.name.split('.')[0]))
         .map(t => ({ node: nodes.get(t.name.split('.')[0]), interp: t.createInterpolant() }));
       // la cadera también se traslada (arrodillarse); solo si el gesto la pide
-      const hipsNode = bones.includes('hips') && vrm.humanoid.getNormalizedBoneNode('hips');
+      const hipsNode = bones.includes('hips') ? vrm.humanoid.getNormalizedBoneNode('hips') : null; // null, no false: false?.x() tira error
       const hipsTrack = hipsNode && clip.tracks.find(t => t.name === `${hipsNode.name}.position`);
       const hipsInterp = hipsTrack?.createInterpolant();
       const q = new THREE.Quaternion(), v = new THREE.Vector3();
