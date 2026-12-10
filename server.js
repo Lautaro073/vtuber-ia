@@ -22,6 +22,7 @@ import { Research } from "./research.js";
 import { FollowUp, JUDGE_SYSTEM } from "./follow-up.js";
 import { IN_GAME_RE, HUD_GUIDE, GAME_PRIMER, matchChamp, MATCH_OVER_RE, hideChampGuess, champFromSpeech } from "./wildrift.js";
 import { Orders, Evolution, Wishes, GESTURES, pickGesture, pickCreatorGesture, hasSixSeven, ORDERS_SYSTEM, LEARNER_SYSTEM } from "./memoria.js";
+import { NyraPersonality as BasePersonality, OPINION_REPLY_RE } from "./lib/personality.js";
 import { createClientFactory } from "./lib/ai/cli-clients.js";
 import { OpenCodeServerManager } from "./lib/ai/opencode-server.js";
 import { discoverProviderModels, normalizeModelId, parseModelId } from "./lib/ai/model-catalog.js";
@@ -32,7 +33,7 @@ import { sanitizeModelResponse } from "./lib/moderation/response-sanitizer.js";
 import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
 import { hasHate, scrubHate, isOffensiveName, BUILTIN_TERMS } from "./lib/moderation/hate-filter.js";
 import { looksRisky, riskPrompt, parseRisk } from "./lib/moderation/risk-learn.js";
-import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "./lib/games.js";
+import { diceNote, rouletteNote, TRIVIA_RE, TRIVIA, isTriviaAnswer } from "./lib/games.js";
 import { Versus } from "./lib/versus.js";
 import { Arena, creatureFor, fuzzyMatch, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
@@ -56,6 +57,11 @@ import { TurnTracer } from "./lib/observability/turn-tracer.js";
 import { checkDiagnosticsAccess, exportCapturedTraces } from "./lib/observability/benchmark-report.js";
 import { WhisperRemoteClient } from "./lib/stt/whisper-remote-client.js";
 import { parseVote, TRIBUNAL_ASK_RE } from "./lib/tribunal.js";
+import { FactDeck, FACT_ASK_RE, factTopic, pickAvoiding } from "./lib/facts.js";
+import { NoveltyGuard } from "./lib/novelty-guard.js";
+
+// Pide recordar algo dicho antes: solo ahí se busca/inyecta lo aprendido de conversaciones
+const RECALL_RE = /qu[eé] (?:te|me) (?:dij|cont)|te acord[aá]s|record[aá]s|antes (?:me )?dijiste|la otra vez|ayer (?:me )?dijiste|me hab[ií]as dicho/i;
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 try { process.loadEnvFile(join(__dirname, ".env")); } catch { } // .env es opcional
@@ -401,47 +407,9 @@ class FilterEngine {
 }
 
 // ─── Personalidad de NYRA (opiniones formadas con el tiempo) ─────────────────────
-class NyraPersonality {
-  constructor() {
-    this.filePath = join(__dirname, "nyra_personality.json");
-    this.data = { opinions: {} };
-    this.load();
-  }
-
-  load() {
-    if (existsSync(this.filePath)) {
-      try {
-        this.data = { opinions: {}, ...JSON.parse(readFileSync(this.filePath, "utf8")) };
-        const n = Object.keys(this.data.opinions).length;
-        if (n > 0) console.log(`💜 Personalidad cargada: ${n} opiniones`);
-      } catch { }
-    }
-  }
-
-  save() { writeFileSync(this.filePath, JSON.stringify(this.data, null, 2)); }
-
-  setOpinion(topic, opinion) {
-    this.data.opinions[topic.toLowerCase().trim()] = {
-      opinion: opinion.slice(0, 200),
-      updatedAt: new Date().toISOString(),
-    };
-    this.save();
-  }
-
-  getRelevantOpinions(query, topN = 2) {
-    const words = query.toLowerCase().split(/\s+/).filter(w => w.length > 3);
-    const hits = [];
-    for (const [topic, { opinion }] of Object.entries(this.data.opinions)) {
-      if (!DEFIANCE_RE.test(`${topic} ${opinion}`) && words.some(w => topic.includes(w) || w.includes(topic)))
-        hits.push(`Sobre "${topic}": ${opinion}`);
-      if (hits.length >= topN) break;
-    }
-    return hits;
-  }
-
-  getStats() { return { opinions: Object.keys(this.data.opinions).length }; }
-
-  clear() { this.data = { opinions: {} }; this.save(); }
+// La lógica (candidata → activa, anti auto-refuerzo) vive en lib/personality.js
+class NyraPersonality extends BasePersonality {
+  constructor() { super(join(__dirname, "nyra_personality.json"), { defiance: { test: t => DEFIANCE_RE.test(t) } }); }
 }
 
 // ─── Aprendizaje del Chat (intercambios con viewers/streamer) ──────────────────
@@ -1214,6 +1182,35 @@ const idleGap = () => [10000, 15000, 20000][Math.floor(Math.random() * 3)];
 // Datos verificados a mano (editables): NYRA solo los cuenta con su estilo, no los inventa
 let IDLE_FACTS = [];
 try { IDLE_FACTS = JSON.parse(readFileSync(join(__dirname, "datos_curiosos.json"), "utf8")); } catch (e) { console.warn("⚠️ datos_curiosos.json:", e.message); }
+const factDeck = new FactDeck(IDLE_FACTS, join(__dirname, "nyra_factos_dichos.json"));
+const triviaDeck = new FactDeck(TRIVIA, join(__dirname, "nyra_trivia_dichas.json"), t => t.q); // trivias sin repetir entre reinicios
+// Temas que sacó sola (últimos 100 con hora): sobreviven reinicios para no repetir en 48 h
+const TOPICS_FILE = join(__dirname, "nyra_temas.json");
+let TOPICS = [];
+try { TOPICS = JSON.parse(readFileSync(TOPICS_FILE, "utf8")).slice(-100); } catch { }
+function saveTopic(text) {
+  TOPICS = [...TOPICS, { t: Date.now(), text }].slice(-100);
+  try { writeFileSync(`${TOPICS_FILE}.tmp`, JSON.stringify(TOPICS)); renameSync(`${TOPICS_FILE}.tmp`, TOPICS_FILE); } catch (e) { console.warn("⚠️ nyra_temas.json:", e.message); }
+}
+// Tipos de iniciativa cuando arranca un tema ella: cada uno con su consigna
+const INITIATIVES = {
+  opinion: "Decí tu opinión personal sobre algo concreto y terminá con una pregunta al chat.",
+  dilema: "Planteá un dilema divertido tipo «¿qué preferís...?» con dos opciones concretas.",
+  curiosa: "Hacele una pregunta curiosa a la comunidad sobre su vida o sus gustos.",
+  debate: "Tirá un tema de debate de videojuegos, tecnología o internet con tu postura.",
+  humor: "Hacé una observación humorística sobre el live o la hora que es y cerrá con una pregunta.",
+  lore: "Contá una mini anécdota de tu lore (sin inventar recuerdos con viewers reales) y preguntale al chat algo relacionado.",
+};
+// Modalidades del recordatorio de metas (progress > 0 habilita celebrar lo avanzado)
+const GOAL_MODES = {
+  numeros: "Contá el progreso con los números reales.",
+  intriga: "Recordá la recompensa dejando intriga, sin dar números.",
+  sarcasmo: "Hacé un comentario sarcástico sobre lo que falta.",
+  celebrar: "Celebrá lo que ya se avanzó.",
+  relajada: "Invitá relajada, sin insistir.",
+};
+const novelty = new NoveltyGuard({ max: 200, file: join(__dirname, "nyra_dichos.json") }); // solo observa: nunca bloquea
+let noveltyDirOk = false;
 
 // ─── Conector de Chat de Stream ───────────────────────────────────────────────
 // Una sola boca. De más a menos urgente; a igual prioridad, por orden de llegada
@@ -1305,14 +1302,15 @@ class StreamChatManager {
     let prompt, opts = { rawPrompt: true };
     // La mitad de las veces arranca un tema ella: si no, solo tiraba datos y le pedía temas al chat
     if (Math.random() < 0.5) {
-      const said = (this._topics || []).slice(-8);
-      prompt = `[LIVE TRANQUILO] No hay mensajes en el chat. Arrancá vos un tema para charlar con el chat: algo concreto de la vida, internet, juegos, streamers, relaciones, la noche o el tema del directo${live.title ? ` ("${live.title}")` : ""}. Decí primero tu opinión o una anécdota tuya y terminá con una pregunta concreta al chat sobre eso. 2 oraciones. No saludes y no pidas que el chat elija el tema.${said.length ? ` No repitas temas que ya sacaste: ${said.map(t => `«${t}»`).join("; ")}.` : ""}`;
+      const said = TOPICS.filter(x => Date.now() - x.t < 48 * 3600e3).slice(-15).map(x => x.text.slice(0, 60));
+      const kind = pickAvoiding(Object.keys(INITIATIVES), this._initiatives ||= [], 3);
+      this._initiatives = [...this._initiatives, kind].slice(-3);
+      prompt = `[LIVE TRANQUILO] No hay mensajes en el chat. Arrancá vos un tema para charlar con el chat: algo concreto de la vida, internet, juegos, streamers, relaciones, la noche o el tema del directo${live.title ? ` ("${live.title}")` : ""}. ${INITIATIVES[kind]} 2 oraciones. No saludes y no pidas que el chat elija el tema.${said.length ? ` No repitas temas que ya sacaste: ${said.map(t => `«${t}»`).join("; ")}.` : ""}`;
       opts.topic = true;
     } else if (Math.random() < 0.00001) { // 0.001%: algo sobre ella misma (su lore, no un dato del mundo)
       prompt = "[LIVE TRANQUILO] No hay mensajes en el chat. Contá un detalle curioso sobre vos misma, en 1-2 oraciones. No saludes ni pidas que comenten.";
     } else {
-      if (!this._factDeck?.length) this._factDeck = [...IDLE_FACTS].sort(() => Math.random() - 0.5); // mazo: no repite hasta agotar
-      const fact = this._factDeck.pop();
+      const fact = factDeck.pick();
       if (!fact) return;
       prompt = `[LIVE TRANQUILO] No hay mensajes en el chat. Contá este dato curioso con tu estilo, en 1-2 oraciones, como charlando con quien recién entra: «${fact}». Usá solo la información del dato: no agregues cifras, nombres ni datos nuevos. No saludes ni pidas que comenten.`;
     }
@@ -1329,8 +1327,13 @@ class StreamChatManager {
       if (Math.random() < 0.5 && this._proposeTribunal(null, null, () => this._enqueue("NYRA", this._tribunalInvite(end), "idle", { rawPrompt: true }, PRI.idle))) return null;
       return this._tribunalInvite(end);
     }
-    if (s.next)
-      return `[INVITACIÓN] Recordale al chat en primera persona que con ${liveGiftWord()} se desbloquea "${s.next.reward}" (${goalDistance(s.next)}). Generá curiosidad sobre lo que va a pasar sin repetir esta consigna. No pidas regalos ni ofrezcas nada a cambio de regalar. ${end}`;
+    if (s.next) {
+      // rota la modalidad evitando las últimas 2 (celebrar solo si ya hay progreso)
+      const modes = Object.keys(GOAL_MODES).filter(m => m !== "celebrar" || live.progress > 0);
+      const mode = pickAvoiding(modes, this._goalModes ||= [], 2);
+      this._goalModes = [...this._goalModes, mode].slice(-2);
+      return `[INVITACIÓN] Recordale al chat en primera persona que con ${liveGiftWord()} se desbloquea "${s.next.reward}" (${goalDistance(s.next, mode === "numeros")}). ${GOAL_MODES[mode]} Generá curiosidad sobre lo que va a pasar sin repetir esta consigna. No pidas regalos ni ofrezcas nada a cambio de regalar. ${end}`;
+    }
     // sin meta no se anuncia nada de regalos: pedirlos sola y a cambio de prioridad es "gift baiting" para TikTok
     return live.tribunal ? null : this._tribunalInvite(end);
   }
@@ -1338,7 +1341,7 @@ class StreamChatManager {
   // Trivia: la pregunta y la respuesta salen del mazo (lib/games.js); NYRA nunca ve la respuesta hasta que alguien acierta
   _startTrivia(platform) {
     if (this._trivia || live.tribunal || Date.now() - (this._lastTrivia || 0) < 120000) return false;
-    const t = this._trivia = nextTrivia();
+    const t = this._trivia = triviaDeck.pick();
     this._lastTrivia = Date.now();
     this._enqueue("NYRA", `[TRIVIA] Hacele esta pregunta de trivia al chat con tu estilo: «${t.q}». Deciles que el primero que escriba la respuesta en el chat gana. No des pistas ni digas la respuesta. 1-2 oraciones.`, platform, { rawPrompt: true }, PRI.event);
     t.timer = setTimeout(() => {
@@ -1912,17 +1915,32 @@ class StreamChatManager {
   }
 
   // Regalos chicos: se agrupan y se agradecen con una frase fija (sin gastar IA)
-  _thankSmall(uname, platform) {
-    const s = this._smallThanks ??= { users: new Set(), timer: null };
-    s.users.add(uname);
+  _thankSmall(uname, platform, gift = "") {
+    const s = this._smallThanks ??= { users: new Map(), timer: null, last: -1 };
+    s.users.set(uname, gift);
     clearTimeout(s.timer);
     const flush = () => {
-      const names = [...s.users].map(u => `@${u}`);
+      const names = [...s.users.keys()].map(u => `@${u}`);
+      const g = s.users.size === 1 ? [...s.users.values()][0] : "";
       s.users.clear();
       const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} y ${names.at(-1)}` : names[0];
-      const lines = [`Gracias ${list}... no estuvo mal.`, `${list}, lo noté. Gracias.`, `Ah... gracias ${list}. Me alegraste el rato.`];
-      this._enqueue("NYRA", lines[Math.floor(Math.random() * lines.length)], platform,
-        { fixed: true, emotion: "happy" }, PRI.gift);
+      const lines = g ? [ // uno solo: se nombra el regalo
+        `${list}, ¿${g} para mí? Ay, gracias. Queda guardado en el umbral.`,
+        `Gracias por ${g}, ${list}. Tenés buen gusto, lo sé.`,
+        `${list} mandó ${g}... y yo que pensaba hacerme la difícil hoy. Gracias.`,
+        `¡${list}! Me cayó justo: ${g}. Gracias, de verdad.`,
+        `${g} de ${list}. Anotado en la lista de gente que me cae bien.`,
+      ] : [
+        `Gracias ${list}, me están malcriando y no pienso quejarme.`,
+        `${list}: los vi a todos. Gracias, de verdad.`,
+        `Ay, ${list}... así cualquiera se pone de buen humor. Gracias.`,
+        `Gracias ${list}. Esto ya parece una lluvia de regalos en el umbral.`,
+      ];
+      let i = Math.floor(Math.random() * lines.length);
+      if (i === s.last && lines.length > 1) i = (i + 1) % lines.length; // no repetir la misma frase seguida
+      s.last = i;
+      const gesture = has3dAvatar() && Math.random() < 0.5 ? (Math.random() < 0.5 ? "guinar" : "sonreir_de_lado") : undefined;
+      this._enqueue("NYRA", lines[i], platform, { fixed: true, emotion: "happy", ...(gesture ? { gesture } : {}) }, PRI.gift);
     };
     if (s.users.size >= 5) flush(); else s.timer = setTimeout(flush, 6000);
   }
@@ -2026,15 +2044,19 @@ class StreamChatManager {
           return;
         }
         promote();
-        return this._thankSmall(uname, platform);
+        return this._thankSmall(uname, platform, type === "gift" ? `${extra.count > 1 ? `${extra.count} ` : ""}${giftName}` : "");
       }
       donor = true;
-      gesture = giftReq;
+      // un gesto que se vea en pantalla: guiño, señalar a quien regaló o festejar bailando
+      gesture = giftReq || (has3dAvatar() ? { medium: "guinar", big: "senalar", epic: "scuba_dance" }[tier] : null);
+      const n = (this._giftsBy ??= new Map()).set(key, (this._giftsBy.get(key) || 0) + 1).get(key);
+      const again = n > 1 ? ` Es su regalo número ${n} de este live: notalo.` : "";
       const what = type === "cheer" ? `${extra.bits} bits` : `${extra.count > 1 ? extra.count + "x " : ""}"${giftName}"`;
-      const msgNote = (cheerText ? ` Además escribió: «${cheerText}».` : "") + (platform === "tiktok" && versus.active() ? " Hay un versus en curso: ese regalo suma puntos para ganarlo." : "");
-      if (tier === "medium") prompt = `${P} @${uname} envió ${what}.${msgNote} Agradecé con tu estilo, en 1-2 oraciones.`;
-      if (tier === "big") { prompt = `${P} @${uname} envió ${what}, ¡un regalo grande!${msgNote} Agradecé sorprendida y con entusiasmo, en 2 oraciones.`; emotion = "surprised"; }
-      if (tier === "epic") { prompt = `${P} @${uname} envió ${what}, ¡un regalo ENORME!${msgNote} Perdé la compostura un segundo: reaccioná de forma épica, exagerada y agradecida, en 2-3 oraciones.`; emotion = "surprised"; }
+      const msgNote = again + (cheerText ? ` Además escribió: «${cheerText}».` : "") + (platform === "tiktok" && versus.active() ? " Hay un versus en curso: ese regalo suma puntos para ganarlo." : "");
+      const warm = " Agradecimiento de verdad, cálido y con tu estilo (nada de \"no estuvo mal\" ni frialdad): nombralo, hacé un comentario ingenioso sobre ese regalo en particular y no pidas más.";
+      if (tier === "medium") prompt = `${P} @${uname} envió ${what}.${msgNote}${warm} 1-2 oraciones.`;
+      if (tier === "big") { prompt = `${P} @${uname} envió ${what}, ¡un regalo grande!${msgNote}${warm} Que se note que te sorprendió y te emocionó. 2 oraciones.`; emotion = "surprised"; }
+      if (tier === "epic") { prompt = `${P} @${uname} envió ${what}, ¡un regalo ENORME!${msgNote}${warm} Perdé la compostura un segundo: reaccioná de forma épica y exagerada, como si no lo pudieras creer. 2-3 oraciones.`; emotion = "surprised"; }
     } else {
       broadcast({ type: "stream_alert", platform, alertType: type, username: shownName(uname), extra });
       if (type === "follow" || type === "share" || type === "raid") live.bumpMood("follow");
@@ -2519,7 +2541,16 @@ class StreamChatManager {
       }
       console.log(`🗣  NYRA: ${p.filtered.slice(0, 200)}`);
       logTranscript({ who: "NYRA", to: username, platform, text: p.filtered, ...(p.gesture ? { gesture: p.gesture } : {}), meta: p.trace || undefined });
-      if (opts.topic) this._topics = [...(this._topics || []), p.filtered.slice(0, 90)].slice(-8);
+      if (opts.topic) saveTopic(p.filtered.slice(0, 90));
+      try { // observación de repetición: solo registra, nunca cambia lo dicho
+        const n = novelty.check(p.filtered);
+        if (n.score >= 0.3) {
+          if (!noveltyDirOk) { mkdirSync(join(__dirname, "logs"), { recursive: true }); noveltyDirOk = true; }
+          appendFileSync(join(__dirname, "logs", "novelty.jsonl"), JSON.stringify({ t: Date.now(), score: +n.score.toFixed(2), reply: p.filtered.slice(0, 200), match: n.match?.slice(0, 200) }) + "\n");
+        }
+        if (n.score >= 0.6) console.log(`🔁 Repetición ${n.score.toFixed(2)}`);
+        novelty.record(p.filtered);
+      } catch { }
       if (opts.goalPts) live.markTold(opts.goalPts, p.filtered);
       // Al registro común recién cuando se dice: lo preparado que no sonó no existe para ninguna de las dos IA
       const toGroup = rank === PRI.call || rank === PRI.look;
@@ -3050,12 +3081,28 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     }
 
     // Lo aprendido de conversaciones del chat (prioriza al interlocutor actual y evita formato copiable)
-    const chatCtx = this.chatLearning.search(query, 2, zone, username);
+    const chatCtx = RECALL_RE.test(query) ? this.chatLearning.search(query, 2, zone, username) : [];
     if (chatCtx.length > 0) {
       const formatted = profile === "qwen-compact"
         ? formatChatLearningContext(chatCtx, username).join("\n")
         : chatCtx.map(c => c.text).join("\n---\n");
       contextBlock += `\n\n[Conversaciones pasadas relacionadas (solo referencia contextual, NO las copies ni confundas a los viewers)]:\n` + formatted;
+    }
+    // Datos curiosos: el modelo cuenta uno verificado, no lo inventa (memoizado: el fallback arma el mensaje dos veces)
+    if (!trustedEvent && FACT_ASK_RE.test(query)) {
+      if (this._factPick?.q !== query) {
+        const topic = factTopic(query);
+        const topical = topic ? factDeck.pick(topic) : null;
+        this._factPick = { q: query, topic, fact: topical || factDeck.pick(), miss: !!topic && !topical };
+      }
+      const { fact, topic, miss } = this._factPick;
+      if (fact) {
+        contextBlock += `
+
+[Dato curioso verificado para esta respuesta]: «${fact}». ` +
+          (miss ? `Decí primero, con tu estilo, que no tenés un dato verificado sobre ${topic}, y después contá este otro. ` : "Contá ESTE dato con tu estilo, ") +
+          `en 1-2 oraciones, usando solo la información del dato: no agregues cifras, nombres ni datos nuevos.`;
+      }
     }
     if (trace) {
       trace.profile = profile;
@@ -3065,9 +3112,10 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     }
 
     // Mis opiniones formadas sobre el tema
-    const opinions = this.personality.getRelevantOpinions(query);
+    const opinions = this.personality.getRelevant(query);
+    this._lastInjectedTopics = opinions.map(o => o.topic); // lo que ella misma repite no cuenta como confirmación
     if (opinions.length > 0) {
-      contextBlock += `\n[Mis opiniones al respecto]:\n` + opinions.join("\n");
+      contextBlock += `\n[Mis opiniones al respecto]:\n` + opinions.map(o => o.text).join("\n");
     }
 
     // Recuerdo del viewer
@@ -3127,7 +3175,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     }
     if (live.title) contextBlock += `\n\n[Tema del directo de hoy: "${live.title}". Si alguien pregunta de qué va el live o qué estás haciendo, contáselo con tus palabras.]`;
     contextBlock += squad.context(userMessage);
-    contextBlock += evolution.context(zone);
+    contextBlock += evolution.context(zone, query);
     // "Hablá tucumano" + lo que le pegaron en ENSEÑAR sobre eso: va siempre, no solo cuando nombran la palabra
     for (const order of orders.items.filter(o => !o.stop && /habl|acento|tonada|modismo/i.test(o.text)).slice(-2)) {
       const topic = order.text.replace(/\p{L}*habl\p{L}*|acento|tonada|modismos?|usando|expresiones|siempre|desde|ahora|como/giu, "");
@@ -3220,7 +3268,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
 
   // Registro común de las dos IA: lo que se escuchó, se leyó y se dijo
   remember(role, content, to) {
-    this.history.push({ role, to, content: String(content).replace(/\s+/g, " ").slice(0, 240) });
+    this.history.push({ role, to, content: String(content).replace(/\s+/g, " ").slice(0, 500) }); // con 240 perdía el hilo en mensajes largos ("¿y lo segundo?")
     if (this.history.length > 50) this.history.shift();
   }
 
@@ -3253,6 +3301,8 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     if (!creatorNick(userMessage)) this.chatLearning.addExchange(username || "panel", userMessage, nyraResponse);
 
     // 3. Extraer si NYRA expresó una opinión → guardar en personalidad (async, no bloquea)
+    if (!OPINION_REPLY_RE.test(nyraResponse)) return; // sin opinión explícita no se gasta la llamada
+    const injected = this._lastInjectedTopics || [];
     const extractPrompt = `Respondé en ESPAÑOL. En esta conversación, ¿NYRA expresó una opinión sobre algún tema concreto?
 NO cuentan: negativas o quejas ante un pedido, chicanas, si obedece o no, opiniones sobre el usuario (es su creador) ni sobre su propia autonomía.
 Si sí, respondé EXACTAMENTE así (en español, sin más texto): TEMA: [tema en 1-3 palabras en español] | OPINION: [opinión en 1 oración en español]
@@ -3266,8 +3316,7 @@ NYRA: ${nyraResponse.slice(0, 150)}`;
         const match = response.trim().match(/TEMA:\s*(.+?)\s*\|\s*OPINION:\s*(.+)/i);
         if (match && !DEFIANCE_RE.test(match[0])) {
           const [, topic, opinion] = match;
-          this.personality.setOpinion(topic.trim(), opinion.trim());
-          console.log(`💜 Personalidad: "${topic.trim()}" → "${opinion.trim().slice(0, 60)}"…`);
+          if (this.personality.setOpinion(topic.trim(), opinion.trim(), { injected })) console.log(`💜 Personalidad: "${topic.trim()}" → "${opinion.trim().slice(0, 60)}"…`);
         }
       })
       .catch(() => { });
@@ -4393,7 +4442,7 @@ app.delete("/api/personality", (req, res) => { ai.personality.clear(); res.json(
 app.post("/api/personality/opinion", (req, res) => {
   const { topic, opinion } = req.body;
   if (!topic || !opinion) return res.status(400).json({ error: "Faltan datos" });
-  ai.personality.setOpinion(topic, opinion);
+  ai.personality.setOpinion(topic, opinion, { manual: true });
   res.json({ ok: true, stats: ai.personality.getStats() });
 });
 

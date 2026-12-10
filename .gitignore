@@ -107,3 +107,9 @@ overlay_settings.json
 # Canciones de memes (con derechos): solo locales, las usan los gestos padoru y proyectarse del visor 3D
 public/avatar3d/padoru.mp3
 public/avatar3d/proyectarse.mp3
+
+nyra_factos_dichos.json
+
+nyra_trivia_dichas.json
+nyra_temas.json
+nyra_dichos.json
