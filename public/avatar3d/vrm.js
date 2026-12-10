@@ -12,7 +12,7 @@ const RIGHT_FINGERS = ['Index', 'Middle', 'Ring', 'Little'].flatMap(f => ['Proxi
 const LEFT_FINGERS = ['Index', 'Middle', 'Ring', 'Little'].flatMap(f => ['Proximal', 'Intermediate', 'Distal'].map(j => `left${f}${j}`))
   .concat(['leftThumbMetacarpal', 'leftThumbProximal', 'leftThumbDistal']);
 const BODY = ['spine', 'chest', 'upperChest', 'neck', 'head', 'leftShoulder', 'leftUpperArm', 'leftLowerArm']; // el cuerpo acompaña
-const LEGS = ['hips', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot'];
+const LEGS = ['hips', 'leftUpperLeg', 'rightUpperLeg', 'leftLowerLeg', 'rightLowerLeg', 'leftFoot', 'rightFoot', 'leftToes', 'rightToes'];
 const BOTH_ARMS = ['rightShoulder', 'rightUpperArm', 'rightLowerArm', 'rightHand', ...RIGHT_FINGERS, ...BODY, 'leftHand', ...LEFT_FINGERS];
 const CLIPS = {
   saludar: { file: 'avatar3d/saludo_agy.vrma', bones: BOTH_ARMS }, // el de agy: más contenido y hacia la cámara
@@ -68,7 +68,7 @@ function hand(side, curl, thumb = curl * 0.6, fingers = ['Index', 'Middle', 'Rin
 const REST = {
   leftUpperArm: [0, 0, -1.25], rightUpperArm: [0, 0, 1.25], leftLowerArm: [0, 0, -0.15], rightLowerArm: [0, 0, 0.15],
   leftHand: [0, 0, 0], rightHand: [0, 0, 0], leftShoulder: [0, 0, 0], rightShoulder: [0, 0, 0],
-  leftUpperLeg: [0, 0, 0], rightUpperLeg: [0, 0, 0], leftLowerLeg: [0, 0, 0], rightLowerLeg: [0, 0, 0], leftFoot: [0, 0, 0], rightFoot: [0, 0, 0],
+  leftUpperLeg: [0, 0, 0], rightUpperLeg: [0, 0, 0], leftLowerLeg: [0, 0, 0], rightLowerLeg: [0, 0, 0], leftFoot: [0, 0, 0], rightFoot: [0, 0, 0], leftToes: [0, 0, 0], rightToes: [0, 0, 0],
   ...hand('left', 0.25), ...hand('right', 0.25), // relajadas, un poco cerradas
 };
 
@@ -820,9 +820,9 @@ export async function start(container, url, face, getState) {
   const camShot = c => {
     // si se arrodilla, el encuadre baja con la cabeza (drop) para no perderla
     const drop = Math.max(0, head.y - bone('head').getWorldPosition(headNow).y);
-    const th = c * Math.PI / 2, r = 2.4 + c * 4.2;
-    camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.35 - drop, Math.cos(th) * r);
-    camera.lookAt(camTarget.set(0, aim.y + c * 0.45 - drop, c * 0.35)); // corrido hacia donde va el rayo
+    const th = c * Math.PI / 2, r = 2.4 + c * 5.0;
+    camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.2 - drop, Math.cos(th) * r);
+    camera.lookAt(camTarget.set(0, aim.y + c * 0.22 - drop, c * 0.35)); // corrido hacia donde va el rayo
   };
   const gaze = new THREE.Object3D(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3();
   gaze.position.copy(camera.position);

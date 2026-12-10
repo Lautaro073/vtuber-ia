@@ -360,7 +360,15 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   - En vrm.js: `LEGS` (incluye `hips`) en los huesos del clip, el track `hips.position` se aplica con lerp, la cadera
     vuelve a `hipsHome` en cada cuadro (si el gesto se corta no queda abajo) y los pies están en `REST`.
   - La grilla de Blender es de busto: las piernas se revisan en el visor (perfil) o en la vista de arriba.
-- Plano de cámara: `camShot: p => band(...)` en el gesto mueve la cámara del visor (y de OBS): se aleja (2,4 → 6,6 m)
+  - **Brazos al arrodillarse**: `pose_arm` sigue al pecho solo en parte (`follow`), así que con la cadera 45 cm más abajo
+    las manos bajaban la mitad y "quedaban como parada". Hay que correr los objetivos de codo y muñeca con la traslación
+    de la cadera (`T`) y pasar `delta = T @ (T⁻¹ @ delta) @ T⁻¹`, así `follow` reparte solo el giro del pecho.
+  - **Pies en triángulo** (lo pidió el usuario): rodilla en el piso, canilla apenas subiendo atrás (`TUCK_A = 98`, tobillo
+    a ~13 cm), pie inclinado y la punta del pie en el piso (`tuck_foot`). Los dedos se doblan como mucho 30°
+    (`TOE_MAX`): aplanarlos del todo daba ~80° y con zapatilla se veía quebrado (lo marcó el usuario). Con el tobillo a 19 cm el pie no llega al piso. La búsqueda es un barrido de ángulos que,
+    entre los que apoyan, elige el de menor giro (tobillo cerca de neutro). Los dedos (`leftToes`/`rightToes`) van en
+    `LEGS` y `REST` del visor.
+- Plano de cámara: `camShot: p => band(...)` en el gesto mueve la cámara del visor (y de OBS): se aleja (2,4 → 7,4 m, cuerpo entero)
   y gira 90° hasta quedar de perfil, con el encuadre corrido hacia donde va el rayo; al terminar vuelve exacto al busto.
   El encuadre baja con la cabeza (`drop`) para que no se pierda al arrodillarse.
   Los ojos siguen mirando al encuadre de busto (`camHome`), no a la cámara que se mueve.

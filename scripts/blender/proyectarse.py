@@ -50,18 +50,22 @@ BLAST = dict(follow=0.5, clav_lift=-0.02, clav_fwd=0.0, elbow=(-0.215, 0.000, 1.
              finger_curl=0.62, thumb_curl=0.35, thumb_open=0.1)  # manos crispadas, abiertas a medias
 
 
-LEGS = ("J_Bip_L_UpperLeg", "J_Bip_R_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_R_LowerLeg", "J_Bip_L_Foot", "J_Bip_R_Foot")
+LEGS = ("J_Bip_L_UpperLeg", "J_Bip_R_UpperLeg", "J_Bip_L_LowerLeg", "J_Bip_R_LowerLeg", "J_Bip_L_Foot", "J_Bip_R_Foot",
+        "J_Bip_L_ToeBase", "J_Bip_R_ToeBase")
 HIPS = "J_Bip_C_Hips"
 THIGH, SHIN, HIP_JOINT_Z, HIPS_Z = 0.353, 0.414, 0.868, 0.908
 
 
 def kneel(A, th, ankle_z, foot=180.0):
     """A: canilla hacia atrás (0 parada, 90 apoyada, >90 pie en el aire); th: muslo adelante; ankle_z: altura del
-    tobillo; foot: giro del pie en el mundo (0 apoyado de planta, 180 empeine al piso)."""
+    tobillo; foot: giro del pie en el mundo (0 apoyado de planta, 180 empeine al piso) o "tuck": punta apoyada
+    (el pie se gira hasta que la base de los dedos toca el piso y los dedos quedan planos: triángulo rodilla-tobillo-punta)."""
     return dict(A=A, th=th, ankle_z=ankle_z, foot=foot)
 
 
-KNEEL = kneel(90, 10, 0.074)
+TUCK_A = 98  # canilla apenas subiendo hacia atrás: tobillo a ~11 cm, el pie (13 cm a la base de los dedos) llega al piso
+TUCK_ANKLE = 0.05 + SHIN * math.sin(math.radians(TUCK_A - 90))
+KNEEL = kneel(TUCK_A, 10, TUCK_ANKLE, foot="tuck")
 
 
 def rot_world_x(arm, pb, deg):
@@ -84,7 +88,49 @@ def pose_legs(arm, k):
     for side in ("L", "R"):
         rot_world_x(arm, P[f"J_Bip_{side}_UpperLeg"], -k["th"])           # rodilla adelante
         rot_world_x(arm, P[f"J_Bip_{side}_LowerLeg"], k["A"] + k["th"])   # canilla hacia atrás
-        rot_world_x(arm, P[f"J_Bip_{side}_Foot"], k["foot"] - k["A"])     # empeine al piso
+        if k["foot"] == "tuck":
+            tuck_foot(arm, side)
+        else:
+            rot_world_x(arm, P[f"J_Bip_{side}_Foot"], k["foot"] - k["A"])  # empeine al piso
+
+
+def _wz(arm, pb, tail=False):
+    S.refresh()
+    return (arm.matrix_world @ (pb.tail if tail else pb.head)).z
+
+
+def tuck_foot(arm, side, ball_z=0.038):  # 0.038 = altura de la base de los dedos parada (apoyada)
+    """Gira el pie (punta abajo) hasta que la punta toque el piso, con los dedos doblados como mucho TOE_MAX."""
+    P = arm.pose.bones
+    foot, toe = P[f"J_Bip_{side}_Foot"], P[f"J_Bip_{side}_ToeBase"]
+    q0 = foot.rotation_quaternion.copy()
+
+    TOE_MAX = 30.0  # doblez máximo de los dedos: con zapatilla, más se ve quebrado (lo marcó el usuario)
+
+    def contact_at(extra):
+        """Pone el pie con `extra` grados y los dedos doblados hacia el piso (hasta TOE_MAX); devuelve el punto más bajo."""
+        foot.rotation_quaternion = q0
+        toe.rotation_quaternion = (1, 0, 0, 0)
+        rot_world_x(arm, foot, extra)
+        d = (arm.matrix_world @ toe.tail) - (arm.matrix_world @ toe.head)
+        a = math.pi - math.atan2(d.z, d.y)  # lo que falta para que los dedos queden planos hacia adelante
+        a = (a + math.pi) % (2 * math.pi) - math.pi
+        rot_world_x(arm, toe, max(-TOE_MAX, min(TOE_MAX, math.degrees(a))))
+        return min(_wz(arm, toe), _wz(arm, toe, tail=True))
+
+    # barrido del giro extra (sobre el que trae de la canilla): entre los que apoyan (±5 mm), el de menor giro, así el
+    # tobillo queda cerca de neutro
+    best = min((max(0.0, abs(contact_at(a) - ball_z) - 0.005), abs(a), a) for a in range(-150, 151, 3))[2]
+    lo, hi = best - 3.0, best + 3.0
+    for _ in range(12):  # afina entre los vecinos
+        m1, m2 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
+        if abs(contact_at(m1) - ball_z) < abs(contact_at(m2) - ball_z):
+            hi = m2
+        else:
+            lo = m1
+    if contact_at((lo + hi) / 2) > ball_z + 0.01:  # pies en el aire (cuadros de caída): dedos sin doblar
+        toe.rotation_quaternion = (1, 0, 0, 0)
+        S.refresh()
 
 
 def blast_body(k=1.0, shake=0.0):
@@ -100,9 +146,9 @@ def build_specs():
         (4, dict(legs=kneel(25, 3, 0.10, foot=0), pitch_fwd=0.03, head_pitch_fwd=0.1, R=CHARGE, L=mirror(CHARGE))),
         (7, dict(legs=kneel(50, 6, 0.10, foot=15), lean_left=0.0, pitch_fwd=0.07, head_pitch_fwd=0.22, R=CHARGE, L=mirror(CHARGE))),
         # 11: aguanta la carga un toque más apretada
-        (11, dict(legs=kneel(115, 9, 0.09 + SHIN * math.sin(math.radians(25))), pitch_fwd=0.085, head_pitch_fwd=0.26, R=dict(CHARGE, clav_lift=0.17), L=mirror(dict(CHARGE, clav_lift=0.17)))),
+        (11, dict(legs=kneel(115, 9, 0.09 + SHIN * math.sin(math.radians(25)), foot="tuck"), pitch_fwd=0.085, head_pitch_fwd=0.26, R=dict(CHARGE, clav_lift=0.17), L=mirror(dict(CHARGE, clav_lift=0.17)))),
         # 15: ¡explota! se pasa un poco
-        (15, dict(blast_body(1.12), legs=kneel(90, 10, 0.06), R=BLAST, L=mirror(BLAST))),
+        (15, dict(blast_body(1.12), legs=kneel(TUCK_A, 10, TUCK_ANKLE - 0.012, foot="tuck"), R=BLAST, L=mirror(BLAST))),
         (19, dict(blast_body(1.0), legs=KNEEL, R=BLAST, L=mirror(BLAST))),
     ]
     # sostén temblando (cada 6 cuadros alterna)
@@ -115,7 +161,7 @@ def build_specs():
                    R=dict(follow=0.5, elbow=(-0.205, 0.010, 1.075), wrist=(-0.215, -0.050, 0.885), palm_dir=(0.9, 0.3, 0.0), finger_curl=0.3),
                    L=mirror(dict(follow=0.5, elbow=(-0.205, 0.010, 1.075), wrist=(-0.215, -0.050, 0.885), palm_dir=(0.9, 0.3, 0.0), finger_curl=0.3)))),
         # 143-150: se levanta al revés de como cayó: levanta los pies atrás, apoya la planta y se para
-        (143, dict(legs=kneel(115, 9, 0.09 + SHIN * math.sin(math.radians(25))), pitch_fwd=0.04, head_pitch_fwd=0.08,
+        (143, dict(legs=kneel(115, 9, 0.09 + SHIN * math.sin(math.radians(25)), foot="tuck"), pitch_fwd=0.04, head_pitch_fwd=0.08,
                    R=dict(follow=0.5, elbow=(-0.205, 0.010, 1.075), wrist=(-0.215, -0.050, 0.885), palm_dir=(0.9, 0.3, 0.0), finger_curl=0.3),
                    L=mirror(dict(follow=0.5, elbow=(-0.205, 0.010, 1.075), wrist=(-0.215, -0.050, 0.885), palm_dir=(0.9, 0.3, 0.0), finger_curl=0.3)))),
         (147, dict(legs=kneel(62, 6, 0.10, foot=12), pitch_fwd=0.06, head_pitch_fwd=0.06,
@@ -133,6 +179,7 @@ def insert_all_keys(arm, collider):
     apply_rest(arm)
     P = arm.pose.bones
     rest_uchest = P["J_Bip_C_UpperChest"].matrix.copy()
+    rest_hips = P[HIPS].matrix.translation.copy()
     animated = ALL_ANIMATED + LEGS + (HIPS,)
     per_bone = {b: [] for b in animated}
     hips_loc = []
@@ -146,15 +193,23 @@ def insert_all_keys(arm, collider):
                 pose_legs(arm, spec["legs"])
             pose_body(arm, **{k: spec.get(k, 0.0) for k in ("lean_left", "pitch_fwd", "yaw_left", "head_tilt_left", "head_pitch_fwd", "head_yaw_left")})
             delta = P["J_Bip_C_UpperChest"].matrix.copy() @ rest_uchest.inverted()
+            # pose_arm sigue al pecho solo en parte (follow): la bajada de la cadera (arrodillarse) se aplica entera,
+            # moviendo los objetivos con T y dejando que `follow` reparta solo el giro del pecho
+            T = Matrix.Translation(P[HIPS].matrix.translation - rest_hips)
+            delta = T @ (T.inverted() @ delta) @ T.inverted()
+            shift = T.translation
+            moved = {s: {k: (tuple(Vector(v) + shift) if k in ("elbow", "wrist") else v) for k, v in spec[s].items()} for s in ("R", "L")}
             base = collider.capture_arm_quats(("R", "L"))
-            jobs = [dict(side=s, delta=delta, spec=spec[s], margin=0.0025, allow_uncurl=False, init_quats=base[s], solver_stride=2)
+            jobs = [dict(side=s, delta=delta, spec=moved[s], margin=0.0025, allow_uncurl=False, init_quats=base[s], solver_stride=2)
                     for s in ("R", "L")]
             resolve_both_arms(collider, arm, pose_arm, jobs, passes=2)
         rw, lw, hd = (S.world_pos(arm, P[n]) for n in ("J_Bip_R_Hand", "J_Bip_L_Hand", "J_Bip_C_Head"))
         kn = arm.matrix_world @ P["J_Bip_L_LowerLeg"].head
         an = arm.matrix_world @ P["J_Bip_L_Foot"].head
         toe = arm.matrix_world @ P["J_Bip_L_ToeBase"].tail
-        print(f"[PROY f={frame:3d}] R=({rw.x:+.3f},{rw.y:+.3f},{rw.z:+.3f}) head=({hd.x:+.3f},{hd.y:+.3f},{hd.z:+.3f}) rodilla_z={kn.z:.3f} tobillo_z={an.z:.3f} punta_z={toe.z:.3f}", flush=True)
+        ball = arm.matrix_world @ P["J_Bip_L_ToeBase"].head
+        tq = P["J_Bip_L_ToeBase"].rotation_quaternion
+        print(f"[PROY f={frame:3d}] dedos_doblez={math.degrees(2 * math.acos(min(1.0, abs(tq.w)))):.0f}° base_dedos_z={ball.z:.3f} R=({rw.x:+.3f},{rw.y:+.3f},{rw.z:+.3f}) head=({hd.x:+.3f},{hd.y:+.3f},{hd.z:+.3f}) rodilla_z={kn.z:.3f} tobillo_z={an.z:.3f} punta_z={toe.z:.3f}", flush=True)
         hips_loc.append((frame, P[HIPS].location.copy()))
         for b in animated:
             f = frame if frame in (0, FRAME_END) or b not in BODY_HEAD else min(FRAME_END - 1, frame + 1)
