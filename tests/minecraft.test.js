@@ -164,3 +164,13 @@ test("detecta cuando arranca la noche", () => {
   assert.equal(nightStarted(13010, 13100), false);
   assert.equal(nightStarted(23500, 100), false);
 });
+
+test("después de morir, con la maña aprendida se equipa antes de retomar el objetivo", () => {
+  const bot = { ...fakeBot({ logs: true }), food: 20, inventory: { items: () => [] } };
+  const goal = { action: "casa", prep: true };
+  // novata: no sabe la maña, va derecho (casa no está disponible en fakeBot → cae en lo de siempre, nunca fuerza prep)
+  const novata = { actions: {}, goals: [goal], lessons: {} };
+  assert.equal(nextAuto(bot, ["madera"], novata, () => 0), "explorar");
+  const sabe = { actions: {}, goals: [goal], lessons: { equiparse: {} } };
+  assert.equal(nextAuto(bot, [], sabe), "madera"); // sin herramientas a mano: primero madera para hacerlas
+});
