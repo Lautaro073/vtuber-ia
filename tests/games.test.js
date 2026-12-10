@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { diceNote, rouletteNote, TRIVIA_RE, nextTrivia, isTriviaAnswer } from "../lib/games.js";
+import { diceNote, rouletteNote, TRIVIA_RE, TRIVIA, nextTrivia, isTriviaAnswer, nextTriviaLevel } from "../lib/games.js";
 
 test("dice: the server rolls and hands NYRA the exact result", () => {
   for (let i = 0; i < 50; i++) {
@@ -31,4 +31,21 @@ test("trivia: whole-word answers, accents don't matter, deck doesn't repeat", ()
   assert.ok(!isTriviaAnswer("8", null));
   const qs = new Set(Array.from({ length: 25 }, () => nextTrivia().q));
   assert.equal(qs.size, 25);
+});
+
+test("trivia: todas tienen nivel 1-3", () => {
+  for (const t of TRIVIA) assert.ok([1, 2, 3].includes(t.lvl), t.q);
+});
+
+test("nextTriviaLevel: 3 aciertos suben, 2 fallos con chat bajan, sin participación no cambia", () => {
+  const run = (s, ...ev) => ev.reduce(nextTriviaLevel, s);
+  const s0 = { lvl: 2, hits: 0, misses: 0 };
+  assert.deepEqual(run(s0, "hit", "hit"), { lvl: 2, hits: 2, misses: 0 });
+  assert.deepEqual(run(s0, "hit", "hit", "hit"), { lvl: 3, hits: 0, misses: 0 });
+  assert.equal(run({ lvl: 3, hits: 2, misses: 0 }, "hit").lvl, 3); // tope
+  assert.deepEqual(run(s0, "miss", "miss"), { lvl: 1, hits: 0, misses: 0 });
+  assert.equal(run({ lvl: 1, hits: 0, misses: 1 }, "miss").lvl, 1); // piso
+  assert.deepEqual(run(s0, "hit", "hit", "miss"), { lvl: 2, hits: 0, misses: 1 }); // un fallo corta la racha
+  assert.deepEqual(run(s0, "miss", "ignored", "miss").lvl, 1); // ignorada no resetea ni cuenta
+  assert.deepEqual(run({ lvl: 2, hits: 1, misses: 1 }, "ignored"), { lvl: 2, hits: 1, misses: 1 });
 });

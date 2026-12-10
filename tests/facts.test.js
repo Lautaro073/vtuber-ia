@@ -36,3 +36,11 @@ test("detecta pedidos de facto y su tema", () => {
   assert.equal(factTopic("tirá un facto sobre los pulpos?"), "los pulpos");
   assert.equal(factTopic("nyra un dato curioso"), "");
 });
+
+test("FactDeck.pick con filtro elige solo del filtro y cae a todos si queda vacío", () => {
+  const items = [{ q: "¿A?", lvl: 1 }, { q: "¿B?", lvl: 2 }, { q: "¿C?", lvl: 2 }];
+  const deck = new FactDeck(items, join(mkdtempSync(join(tmpdir(), "facts-")), "f.json"), t => t.q);
+  for (let i = 0; i < 2; i++) assert.equal(deck.pick("", t => t.lvl === 2).lvl, 2);
+  assert.equal(deck.pick("", t => t.lvl === 1).q, "¿A?");
+  assert.ok(deck.pick("", t => t.lvl === 9)); // sin nada en ese nivel: cualquiera
+});
