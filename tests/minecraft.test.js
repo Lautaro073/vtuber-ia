@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, MinecraftGame } from "../lib/minecraft.js";
+import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, MinecraftGame } from "../lib/minecraft.js";
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -63,6 +63,25 @@ test("elige qué herramienta fabricar", () => {
   assert.equal(nextTool(["stone_pickaxe", "wooden_sword"], 2), "stone_sword");
   assert.equal(nextTool(["stone_pickaxe", "stone_sword"]), "wooden_axe");
   assert.equal(nextTool(["stone_pickaxe", "stone_sword", "wooden_axe"]), null);
+});
+
+test("plano de la casa", () => {
+  const { walls, roof } = housePlan();
+  assert.equal(walls.length, 46); // 16 de perímetro x 3 de alto, menos los 2 de la puerta
+  assert.equal(roof.length, 25);
+  assert.ok(!walls.some(([x, y, z]) => x === 0 && z === 2 && y < 2), "deja el hueco de la puerta");
+  const ring = ([x, , z]) => Math.min(x, z, 4 - x, 4 - z);
+  assert.ok(roof.every((c, i) => i === 0 || ring(roof[i - 1]) <= ring(c)), "techo de afuera hacia adentro");
+  const inside = FURNITURE.filter(f => f.item !== "door").map(f => f.at.join());
+  assert.equal(new Set(inside).size, inside.length);
+  assert.ok(!inside.includes("3,0,1") && !inside.includes("1,0,1"), "la cabecera de la cama y donde se para quedan libres");
+});
+
+test("elige material según lo que tiene", () => {
+  assert.equal(chooseMaterial({ planks: 40, cobblestone: 64, dirt: 64 }), "planks");
+  assert.equal(chooseMaterial({ planks: 10, cobblestone: 35, dirt: 64 }), "cobblestone");
+  assert.equal(chooseMaterial({ planks: 10, cobblestone: 5, dirt: 20 }), "dirt");
+  assert.equal(chooseMaterial({ planks: 12, cobblestone: 5, dirt: 3 }), "planks");
 });
 
 test("detecta cuando arranca la noche", () => {
