@@ -1338,7 +1338,7 @@ class StreamChatManager {
   // Algo pasó en Minecraft: NYRA lo comenta si está en vivo y no hay cola (no tapa al chat)
   minecraftEvent(text) {
     if (![...this.connections.values()].some(c => c.connected) || this.queue.length > 1) return;
-    this._enqueue("NYRA", `[MINECRAFT] Estás jugando Minecraft en vivo. ${text} Comentalo con tu estilo, como quien juega en directo, en 1 oración. No pidas nada al chat.`, "idle", { rawPrompt: true }, PRI.event);
+    this._enqueue("NYRA", `[MINECRAFT] Estás jugando Minecraft en vivo y esto te acaba de pasar a vos: ${text} Contalo en primera persona, como quien está jugando ahora mismo ("me mató un zombie", "junté seis troncos"), con tu estilo y en 1 oración. No narres desde afuera ni pidas nada al chat.`, "idle", { rawPrompt: true }, PRI.event);
   }
 
   _promoPrompt() {
@@ -1796,6 +1796,7 @@ class StreamChatManager {
     }
     // Trivia abierta: el primero que escribe la respuesta gana (no hace falta nombrarla)
     if (this._trivia && isTriviaAnswer(text, this._trivia)) return this._winTrivia(username, platform);
+    if (minecraft?.ready() && minecraft.addTip(username, cleanUntrusted(text, 160))) console.log(`🟩 Minecraft: consejo de @${username} guardado`);
     const toOther = talksToOther(text, this._chatterNames(username));
     const addressed = (this.settings.respondToAll && !toOther) || /nyra/i.test(text) || (streamer && WAKE_RE.test(text));
     if (addressed) research.notice(text, { streamer });
@@ -3249,6 +3250,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     if (cond("suggestion_rule")) {
       contextBlock += `\n\n[Si un viewer te sugiere algo para el stream (estar en otra plataforma, un juego, un tema, una idea o algo para mejorar), respondé normal y agregá al final de tu respuesta [SUGERENCIA: resumen en pocas palabras]. Esa marca no se lee en voz alta: el streamer la guarda para verla después. Usala solo para sugerencias reales, no para preguntas comunes.]`;
     }
+    if (minecraft?.ready()) contextBlock += minecraft.context();
     if (live.title) contextBlock += `\n\n[Tema del directo de hoy: "${live.title}". Si alguien pregunta de qué va el live o qué estás haciendo, contáselo con tus palabras.]`;
     contextBlock += squad.context(userMessage);
     contextBlock += evolution.context(zone, query);
@@ -4249,7 +4251,7 @@ const evolution = new Evolution({ file: join(__dirname, "nyra_evolution.json"), 
 const minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame({
   host: process.env.MC_HOST || "127.0.0.1", port: Number(process.env.MC_PORT) || 25565,
   username: process.env.MC_USER || "NYRA", auth: process.env.MC_AUTH || "offline",
-  viewerPort: Number(process.env.MC_VIEWER_PORT ?? 3007), camera: process.env.MC_CAMERA || "", profilesFolder: join(__dirname, "minecraft", ".auth"),
+  viewerPort: Number(process.env.MC_VIEWER_PORT ?? 3007), camera: process.env.MC_CAMERA || "", memoryFile: join(__dirname, "nyra_minecraft.json"), profilesFolder: join(__dirname, "minecraft", ".auth"),
   onEvent: text => streamChat.minecraftEvent(text),
 }) : null;
 minecraft?.start().catch(e => console.warn("⚠️ Minecraft:", e.message));
