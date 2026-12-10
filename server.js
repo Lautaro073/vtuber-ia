@@ -4253,6 +4253,7 @@ const minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame({
   username: process.env.MC_USER || "NYRA", auth: process.env.MC_AUTH || "offline",
   viewerPort: Number(process.env.MC_VIEWER_PORT ?? 3007), camera: process.env.MC_CAMERA || "", memoryFile: join(__dirname, "nyra_minecraft.json"), profilesFolder: join(__dirname, "minecraft", ".auth"),
   onEvent: text => streamChat.minecraftEvent(text),
+  onHud: state => broadcast({ type: "mc_hud", ...state }),
 }) : null;
 minecraft?.start().catch(e => console.warn("⚠️ Minecraft:", e.message));
 

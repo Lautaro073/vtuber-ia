@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>NYRA — Minecraft</title>
+<!-- Fuente de navegador para OBS: la vista del bot (prismarine-viewer) + el HUD de Minecraft encima, con datos del bot -->
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+  img { image-rendering: pixelated; }
+  #hud { position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: calc(182px * var(--s)); --s: 3; pointer-events: none; }
+  #hud.off { display: none; }
+  .row { position: absolute; bottom: calc(24px * var(--s)); height: calc(9px * var(--s)); width: calc(81px * var(--s)); }
+  #hearts { left: 0; }
+  #food { right: 0; }
+  .row img { position: absolute; top: 0; width: calc(9px * var(--s)); }
+  #bar { position: relative; width: 100%; height: calc(22px * var(--s)); margin-bottom: calc(1px * var(--s)); }
+  #bar > img.bg { width: 100%; height: 100%; }
+  #sel { position: absolute; top: calc(-1px * var(--s)); width: calc(24px * var(--s)); height: calc(23px * var(--s)); }
+  .slot { position: absolute; top: calc(3px * var(--s)); width: calc(16px * var(--s)); height: calc(16px * var(--s)); }
+  .slot img { width: 100%; height: 100%; }
+  .slot b { position: absolute; right: calc(-1px * var(--s)); bottom: calc(-2px * var(--s)); font: bold calc(8px * var(--s)) monospace; color: #fff; text-shadow: calc(1px * var(--s)) calc(1px * var(--s)) 0 #3f3f3f; }
+  #cross { position: absolute; left: 50%; top: 50%; width: calc(15px * 3); transform: translate(-50%, -50%); opacity: .85; }
+  #hand { position: absolute; right: 13%; bottom: -4%; width: 24vh; height: 24vh; transform-origin: 80% 100%; transform: rotate(-18deg); }
+  #hand img { width: 100%; height: 100%; }
+  #hand .arm { position: absolute; right: 10%; bottom: -30%; width: 34%; height: 110%; background: #e9b99a; box-shadow: inset -1.2vh 0 0 #d09c7d; transform: rotate(8deg); }
+  #hand.swing { animation: swing .25s ease-out; }
+  @keyframes swing { 0% { transform: rotate(-18deg); } 40% { transform: rotate(-60deg) translate(-6%, -12%); } 100% { transform: rotate(-18deg); } }
+  #doing { position: absolute; left: 24px; top: 24px; font: 600 26px system-ui, sans-serif; color: #fff; background: rgba(20, 10, 40, .55); padding: 6px 14px; border-radius: 10px; }
+  #doing:empty { display: none; }
+</style>
+</head>
+<body>
+<iframe id="view"></iframe>
+<img id="cross" alt="">
+<div id="hand"></div>
+<div id="doing"></div>
+<div id="hud" class="off">
+  <div class="row" id="hearts"></div>
+  <div class="row" id="food"></div>
+  <div id="bar"><img class="bg" alt=""><img id="sel" alt=""></div>
+</div>
+<script>
+  const q = new URLSearchParams(location.search);
+  let port = q.get("port") || 3007, tex = "";
+  const $ = id => document.getElementById(id);
+  const setBase = p => {
+    port = p;
+    tex = `${location.protocol}//${location.hostname}:${port}/textures/1.21.4/`;
+    $("view").src = `${location.protocol}//${location.hostname}:${port}/`;
+    $("cross").src = tex + "gui/sprites/hud/crosshair.png";
+    document.querySelector("#bar .bg").src = tex + "gui/sprites/hud/hotbar.png";
+    $("sel").src = tex + "gui/sprites/hud/hotbar_selection.png";
+  };
+  setBase(port);
+
+  // ícono de un ítem: la textura de ítem; si es un bloque, la cara del bloque
+  const icon = name => {
+    const img = new Image(), tries = [`items/${name}`, `blocks/${name}`, `blocks/${name}_front`, `blocks/${name}_side`, `blocks/${name}_top`];
+    let i = 0;
+    img.onerror = () => { if (++i < tries.length) img.src = tex + tries[i] + ".png"; else img.remove(); };
+    img.src = tex + tries[0] + ".png";
+    return img;
+  };
+
+  // 10 íconos: lleno / medio / vacío (corazones de izquierda a derecha, comida de derecha a izquierda como en el juego)
+  const pips = (el, value, full, half, empty, rtl) => {
+    el.innerHTML = "";
+    for (let k = 0; k < 10; k++) {
+      const x = (rtl ? 9 - k : k) * 8, v = value - k * 2;
+      for (const src of [empty, v >= 2 ? full : v === 1 ? half : null]) {
+        if (!src) continue;
+        const img = new Image();
+        img.src = tex + src;
+        img.style.left = `calc(${x}px * var(--s))`;
+        el.appendChild(img);
+      }
+    }
+  };
+
+  let last = "";
+  const render = s => {
+    if (s.viewerPort && String(s.viewerPort) !== String(port)) setBase(s.viewerPort);
+    $("hud").classList.toggle("off", !!s.off);
+    if (s.off) return;
+    $("doing").textContent = s.doing ? `NYRA: ${s.doing}` : "";
+    const key = JSON.stringify([s.health, s.food, s.slot, s.hotbar]);
+    if (key === last) return;
+    last = key;
+    pips($("hearts"), Math.ceil(s.health), "gui/sprites/hud/heart/full.png", "gui/sprites/hud/heart/half.png", "gui/sprites/hud/heart/container.png", false);
+    pips($("food"), s.food, "gui/sprites/hud/food_full.png", "gui/sprites/hud/food_half.png", "gui/sprites/hud/food_empty.png", true);
+    $("sel").style.left = `calc(${s.slot * 20 - 1}px * var(--s))`;
+    document.querySelectorAll("#bar .slot").forEach(e => e.remove());
+    s.hotbar.forEach((it, k) => {
+      if (!it) return;
+      const d = document.createElement("div");
+      d.className = "slot";
+      d.style.left = `calc(${3 + k * 20}px * var(--s))`;
+      d.appendChild(icon(it.name));
+      if (it.count > 1) d.appendChild(Object.assign(document.createElement("b"), { textContent: it.count }));
+      $("bar").appendChild(d);
+    });
+    const held = s.hotbar[s.slot];
+    $("hand").innerHTML = "";
+    $("hand").appendChild(held ? icon(held.name) : Object.assign(document.createElement("div"), { className: "arm" }));
+  };
+
+  const swing = () => { const h = $("hand"); h.classList.remove("swing"); void h.offsetWidth; h.classList.add("swing"); };
+
+  const connect = () => {
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}`);
+    ws.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.type !== "mc_hud") return;
+      if (m.swing) swing(); else render(m);
+    };
+    ws.onclose = () => setTimeout(connect, 2000);
+  };
+  connect();
+</script>
+</body>
+</html>
