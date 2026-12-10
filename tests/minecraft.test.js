@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, MinecraftGame } from "../lib/minecraft.js";
+import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, parsePlan, MinecraftGame } from "../lib/minecraft.js";
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -75,27 +75,41 @@ test("objetivo que persiste: vuelve a él, salvo hambre o justo después de fall
   assert.notEqual(nextAuto(bot, [], memory, () => 0), "casa");
 });
 
-test("objetivo: se cumple, o se deja tras varios fallos seguidos, y avisa", () => {
-  const events = [], g = new MinecraftGame({ onEvent: t => events.push(t), log: { log() {}, warn() {} } });
+test("objetivo final: el dragón; avanza por pasos, se frustra sin abandonarlo y saca lo cumplido del plan", () => {
+  const events = [], g = new MinecraftGame({ log: { log() {}, warn() {} } });
   g._event = t => events.push(t);
-  g.setGoal("casa");
+  const items = [];
+  g.bot = { inventory: { items: () => items, slots: [] }, registry: { itemsByName: { iron_ingot: {} } }, nyraMemory: g.memory };
+  assert.equal(g.memory.goals[0].action, "dragon");
+  g.setGoal("casa"); // la casa es un paso del dragón: no se suma aparte
   assert.equal(g.memory.goals.length, 1);
-  g.setGoal("casa"); // no se duplica
-  assert.equal(g.memory.goals.length, 1);
-  g._trackGoal("casa", { ok: false });
-  assert.equal(g.memory.goals[0].rest, true);
-  g._trackGoal("cazar", { ok: true });
-  assert.equal(g.memory.goals[0].rest, false);
-  for (let i = 1; i < GOAL_GIVE_UP; i++) g._trackGoal("casa", { ok: false });
-  assert.equal(g.memory.goals.length, 0);
-  assert.match(events.at(-1), /Dejaste de lado/);
-  g.setGoal("casa");
-  g.memory.house = { done: true };
-  g._trackGoal("casa", { ok: true });
-  assert.equal(g.memory.goals.length, 0);
-  assert.match(events.at(-1), /Cumpliste/);
+  g._trackGoal("madera", { ok: true });
+  assert.equal(g.memory.goals[0].step, "piedra");
+  for (let i = 0; i < GOAL_GIVE_UP; i++) g._trackGoal("herramientas", { ok: false });
+  assert.equal(g.memory.goals.length, 1); // nunca lo abandona
+  assert.match(events.at(-1), /frustraste/);
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 });
+  g._trackGoal("herramientas", { ok: true });
+  assert.equal(g.memory.goals[0].step, "casa");
+  assert.ok(events.some(e => /Cumpliste un paso/.test(e)));
+  // su plan: lo cumplido sale
+  g.memory.plan = { items: [{ text: "juntar hierro", cat: "principal", actions: ["profundo"], until: { item: "iron_ingot", count: 3 }, fails: 0 }] };
+  items.push({ name: "iron_ingot", count: 3 });
+  g._trackGoal("profundo", { ok: true });
+  assert.equal(g.memory.plan.items.length, 0);
+  assert.ok(events.some(e => /Cumpliste en Minecraft: juntar hierro/.test(e)));
 });
 
+test("plan de la IA: solo acciones e ítems válidos, siempre un principal", () => {
+  const reg = { itemsByName: { iron_ingot: {}, diamond: {} } };
+  const p = parsePlan('bla {"plan":[{"texto":"hierro","categoria":"necesario","acciones":["profundo","volar"],"hasta":{"item":"minecraft:iron_ingot","cantidad":3}},{"texto":"nada","acciones":["volar"]},{"texto":"casa","categoria":"secundario","acciones":["casa"],"hasta":{"casa":true}}],"por_que":"porque sí"} bla', reg);
+  assert.equal(p.items.length, 2);
+  assert.deepEqual(p.items[0].actions, ["profundo"]);
+  assert.deepEqual(p.items[0].until, { item: "iron_ingot", count: 3 });
+  assert.equal(p.items[0].cat, "principal"); // ninguno era principal: el primero pasa a serlo
+  assert.deepEqual(p.items[1].until, { house: true });
+  assert.equal(parsePlan("no sé", reg), null);
+});
 test("hierro: herramientas y armadura según los lingotes", () => {
   const stone = ["stone_pickaxe", "stone_sword", "wooden_axe"];
   assert.equal(nextTool(stone, 0, 2), "iron_sword");

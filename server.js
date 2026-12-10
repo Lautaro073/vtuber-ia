@@ -4257,6 +4257,7 @@ const minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame({
   onHud: state => broadcast({ type: "mc_hud", ...state }),
   onLook: about => lookAtMinecraft(about),
   canLook: () => [...streamChat.connections.values()].some(c => c.connected),
+  onPlan: prompt => ai.aux.run(prompt), // ella decide sus subobjetivos camino al Ender Dragon
 }) : null;
 
 // NYRA decide mirar su casa: captura de la ventana de Minecraft (la cámara la sigue) → visión → lo comenta.
