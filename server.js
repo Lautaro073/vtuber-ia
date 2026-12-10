@@ -58,7 +58,8 @@ import { checkDiagnosticsAccess, exportCapturedTraces } from "./lib/observabilit
 import { WhisperRemoteClient } from "./lib/stt/whisper-remote-client.js";
 import { parseVote, TRIBUNAL_ASK_RE } from "./lib/tribunal.js";
 import { FactDeck, FACT_ASK_RE, factTopic, pickAvoiding } from "./lib/facts.js";
-import { NoveltyGuard } from "./lib/novelty-guard.js";
+import { NoveltyGuard, opening, closingQuestion, GENERIC_CLOSING, repeatedOpening, pickCallback } from "./lib/novelty-guard.js";
+const recentOpenings = [], recentClosings = [], usedCallbacks = new Set(); // RAM: variedad de aperturas/cierres y callbacks ya usados
 
 // Pide recordar algo dicho antes: solo ahí se busca/inyecta lo aprendido de conversaciones
 const RECALL_RE = /qu[eé] (?:te|me) (?:dij|cont)|te acord[aá]s|record[aá]s|antes (?:me )?dijiste|la otra vez|ayer (?:me )?dijiste|me hab[ií]as dicho/i;
@@ -2550,6 +2551,10 @@ class StreamChatManager {
         }
         if (n.score >= 0.6) console.log(`🔁 Repetición ${n.score.toFixed(2)}`);
         novelty.record(p.filtered);
+        if (p.filtered.split(/\s+/).filter(Boolean).length >= 6) { // respuestas cortas no cuentan
+          recentOpenings.push(opening(p.filtered)); if (recentOpenings.length > 8) recentOpenings.shift();
+          recentClosings.push(closingQuestion(p.filtered)); if (recentClosings.length > 10) recentClosings.shift();
+        }
       } catch { }
       if (opts.goalPts) live.markTold(opts.goalPts, p.filtered);
       // Al registro común recién cuando se dice: lo preparado que no sonó no existe para ninguna de las dos IA
@@ -3195,6 +3200,20 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
     if (trace) trace.techPriority = techPriority;
     const includeGiftConditions = trustedStreamer || trustedEvent || !!isDonor;
     contextBlock += orders.context({ includeGiftConditions }); // al final: mandan
+    // variedad: solo avisos al prompt, nunca se altera lo generado
+    const repOpen = repeatedOpening(recentOpenings.slice(-8));
+    if (repOpen) contextBlock += `
+
+[Variá cómo empezás: tus últimas respuestas arrancaron seguido con "${repOpen}". Empezá distinto esta vez (tus muletillas podés usarlas en otro lugar).]`;
+    if (recentClosings.slice(-10).filter(c => GENERIC_CLOSING.test(c)).length >= 3) contextBlock += `
+
+[No cierres con una pregunta genérica tipo "¿y vos qué pensás?": terminá con una afirmación, un remate o una pregunta concreta.]`;
+    if (!trustedEvent && !trustedStreamer) {
+      const cb = pickCallback(this.history, username, Date.now(), usedCallbacks);
+      if (cb) { usedCallbacks.add(cb); contextBlock += `
+
+[Más temprano en este live, ${username} te dijo: «${cb}». Si viene al caso, retomalo con naturalidad; si no, ignoralo. No inventes nada más de esa charla.]`; }
+    }
     const basePersona = adaptPersonaForProfile(this.persona, { profile, userMessage: query, isEvent: trustedEvent });
     const systemContent = basePersona + contextBlock;
     const history = selectHistoryForContext(this.history, {
@@ -3268,7 +3287,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
 
   // Registro común de las dos IA: lo que se escuchó, se leyó y se dijo
   remember(role, content, to) {
-    this.history.push({ role, to, content: String(content).replace(/\s+/g, " ").slice(0, 500) }); // con 240 perdía el hilo en mensajes largos ("¿y lo segundo?")
+    this.history.push({ role, to, t: Date.now(), content: String(content).replace(/\s+/g, " ").slice(0, 500) }); // con 240 perdía el hilo en mensajes largos ("¿y lo segundo?")
     if (this.history.length > 50) this.history.shift();
   }
 
