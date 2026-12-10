@@ -29,6 +29,13 @@ test("la acción sola no repite las últimas 2 si hay otra", () => {
   assert.equal(nextAuto(fakeBot(), ["explorar"]), "explorar"); // única opción
 });
 
+test("plan: hace el paso más avanzado que ya se pueda (no vuelve a talar si puede seguir)", () => {
+  const bot = fakeBot({ logs: true, animal: { name: "pig", position: pos(5) } });
+  const plan = { items: [{ text: "equiparme", cat: "principal", actions: ["madera", "cazar"], fails: 0 }] };
+  assert.equal(nextAuto(bot, [], { plan }), "cazar");
+  assert.equal(nextAuto(fakeBot({ logs: true }), [], { plan }), "madera"); // si el último no se puede, el anterior
+});
+
 test("prueba y error: elige más lo que le sale bien", () => {
   assert.equal(successRate(), 0.5);
   assert.equal(successRate({ ok: 8, fail: 0 }), 0.9);
