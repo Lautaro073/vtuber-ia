@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, MinecraftGame } from "../lib/minecraft.js";
+import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, MinecraftGame } from "../lib/minecraft.js";
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -94,6 +94,48 @@ test("objetivo: se cumple, o se deja tras varios fallos seguidos, y avisa", () =
   g._trackGoal("casa", { ok: true });
   assert.equal(g.memory.goals.length, 0);
   assert.match(events.at(-1), /Cumpliste/);
+});
+
+test("hierro: herramientas y armadura según los lingotes", () => {
+  const stone = ["stone_pickaxe", "stone_sword", "wooden_axe"];
+  assert.equal(nextTool(stone, 0, 2), "iron_sword");
+  assert.equal(nextTool(stone, 0, 3), "iron_pickaxe");
+  assert.equal(nextTool([...stone, "iron_pickaxe", "iron_sword"], 0, 9), null);
+  const inv = (names, worn = {}) => ({ inventory: { items: () => names.map(name => ({ name })), slots: worn } });
+  assert.equal(nextArmor(inv([]), 8).item, "iron_chestplate");
+  assert.equal(nextArmor(inv([]), 5).item, "iron_helmet"); // no le alcanza para pechera ni grebas
+  assert.equal(nextArmor(inv([], { 6: { name: "iron_chestplate" } }), 7).item, "iron_leggings"); // la que tiene puesta no la repite
+  assert.equal(nextArmor(inv([]), 3), null);
+  assert.equal(SMELT.raw_iron, "iron_ingot");
+  assert.equal(SMELT.beef, "cooked_beef");
+});
+
+test("mañas: de novata usa lo mejor y quema madera; aprendidas, ahorra", () => {
+  const items = names => names.map(([name, count = 1]) => ({ name, count }));
+  const reg = { itemsByName: { wooden_pickaxe: { id: 1 }, stone_pickaxe: { id: 2 }, iron_pickaxe: { id: 3 } } };
+  const bot = inv => ({ inventory: { items: () => items(inv) }, registry: reg });
+  const picks = bot([["wooden_pickaxe"], ["stone_pickaxe"], ["iron_pickaxe"]]);
+  assert.equal(pickFor(picks, { name: "stone" }, false).name, "iron_pickaxe"); // novata: el mejor
+  assert.equal(pickFor(picks, { name: "stone", harvestTools: { 1: true, 2: true, 3: true } }, true).name, "wooden_pickaxe");
+  assert.equal(pickFor(picks, { name: "iron_ore", harvestTools: { 2: true, 3: true } }, true).name, "stone_pickaxe");
+  assert.equal(pickFor(bot([["wooden_pickaxe"]]), { name: "iron_ore", harvestTools: { 2: true, 3: true } }, true), undefined);
+  const wood = bot([["oak_planks", 10], ["coal", 2]]);
+  assert.equal(fuelOf(wood, false).name, "oak_planks"); // novata: lo primero que encuentra
+  assert.equal(fuelOf(wood, true).name, "coal");
+  assert.equal(fuelOf(bot([["oak_planks", 10]]), true), undefined); // guarda la madera
+  assert.equal(fuelOf(bot([["oak_planks", 40]]), true).name, "oak_planks"); // le sobra: la usa
+  assert.equal(lessonFromTip("no gastes el pico de hierro en piedra"), "ahorrar_pico");
+  assert.equal(lessonFromTip("usá carbón en el horno"), "combustible");
+  assert.equal(lessonFromTip("andá a talar"), null);
+});
+
+test("aprende una maña una sola vez y la cuenta", () => {
+  const events = [], g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  g._event = t => events.push(t);
+  assert.equal(g.learn("combustible", "porque sí"), true);
+  assert.equal(g.learn("combustible", "otra vez"), false);
+  assert.equal(events.length, 1);
+  assert.match(events[0], /carbón/);
 });
 
 test("plano de la casa", () => {
