@@ -93,17 +93,43 @@
   // cubo en el cuadro de 16x16 del slot (vista de inventario: arriba, frente a la izquierda, costado a la derecha, con sombra)
   // [u.x, u.y, v.x, v.y por texel (de 16), origen x, y, sombra]: arriba (1,4)-(8,0.5)-(15,4)-(8,7.5), lados de 8 de alto
   const FACE = { up: [7 / 16, -3.5 / 16, 7 / 16, 3.5 / 16, 1, 4, 0], north: [7 / 16, 3.5 / 16, 0, 8 / 16, 1, 4, 0.2], east: [7 / 16, -3.5 / 16, 0, 8 / 16, 8, 7.5, 0.4] };
-  const drawCube = async (x, name, layers) => {
+  // h = altura del cubo (1 = bloque entero; la cama es más baja)
+  const drawCube = async (x, name, layers, h = 1) => {
     for (const layer of layers) for (const f of ["up", "north", "east"]) {
-      const face = layer[f]; if (!face?.src) continue;
-      let img = await loadImg(face.src); if (!img) continue;
+      const face = layer[f]; if (!face?.src && !face?.img) continue;
+      let img = face.img || await loadImg(face.src); if (!img) continue;
       if (face.tint) img = tinted(img, TINT[name] || "#7cbd6b");
-      const [a, b, c, d, e, g, shade] = FACE[f];
-      x.save(); x.setTransform(a * K * 16 / img.width, b * K * 16 / img.width, c * K * 16 / img.width, d * K * 16 / img.width, e * K, g * K);
-      x.drawImage(img, 0, 0, img.width, img.width); // las texturas animadas son tiras: solo el primer cuadro
-      if (shade) { x.globalCompositeOperation = "source-atop"; x.fillStyle = `rgba(0,0,0,${shade})`; x.fillRect(0, 0, img.width, img.width); }
+      const [a, b, c, d, e, g, shade] = FACE[f], w = img.width, ih = face.img ? img.height : w; // texturas animadas: solo el primer cuadro
+      const hv = f === "up" ? 1 : h;
+      x.save(); x.setTransform(a * K * 16 / w, b * K * 16 / w, c * K * 16 * hv / ih, d * K * 16 * hv / ih, e * K, (g + 8 * (1 - h)) * K);
+      x.drawImage(img, 0, 0, w, ih, 0, 0, w, ih);
+      if (shade) { x.globalCompositeOperation = "source-atop"; x.fillStyle = `rgba(0,0,0,${shade})`; x.fillRect(0, 0, w, ih); }
       x.restore();
     }
+  };
+  // recorta (y opcionalmente apila / rota 90°) partes de una textura de entidad en un canvas
+  const crop = (img, parts, rotate) => {
+    const W = Math.max(...parts.map(p => p[2])), H = parts.reduce((s, p) => s + p[3], 0);
+    const c = Object.assign(document.createElement("canvas"), rotate ? { width: H, height: W } : { width: W, height: H }), t = c.getContext("2d");
+    if (rotate) { t.translate(H, 0); t.rotate(Math.PI / 2); }
+    let y = 0;
+    for (const [sx, sy, w, hh] of parts) { t.drawImage(img, sx, sy, w, hh, 0, y, w, hh); y += hh; }
+    return c;
+  };
+  // cofre y cama: el juego también los dibuja desde la textura del modelo, no hay ícono suelto
+  const special = async name => {
+    if (/^(chest|trapped_chest)$/.test(name)) {
+      const t = await loadImg(`entity/chest/${name === "chest" ? "normal" : "trapped"}.png`); if (!t) return null;
+      const front = crop(t, [[14, 14, 14, 5], [14, 33, 14, 10]]);
+      front.getContext("2d").drawImage(t, 1, 1, 2, 4, 6, 2, 2, 4); // la traba
+      return { layers: [{ up: { img: crop(t, [[14, 0, 14, 14]]) }, north: { img: front }, east: { img: crop(t, [[0, 14, 14, 5], [0, 33, 14, 10]]) } }] };
+    }
+    const bed = name.match(/^(\w+)_bed$/);
+    if (bed) {
+      const t = await loadImg(`entity/bed/${bed[1]}.png`); if (!t) return null;
+      return { h: 9 / 16, layers: [{ up: { img: crop(t, [[6, 6, 16, 16]]) }, north: { img: crop(t, [[0, 6, 6, 16]], true) }, east: { img: crop(t, [[22, 6, 6, 16]], true) } }] };
+    }
+    return null;
   };
   // número con la fuente del juego (font/ascii.png: grilla de 16x16 caracteres de 8x8, los dígitos miden 5 de ancho)
   const drawCount = async (x, n) => {
@@ -125,8 +151,8 @@
   const drawSlot = async (c, it) => {
     c.width = c.height = 18 * K;
     const x = c.getContext("2d"); x.imageSmoothingEnabled = false;
-    const layers = await cubeFaces(it.name);
-    if (layers) await drawCube(x, it.name, layers);
+    const sp = await special(it.name), layers = sp?.layers || await cubeFaces(it.name);
+    if (layers) await drawCube(x, it.name, layers, sp?.h);
     else for (const src of [`items/${it.name}.png`, `blocks/${it.name}.png`]) {
       const img = await loadImg(src);
       if (img) { x.drawImage(img, 0, 0, img.width, img.width, 0, 0, 16 * K, 16 * K); break; }
