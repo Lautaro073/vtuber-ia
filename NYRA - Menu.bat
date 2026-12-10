@@ -37,7 +37,8 @@ if "%op%"=="0" exit /b
 goto menu
 
 :nyra
-start "NYRA - Server" /d "%NYRA_DIR%" cmd /k node server.js
+rem --watch: se reinicia solo cuando cambia el codigo (no con los .json de memoria ni el .env)
+start "NYRA - Server" /d "%NYRA_DIR%" cmd /k node --watch server.js
 rem esperar a que levante antes de abrir el panel
 timeout /t 6 /nobreak >nul
 start "" "http://localhost:3000/panel"
@@ -53,7 +54,7 @@ start "NYRA - Solo escucha Discord" /d "%NYRA_DIR%" cmd /k "set PORT=3005&& set 
 goto menu
 
 :todo
-start "NYRA - Server" /d "%NYRA_DIR%" cmd /k node server.js
+start "NYRA - Server" /d "%NYRA_DIR%" cmd /k node --watch server.js
 start "NYRA - Tunel" cmd /k cloudflared tunnel run
 timeout /t 6 /nobreak >nul
 start "" "http://localhost:3000/panel"
