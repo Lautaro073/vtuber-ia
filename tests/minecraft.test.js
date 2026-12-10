@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, MinecraftGame } from "../lib/minecraft.js";
+import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, MinecraftGame } from "../lib/minecraft.js";
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -64,6 +64,36 @@ test("elige qué herramienta fabricar", () => {
   assert.equal(nextTool(["stone_pickaxe", "wooden_sword"], 2), "stone_sword");
   assert.equal(nextTool(["stone_pickaxe", "stone_sword"]), "wooden_axe");
   assert.equal(nextTool(["stone_pickaxe", "stone_sword", "wooden_axe"]), null);
+});
+
+test("objetivo que persiste: vuelve a él, salvo hambre o justo después de fallar", () => {
+  const bot = { ...fakeBot({ logs: true, animal: { name: "cow", position: pos(5) } }), food: 20, nyraMemory: {} }; // sin casa: "casa" disponible
+  const memory = { actions: {}, goals: [{ action: "casa", fails: 0 }] };
+  for (let i = 0; i < 10; i++) assert.equal(nextAuto(bot, ["casa", "casa"], memory), "casa"); // no lo frena el "no repetir"
+  assert.equal(nextAuto({ ...bot, food: 10 }, [], memory), "cazar"); // con hambre, primero comida
+  memory.goals[0].rest = true;
+  assert.notEqual(nextAuto(bot, [], memory, () => 0), "casa");
+});
+
+test("objetivo: se cumple, o se deja tras varios fallos seguidos, y avisa", () => {
+  const events = [], g = new MinecraftGame({ onEvent: t => events.push(t), log: { log() {}, warn() {} } });
+  g._event = t => events.push(t);
+  g.setGoal("casa");
+  assert.equal(g.memory.goals.length, 1);
+  g.setGoal("casa"); // no se duplica
+  assert.equal(g.memory.goals.length, 1);
+  g._trackGoal("casa", { ok: false });
+  assert.equal(g.memory.goals[0].rest, true);
+  g._trackGoal("cazar", { ok: true });
+  assert.equal(g.memory.goals[0].rest, false);
+  for (let i = 1; i < GOAL_GIVE_UP; i++) g._trackGoal("casa", { ok: false });
+  assert.equal(g.memory.goals.length, 0);
+  assert.match(events.at(-1), /Dejaste de lado/);
+  g.setGoal("casa");
+  g.memory.house = { done: true };
+  g._trackGoal("casa", { ok: true });
+  assert.equal(g.memory.goals.length, 0);
+  assert.match(events.at(-1), /Cumpliste/);
 });
 
 test("plano de la casa", () => {
