@@ -17,6 +17,7 @@ echo   5. agy modo NYRA: apagar plugins y MCP (responde mas rapido)
 echo   6. agy: volver a prender los plugins y MCP de antes
 echo   7. Hacer clips del live (deja 1 video en D:\nyra-autoclips\input)
 echo   8. NYRA responde comentarios de TikTok (la 1ra vez pide autorizar)
+echo   9. Prender el server de Minecraft (para que NYRA juegue)
 echo   0. Salir
 echo.
 echo  Cada opcion se abre en su propia ventana. Para apagarla, cerra esa ventana.
@@ -33,6 +34,7 @@ if "%op%"=="5" goto agy_off
 if "%op%"=="6" goto agy_on
 if "%op%"=="7" goto clips
 if "%op%"=="8" goto tiktok
+if "%op%"=="9" goto minecraft
 if "%op%"=="0" exit /b
 goto menu
 
@@ -75,4 +77,9 @@ goto menu
 
 :tiktok
 start "NYRA - Comentarios TikTok" /d "%NYRA_DIR%" cmd /k node scripts\tiktok-comentarios.mjs
+goto menu
+
+:minecraft
+rem Paper 1.21.4 local (solo esta PC). Para apagarlo bien: escribir "stop" en esa ventana
+start "NYRA - Minecraft" powershell -NoProfile -ExecutionPolicy Bypass -NoExit -File "%NYRA_DIR%\scripts\minecraft-server.ps1"
 goto menu
