@@ -74,6 +74,39 @@ test("elige qué herramienta fabricar", () => {
   assert.equal(nextTool(["stone_pickaxe", "stone_sword", "wooden_axe"]), null);
 });
 
+test("prioriza el equipo de piedra disponible aunque el plan principal siga minando o explorando", () => {
+  const items = [
+    ["oak_log", 1], ["wheat_seeds", 1], ["rotten_flesh", 2], ["cobblestone", 38],
+    ["chicken", 2], ["egg", 1], ["dirt", 25], ["birch_log", 1], ["oak_planks", 9],
+    ["stick", 1], ["wooden_pickaxe", 1], ["wooden_sword", 1],
+  ].map(([name, count]) => ({ name, count }));
+  const bot = {
+    ...fakeBot(), food: 15,
+    inventory: { items: () => items, slots: [] },
+    registry: { blocksByName: { crafting_table: { id: 3 } } },
+    findBlock: () => ({ name: "crafting_table" }),
+  };
+  const tools = { text: "Fabricar pico y espada de piedra", cat: "necesario", actions: ["herramientas"], fails: 0 };
+  assert.equal(nextTool(items.map(i => i.name), 38), "stone_pickaxe");
+  assert.ok(available(bot).includes("herramientas"));
+  for (const action of ["minar", "explorar"]) {
+    const memory = { actions: {}, goals: [{ action: "dragon" }], plan: { items: [
+      tools,
+      { text: "Juntar recursos", cat: "principal", actions: [action], fails: 0 },
+    ] } };
+    assert.equal(nextAuto(bot, [action, action, action], memory), "herramientas", action);
+    assert.equal(nextAuto(bot, [action, "herramientas", "herramientas"], memory), action);
+  }
+  // Completa la espada antes de retomar el principal; equipada, respeta el plan.
+  const memory = { actions: {}, plan: { items: [tools,
+    { text: "Explorar", cat: "principal", actions: ["explorar"], fails: 0 },
+  ] } };
+  items.push({ name: "stone_pickaxe", count: 1 });
+  assert.equal(nextAuto(bot, ["herramientas"], memory), "herramientas");
+  items.push({ name: "stone_sword", count: 1 });
+  assert.equal(nextAuto(bot, ["herramientas", "herramientas"], memory), "explorar");
+});
+
 test("objetivo que persiste: vuelve a él, salvo hambre o justo después de fallar", () => {
   const bot = { ...fakeBot({ logs: true, animal: { name: "cow", position: pos(5) } }), food: 20, nyraMemory: {} }; // sin casa: "casa" disponible
   const memory = { actions: {}, goals: [{ action: "casa", fails: 0 }] };
