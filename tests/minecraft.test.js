@@ -122,7 +122,9 @@ test("hierro: herramientas y armadura según los lingotes", () => {
   const stone = ["stone_pickaxe", "stone_sword", "wooden_axe"];
   assert.equal(nextTool(stone, 0, 2), "iron_sword");
   assert.equal(nextTool(stone, 0, 3), "iron_pickaxe");
-  assert.equal(nextTool([...stone, "iron_pickaxe", "iron_sword"], 0, 9), null);
+  assert.equal(nextTool([...stone, "iron_pickaxe", "iron_sword"], 0, 9), "shield"); // con pico y espada de hierro, el escudo
+  assert.equal(nextTool([...stone, "iron_pickaxe", "iron_sword", "shield"], 0, 9), null);
+  assert.equal(nextTool([...stone, "iron_pickaxe"], 0, 1), "shield"); // sin hierro para espada, el escudo igual
   const inv = (names, worn = {}) => ({ inventory: { items: () => names.map(name => ({ name })), slots: worn } });
   assert.equal(nextArmor(inv([]), 8).item, "iron_chestplate");
   assert.equal(nextArmor(inv([]), 5).item, "iron_helmet"); // no le alcanza para pechera ni grebas
