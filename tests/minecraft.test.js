@@ -231,3 +231,75 @@ test("después de morir, con la maña aprendida se equipa antes de retomar el ob
   const sabe = { actions: {}, goals: [goal], lessons: { equiparse: {} } };
   assert.equal(nextAuto(bot, [], sabe), "madera"); // sin herramientas a mano: primero madera para hacerlas
 });
+
+// Armor counts only when worn, not just carried in the inventory.
+const nightBot = ({ names = ["iron_sword", "stone_pickaxe", "bread"], worn = { 6: { name: "iron_chestplate" }, 7: { name: "iron_leggings" } }, health = 20, time = 14000 } = {}) => ({
+  ...fakeBot({ health }), food: 20, time: { timeOfDay: time },
+  inventory: { items: () => names.map(name => ({ name, count: 1 })), slots: worn },
+  registry: { blocksByName: {}, foodsByName: { bread: {}, rotten_flesh: {}, chicken: {} } },
+  findBlock: () => null,
+});
+
+test("night without gear prioritizes refugio over the exploration plan", () => {
+  const bot = nightBot({ names: [], worn: {} });
+  const memory = { actions: {}, plan: { items: [{ text: "Explore", cat: "principal", actions: ["explorar"], fails: 0 }] } };
+  assert.ok(available(bot).includes("refugio"));
+  assert.equal(nextAuto(bot, [], memory, () => 0), "refugio");
+});
+
+test("night-ready equipment allows normal play without refugio", () => {
+  for (const names of [
+    ["iron_sword", "bread"], ["diamond_sword", "bread"], ["netherite_sword", "bread"],
+    ["stone_sword", "shield", "bread"],
+  ]) {
+    const bot = nightBot({ names, health: 14 });
+    assert.ok(!available(bot).includes("refugio"), names.join(", "));
+    for (const rand of [0, 0.5, 0.99]) assert.notEqual(nextAuto(bot, [], { actions: {} }, () => rand), "refugio");
+  }
+  const bot = nightBot({ worn: { 5: { name: "diamond_helmet" }, 8: { name: "netherite_boots" } } });
+  assert.ok(!available(bot).includes("refugio"));
+});
+
+test("refugio remains available without a suitable weapon, worn armor, health or safe food", () => {
+  for (const options of [
+    { names: ["stone_sword", "bread"] }, { names: ["golden_sword", "shield", "bread"] },
+    { worn: { 6: { name: "iron_chestplate" } } },
+    { worn: { 6: { name: "golden_chestplate" }, 7: { name: "chainmail_leggings" } } },
+    { names: ["iron_sword", "bread", "iron_chestplate", "iron_leggings"], worn: {} },
+    { health: 13 }, { names: ["iron_sword"] },
+    { names: ["iron_sword", "rotten_flesh", "chicken"] },
+  ]) assert.ok(available(nightBot(options)).includes("refugio"), JSON.stringify(options));
+});
+
+test("good gear with low HP still selects refugio at night and descansar by day", () => {
+  const bot = nightBot({ health: 8 });
+  assert.ok(available(bot).includes("refugio"));
+  assert.equal(nextAuto(bot, []), "refugio");
+  bot.time.timeOfDay = 6000;
+  assert.ok(!available(bot).includes("refugio"));
+  assert.equal(nextAuto(bot, []), "descansar");
+});
+
+test("night blocks profundo even when requested by the plan or goal", () => {
+  const bot = nightBot();
+  assert.ok(!available(bot).includes("profundo"));
+  const plan = { items: [{ text: "Buscar hierro", cat: "principal", actions: ["profundo"], fails: 0 }] };
+  assert.notEqual(nextAuto(bot, [], { actions: {}, plan }), "profundo");
+  assert.notEqual(nextAuto(bot, [], { actions: {}, goals: [{ action: "profundo" }] }), "profundo");
+  bot.time.timeOfDay = 6000;
+  assert.ok(available(bot).includes("profundo"));
+  assert.equal(nextAuto(bot, [], { actions: {}, plan }), "profundo");
+});
+
+test("refugio tries sleeping at home or in a bed before digging", async () => {
+  const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  g.bot = { ...nightBot(), waitForChunksToLoad: async () => {} };
+  const slept = { ok: true, text: "Slept in bed." };
+  g.memory.house = { done: true };
+  g._dormirEnCasa = async () => slept;
+  assert.equal(await g._refugio(), slept);
+  g._dormirEnCasa = async () => null;
+  g.memory.bed = [0, 64, 0];
+  g._dormirEnCama = async () => slept;
+  assert.equal(await g._refugio(), slept);
+});
