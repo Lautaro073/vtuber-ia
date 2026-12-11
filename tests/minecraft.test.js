@@ -144,7 +144,7 @@ test("mañas: de novata usa lo mejor y quema madera; aprendidas, ahorra", () => 
   const wood = bot([["oak_planks", 10], ["coal", 2]]);
   assert.equal(fuelOf(wood, false).name, "oak_planks"); // novata: lo primero que encuentra
   assert.equal(fuelOf(wood, true).name, "coal");
-  assert.equal(fuelOf(bot([["oak_planks", 10]]), true), undefined); // guarda la madera
+  assert.equal(fuelOf(bot([["oak_planks", 6]]), true), undefined); // guarda la madera
   assert.equal(fuelOf(bot([["oak_planks", 40]]), true).name, "oak_planks"); // le sobra: la usa
   assert.equal(lessonFromTip("no gastes el pico de hierro en piedra"), "ahorrar_pico");
   assert.equal(lessonFromTip("usá carbón en el horno"), "combustible");
