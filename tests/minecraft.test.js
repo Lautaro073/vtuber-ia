@@ -21,7 +21,7 @@ test("solo ofrece acciones posibles", () => {
   const all = available(fakeBot({ logs: true, animal: { name: "cow", position: pos(10) }, hostile: { name: "zombie", position: pos(10) } }));
   assert.deepEqual(all, ["madera", "explorar", "cazar", "pelear"]);
   assert.deepEqual(available(fakeBot({ hostile: { name: "zombie", position: pos(50) } })), ["explorar"]); // lejos no cuenta
-  assert.deepEqual(available(fakeBot({ hostile: { name: "zombie", position: pos(5) }, health: 8 })), ["explorar", "descansar"]); // con poca vida no sale a pelear: descansa
+  assert.deepEqual(available(fakeBot({ hostile: { name: "zombie", position: pos(5) }, health: 8 })), ["explorar"]); // con poca vida no sale a pelear (sin comida tampoco descansa)
 });
 
 test("la acción sola no repite las últimas 2 si hay otra", () => {
