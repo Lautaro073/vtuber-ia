@@ -232,9 +232,15 @@ test("después de morir, con la maña aprendida se equipa antes de retomar el ob
   assert.equal(nextAuto(bot, [], sabe), "madera"); // sin herramientas a mano: primero madera para hacerlas
 });
 
+class BedPosition {
+  constructor(x = 0, y = 64, z = 0) { Object.assign(this, { x, y, z }); }
+  distanceTo(p) { return Math.hypot(this.x - p.x, this.y - p.y, this.z - p.z); }
+}
+
 // Armor counts only when worn, not just carried in the inventory.
 const nightBot = ({ names = ["iron_sword", "stone_pickaxe", "bread"], worn = { 6: { name: "iron_chestplate" }, 7: { name: "iron_leggings" } }, health = 20, time = 14000 } = {}) => ({
   ...fakeBot({ health }), food: 20, time: { timeOfDay: time },
+  entity: { position: new BedPosition() },
   inventory: { items: () => names.map(name => ({ name, count: 1 })), slots: worn },
   registry: { blocksByName: {}, foodsByName: { bread: {}, rotten_flesh: {}, chicken: {} } },
   findBlock: () => null,
@@ -258,6 +264,24 @@ test("night-ready equipment allows normal play without refugio", () => {
   }
   const bot = nightBot({ worn: { 5: { name: "diamond_helmet" }, 8: { name: "netherite_boots" } } });
   assert.ok(!available(bot).includes("refugio"));
+});
+
+test("night-ready bot prioritizes a reachable bed at night, then resumes by day", () => {
+  for (const distance of [3, 48, 96]) {
+    const bot = nightBot();
+    bot.nyraMemory.bed = [distance, 64, 0];
+    const memory = { plan: { items: [{ actions: ["explorar"], fails: 0 }] } };
+    assert.equal(nightStarted(12900, bot.time.timeOfDay), true);
+    assert.ok(available(bot).includes("refugio"));
+    assert.equal(nextAuto(bot, ["refugio", "refugio"], memory), "refugio");
+    bot.time.timeOfDay = 0;
+    assert.ok(!available(bot).includes("refugio"));
+    assert.equal(nextAuto(bot, [], memory), "explorar");
+  }
+  const bot = nightBot();
+  bot.nyraMemory.bed = [97, 64, 0];
+  assert.ok(!available(bot).includes("refugio"));
+  assert.notEqual(nextAuto(bot, []), "refugio");
 });
 
 test("refugio remains available without a suitable weapon, worn armor, health or safe food", () => {
@@ -293,7 +317,7 @@ test("night blocks profundo even when requested by the plan or goal", () => {
 
 test("refugio tries sleeping at home or in a bed before digging", async () => {
   const g = new MinecraftGame({ log: { log() {}, warn() {} } });
-  g.bot = { ...nightBot(), waitForChunksToLoad: async () => {} };
+  g.bot = { ...nightBot({ names: [], worn: {} }), waitForChunksToLoad: async () => {} };
   const slept = { ok: true, text: "Slept in bed." };
   g.memory.house = { done: true };
   g._dormirEnCasa = async () => slept;
@@ -302,4 +326,63 @@ test("refugio tries sleeping at home or in a bed before digging", async () => {
   g.memory.bed = [0, 64, 0];
   g._dormirEnCama = async () => slept;
   assert.equal(await g._refugio(), slept);
+});
+
+test("night-ready refugio sleeps in the remembered bed and wakes without using the house", async () => {
+  const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  g.memory.house = { done: true };
+  g.memory.bed = [96, 64, 0];
+  const bed = { name: "red_bed", position: new BedPosition(...g.memory.bed) };
+  g.bot = { ...nightBot(), nyraMemory: g.memory, waitForChunksToLoad: async () => {},
+    blockAt: p => { assert.deepEqual(p, bed.position); return bed; },
+    sleep: async b => { assert.equal(b, bed); g.bot.isSleeping = true; g.bot.time.timeOfDay = 1000; },
+    wake: async () => { g.bot.isSleeping = false; },
+  };
+  g._goto = async p => { g.bot.entity.position = p; return true; };
+  g._dormirEnCasa = async () => assert.fail("Equipped bot should only try its bed");
+  g.current = { name: "refugio" };
+  assert.equal((await g._refugio()).ok, true);
+  assert.equal(g.bot.time.timeOfDay, 1000);
+  assert.equal(g.bot.isSleeping, false);
+  assert.ok(!available(g.bot).includes("refugio"));
+});
+
+test("night-ready refugio returns without shelter when the bed is absent, far or fails", async () => {
+  for (const reason of ["absent", "far", "path", "missing", "monsters"]) {
+    const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+    g.memory.house = { done: true };
+    if (reason !== "absent") g.memory.bed = [reason === "far" ? 97 : 48, 64, 0];
+    g.bot = { ...nightBot(), nyraMemory: g.memory, waitForChunksToLoad: async () => {},
+      blockAt: () => reason === "missing" ? { name: "air" } : { name: "red_bed" },
+      sleep: async () => { throw new Error("Monsters nearby"); },
+    };
+    g._journal = () => {};
+    g._goto = async p => { if (reason === "path") return false; g.bot.entity.position = p; return true; };
+    g._dormirEnCasa = async () => assert.fail("Equipped bot should not shelter in the house");
+    g._cama = async () => assert.fail("Equipped bot should not craft a bed here");
+    g._caja = async () => assert.fail("Equipped bot should not build shelter");
+    const started = Date.now();
+    assert.equal(await g._refugio(), null, reason);
+    if (["path", "missing", "monsters"].includes(reason)) {
+      assert.ok(g.bot.nyraBedFailAt >= started, reason);
+      assert.ok(!available(g.bot).includes("refugio"), reason);
+      assert.notEqual(nextAuto(g.bot, ["refugio"]), "refugio", reason);
+    }
+  }
+});
+
+
+test("a failed bed attempt blocks retries for eight minutes without blocking emergency shelter", () => {
+  const bot = nightBot();
+  bot.nyraMemory.bed = [48, 64, 0];
+  bot.nyraBedFailAt = Date.now() - 7.5 * 60000;
+  assert.ok(!available(bot).includes("refugio"));
+  assert.notEqual(nextAuto(bot, ["refugio"]), "refugio");
+  bot.health = 8;
+  assert.ok(available(bot).includes("refugio"));
+  assert.equal(nextAuto(bot, []), "refugio");
+  bot.health = 20;
+  bot.nyraBedFailAt = Date.now() - 8 * 60000 - 1000;
+  assert.ok(available(bot).includes("refugio"));
+  assert.equal(nextAuto(bot, ["refugio"]), "refugio");
 });
