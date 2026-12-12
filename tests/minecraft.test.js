@@ -522,3 +522,263 @@ test("Minecraft stop still disconnects the bot when viewer shutdown fails", asyn
   await assert.rejects(g.stop(), /viewer shutdown failed/);
   assert.equal(g.bot, null);
 });
+
+// Mining tests use an in-memory world: no Minecraft connection or live files.
+const mining = await import("../lib/minecraft.js");
+class Vec3 {
+  constructor(x, y, z) { Object.assign(this, { x, y, z }); }
+  offset(x, y, z) { return new Vec3(this.x + x, this.y + y, this.z + z); }
+  floored() { return new Vec3(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)); }
+  equals(p) { return this.x === p.x && this.y === p.y && this.z === p.z; }
+  distanceTo(p) { return Math.hypot(this.x - p.x, this.y - p.y, this.z - p.z); }
+  toString() { return [this.x, this.y, this.z].join(","); }
+}
+const mp = (x, y = 16, z = 0) => new Vec3(x, y, z);
+function miningWorld() {
+  const cells = new Map();
+  const put = (p, name, harvestTools) => cells.set(p.toString(), { position: p, name, harvestTools,
+    boundingBox: ["air", "cave_air", "water", "lava", "torch"].includes(name) ? "empty" : "block" });
+  const blockAt = p => cells.get(p.floored().toString()) || { position: p.floored(), name: "stone", boundingBox: "block", harvestTools: { 2: true, 3: true } };
+  return { cells, put, blockAt };
+}
+function miningGame(world = miningWorld(), name = "minar") {
+  const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  const inventory = [{ name: "stone_pickaxe", type: 2, count: 1, maxDurability: 1000, durabilityUsed: 0 }];
+  g.bot = { health: 20, food: 20, entity: { position: mp(0) }, world: {},
+    inventory: { items: () => inventory },
+    registry: { itemsByName: { stone_pickaxe: { id: 2 }, iron_pickaxe: { id: 3 } },
+      blocksByName: Object.fromEntries(["stone", "andesite", "diorite", "granite", "iron_ore", "coal_ore", "diamond_ore", "deepslate_diamond_ore", "deepslate_iron_ore", "deepslate_coal_ore"].map((n, i) => [n, { id: i, name: n }])) },
+    blockAt: world.blockAt,
+    findBlocks: ({ matching, maxDistance, count }) => [...world.cells.values()].filter(b => b.position.distanceTo(g.bot.entity.position) <= maxDistance && matching.includes(g.bot.registry.blocksByName[b.name]?.id)).slice(0, count).map(b => b.position),
+    pathfinder: { goto: async goal => { g.bot.entity.position = goal.pos.offset(-1, 0, 0); }, setGoal() {} },
+    equip: async () => {}, unequip: async () => {},
+    dig: async block => { world.put(block.position, "air"); inventory[0].durabilityUsed++;
+      const drop = block.name === "stone" ? "cobblestone" : block.name === "iron_ore" ? "raw_iron" : block.name === "coal_ore" ? "coal" : block.name;
+      const item = inventory.find(i => i.name === drop);
+      if (item) item.count++; else inventory.push({ name: drop, count: 1 }); },
+  };
+  g.current = { name };
+  g._connected = true;
+  g._libs = { pf: { goals: { GoalLookAtBlock: class { constructor(pos) { this.pos = pos; } }, GoalNear: class {} } } };
+  g._pickup = async () => "";
+  g._journal = () => {};
+  g._save = () => {};
+  return { g, inventory, world };
+}
+
+test("seen ores require an air face within eight blocks, never fluids, diagonals or unloaded cells", () => {
+  assert.equal(typeof mining.seenOres, "function", "fair ore detection is missing");
+  const w = miningWorld(), origin = mp(0);
+  for (const p of [mp(1), mp(3), mp(5), mp(7), mp(-2), mp(-4), mp(-6), mp(9)]) w.put(p, "iron_ore");
+  w.put(mp(1, 17), "air"); w.put(mp(3, 17), "cave_air"); w.put(mp(5, 17), "water");
+  w.put(mp(7, 17, 1), "air"); w.put(mp(-2, 17), "lava"); w.put(mp(9, 17), "air");
+  const candidates = [mp(1), mp(3), mp(5), mp(7), mp(-2), mp(-4), mp(-6), mp(9)];
+  assert.deepEqual(mining.seenOres(p => p.equals(mp(-6, 17)) ? null : w.blockAt(p), candidates, origin).map(p => p.x), [1, 3]);
+});
+
+test("vein neighbours include diagonals of the same ore, exclude the root and other ore types", () => {
+  assert.equal(typeof mining.veinNeighbours, "function", "26-neighbour vein traversal is missing");
+  const w = miningWorld(), root = mp(0);
+  w.put(root, "iron_ore"); w.put(mp(1, 17, 1), "iron_ore"); w.put(mp(-1, 15, -1), "iron_ore");
+  w.put(mp(1), "coal_ore"); w.put(mp(2), "iron_ore");
+  assert.deepEqual(mining.veinNeighbours(w.blockAt, root, "iron_ore").map(p => [p.x, p.y, p.z]).sort(), [[-1, 15, -1], [1, 17, 1]]);
+});
+
+test("harvest follows a newly exposed vein and caps it at twelve blocks", async () => {
+  const { g, world, inventory } = miningGame();
+  for (let x = 1; x <= 16; x++) world.put(mp(x), "iron_ore", { 2: true });
+  world.put(mp(0), "air");
+  const done = await g._harvest([mp(1)], 24, block => pickFor(g.bot, block), ["minar"]);
+  assert.equal(done, 12);
+  assert.equal(inventory.find(i => i.name === "raw_iron").count, 12);
+  assert.equal(world.blockAt(mp(13)).name, "iron_ore");
+});
+
+test("multiple visible seeds of one connected vein share the twelve-block cap", async () => {
+  const { g, world } = miningGame();
+  g.bot.entity.position = mp(0, 15);
+  g.bot.pathfinder.goto = async () => {}; // keep every seed in the visibility radius
+  const seeds = [];
+  for (let x = -7; x <= 7; x++) { seeds.push(mp(x)); world.put(mp(x), "iron_ore", { 2: true }); world.put(mp(x, 17), "air"); }
+  assert.equal(await g._harvest(seeds, 24, b => pickFor(g.bot, b), ["minar"]), 12);
+});
+
+test("a vein opened by a tunnel step includes its first block in the cap", async () => {
+  const { g, world } = miningGame();
+  world.put(mp(0), "air");
+  for (let x = 1; x <= 15; x++) world.put(mp(x), "iron_ore", { 2: true });
+  assert.equal(await g._harvest([], 24, b => pickFor(g.bot, b), ["minar"], () => {},
+    { opened: [{ pos: mp(0), name: "iron_ore" }] }), 11);
+});
+
+test("harvest abandons a block when its path exceeds nine seconds", async t => {
+  const { g, world } = miningGame();
+  world.put(mp(6), "iron_ore", { 2: true }); world.put(mp(6, 17), "air");
+  g.bot.pathfinder.goto = () => new Promise(() => {});
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { waits.push(ms); queueMicrotask(fn); return {}; });
+  assert.equal(await g._harvest([mp(6)], 12, b => pickFor(g.bot, b), ["minar"]), 0);
+  assert.deepEqual(waits, [9000]);
+  assert.equal(world.blockAt(mp(6)).name, "iron_ore");
+});
+
+test("minar uses the eight-minute action cap", async t => {
+  const { g } = miningGame();
+  const waits = [];
+  t.mock.method(globalThis, "setTimeout", (_fn, ms) => { waits.push(ms); return { unref() {} }; });
+  for (const method of ["_unstuck", "_tirarBasura", "_eat", "_equipArmor", "_scheduleAuto", "_trackGoal"]) g[method] = async () => {};
+  g._minar = async () => ({ ok: true });
+  await g._run("minar");
+  assert.deepEqual(waits, [480000]);
+});
+
+test("harvest refuses hidden ore, a wrong pickaxe tier and ore adjoining lava", async () => {
+  for (const reason of ["hidden", "tier", "lava"]) {
+    const { g, world } = miningGame();
+    world.put(mp(1), "iron_ore", { [reason === "tier" ? 3 : 2]: true });
+    if (reason !== "hidden") world.put(mp(0), "air");
+    if (reason === "lava") world.put(mp(1, 17), "lava");
+    assert.equal(await g._harvest([mp(1)], 12, block => pickFor(g.bot, block), ["minar"]), 0, reason);
+    assert.equal(world.blockAt(mp(1)).name, "iron_ore", reason);
+  }
+});
+
+test("harvest rechecks exposure after navigation and expands exposed diagonal neighbours", async () => {
+  const hidden = miningGame();
+  hidden.world.put(mp(6), "iron_ore", { 2: true }); hidden.world.put(mp(6, 17), "air");
+  hidden.g.bot.pathfinder.goto = async () => { hidden.world.put(mp(6, 17), "stone"); hidden.g.bot.entity.position = mp(5); };
+  assert.equal(await hidden.g._harvest([mp(6)], 12, b => pickFor(hidden.g.bot, b), ["minar"]), 0);
+  const { g, world } = miningGame();
+  for (const p of [mp(1), mp(2, 17, 1), mp(2, 16, 1), mp(5)]) world.put(p, "iron_ore", { 2: true });
+  world.put(mp(0), "air"); world.put(mp(2, 18, 1), "air");
+  assert.equal(await g._harvest([mp(1)], 12, b => pickFor(g.bot, b), ["minar"]), 3);
+  assert.equal(world.blockAt(mp(5)).name, "iron_ore", "a disconnected hidden vein is untouched");
+});
+
+test("minar gathers a useful stone batch and reports inventory gained during fallback steps", async () => {
+  const { g, world, inventory } = miningGame();
+  for (let x = 1; x <= 30; x++) { world.put(mp(x), "stone", { 2: true }); world.put(mp(x, 17), "air"); }
+  g._step = async () => assert.fail("surface stone is available");
+  assert.equal((await g._minar()).ok, true);
+  assert.ok(inventory.find(i => i.name === "cobblestone").count >= 16);
+  const fallback = miningGame();
+  fallback.g._step = async () => { const i = fallback.inventory.find(i => i.name === "cobblestone"); if (i) i.count += 3; else fallback.inventory.push({ name: "cobblestone", count: 3 }); return true; };
+  assert.equal((await fallback.g._minar()).ok, true);
+  assert.ok(fallback.inventory.find(i => i.name === "cobblestone").count >= 16);
+});
+
+test("profundo makes paired ten-block branches every three main blocks and resumes its saved mine", async () => {
+  const { g } = miningGame(undefined, "profundo");
+  g.memory.mine = { top: [0, 20, 0], trail: [[0, 20, 0], [0, 19, 0], [0, 18, 0], [0, 17, 0]], bottom: [0, 16, 0],
+    tunnel: { origin: [0, 16, 0], dir: 0, main: 0, side: 0, length: 0, dug: 0 } };
+  const steps = [], returns = [];
+  let stopAt = 25;
+  g._goto = async p => { g.bot.entity.position = p; return true; };
+  g._retrace = async (trail, forward = false) => { returns.push({ trail: trail.map(p => [p.x, p.y, p.z]), forward }); if (trail.length) g.bot.entity.position = forward ? trail.at(-1) : trail[0]; return true; };
+  g._step = async (dx, dy, dz) => {
+    assert.equal(dy, 0, "an existing mine at target depth must reuse its staircase");
+    const p = g.bot.entity.position.floored();
+    steps.push([p.x, p.y, p.z, dx, dz]);
+    g._trail?.push(p); g.bot.entity.position = p.offset(dx, dy, dz);
+    if (steps.length === stopAt) g.bot.food = 6;
+    return true;
+  };
+  await g._profundo();
+  assert.deepEqual(steps.slice(0, 4), [[0, 16, 0, 1, 0], [1, 16, 0, 1, 0], [2, 16, 0, 1, 0], [3, 16, 0, 0, -1]]);
+  assert.equal(steps.filter(s => s[0] === 3 && s[4] === -1).length, 10);
+  assert.equal(steps.filter(s => s[0] === 3 && s[4] === 1).length, 10);
+  assert.equal(g.memory.mine.tunnel.main, 5);
+  assert.equal(g.bot.entity.position.y, 20, "returns up the staircase");
+  g.bot.food = 20;
+  const n = steps.length;
+  stopAt = n + 1;
+  await g._profundo();
+  assert.deepEqual(steps[n], [5, 16, 0, 1, 0], "continues the main tunnel despite no ore drops");
+  assert.ok(returns.some(r => !r.forward && r.trail.some(p => p[1] === 20)));
+});
+
+function branchMiningGame(onStep) {
+  const fixture = miningGame(undefined, "profundo"), { g } = fixture;
+  g.memory.mine = { top: [0, 20, 0], trail: [[0, 20, 0], [0, 19, 0], [0, 18, 0], [0, 17, 0]], bottom: [0, 16, 0],
+    tunnel: { origin: [0, 16, 0], dir: 0, main: 0, side: 0, length: 0, dug: 0 } };
+  g._goto = async p => { g.bot.entity.position = p; return true; };
+  g._retrace = async (trail, forward = false) => { if (trail.length) g.bot.entity.position = forward ? trail.at(-1) : trail[0]; return true; };
+  const steps = [];
+  g._step = async (dx, dy, dz) => {
+    const p = g.bot.entity.position.floored();
+    steps.push([p.x, p.y, p.z, dx, dz]);
+    g._trail?.push(p); g.bot.entity.position = p.offset(dx, dy, dz);
+    fixture.world.put(g.bot.entity.position, "air");
+    onStep?.(fixture, steps);
+    return true;
+  };
+  return { ...fixture, steps };
+}
+
+test("profundo resumes an interrupted side branch from its saved tip", async () => {
+  let stopAt = 7;
+  const { g, steps } = branchMiningGame(({ g }, steps) => { if (steps.length === stopAt) g.bot.food = 6; });
+  await g._profundo();
+  assert.equal(g.memory.mine.tunnel.main, 3);
+  assert.equal(g.memory.mine.tunnel.side, 0);
+  assert.equal(g.memory.mine.tunnel.length, 4);
+  assert.equal(g.bot.entity.position.y, 20);
+  g.bot.food = 20; stopAt = 8;
+  await g._profundo();
+  assert.deepEqual(steps[7], [3, 16, -4, 0, -1]);
+  assert.equal(g.memory.mine.tunnel.length, 5);
+  assert.equal(g.bot.entity.position.y, 20);
+});
+
+test("profundo returns without further digging on low health, hunger, wear or time budget", async t => {
+  let now = 0;
+  t.mock.method(Date, "now", () => now);
+  for (const reason of ["health", "food", "wear", "time"]) {
+    now = 0;
+    const { g, inventory, steps } = branchMiningGame(({ g, inventory }) => {
+      if (reason === "health") g.bot.health = 8;
+      if (reason === "food") g.bot.food = 6;
+      if (reason === "wear") inventory[0].durabilityUsed = 989;
+      if (reason === "time") now = 5 * 60000 + 1;
+    });
+    await g._profundo();
+    assert.equal(steps.length, 1, reason);
+    assert.equal(g.bot.entity.position.y, 20, reason);
+    assert.equal(g.memory.mine.tunnel.main, 1, reason);
+    assert.ok(inventory[0].durabilityUsed <= 989);
+  }
+});
+
+test("profundo places available torches at ten tunnel steps", async () => {
+  const { g, inventory } = branchMiningGame(({ g }, steps) => { if (steps.length === 11) g.bot.food = 6; });
+  inventory.push({ name: "torch", count: 2 });
+  const placed = [];
+  g.bot.placeBlock = async (floor, face) => { placed.push([floor.position.x, floor.position.y, floor.position.z]); assert.deepEqual([face.x, face.y, face.z], [0, 1, 0]); };
+  await g._profundo();
+  assert.deepEqual(placed, [[3, 15, -7]]);
+});
+
+test("profundo rejoins the tunnel after collecting a vein", async () => {
+  const { g, world, steps } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+  world.put(mp(0), "air"); world.put(mp(0, 16, 1), "iron_ore", { 2: true });
+  g._pickup = async () => { g.bot.entity.position = mp(0, 16, 2); };
+  assert.equal((await g._profundo()).ok, true);
+  assert.deepEqual(steps[0], [0, 16, 0, 1, 0]);
+  assert.equal(g.bot.entity.position.y, 20);
+});
+
+test("step records newly opened ore for vein mining and never uses an insufficient pickaxe", async () => {
+  const { g, world } = miningGame();
+  world.put(mp(1), "iron_ore", { 2: true }); world.put(mp(1, 17), "air");
+  let destination;
+  g.bot.lookAt = async p => { destination = p.offset(0, -1.6, 0); };
+  g.bot.setControlState = (name, value) => { if (name === "forward" && value) g.bot.entity.position = destination; };
+  const stats = { blocks: 0, ores: {}, opened: [] };
+  assert.equal(await g._step(1, 0, 0, { stats }), true);
+  assert.equal(stats.blocks, 1);
+  assert.deepEqual(stats.ores, { iron_ore: 1 });
+  assert.deepEqual(stats.opened.map(o => o.name), ["iron_ore"]);
+  world.put(mp(2), "diamond_ore", { 3: true });
+  assert.equal(await g._step(1, 0, 0, { stats }), false);
+  assert.equal(world.blockAt(mp(2)).name, "diamond_ore");
+});
