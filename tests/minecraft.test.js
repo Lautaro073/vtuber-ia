@@ -54,9 +54,9 @@ test("planner accepts sustainable food actions", () => {
 });
 
 const pos = d => ({ distanceTo: () => d });
-const fakeBot = ({ logs = false, animal = null, hostile = null, health = 20 } = {}) => ({
+const fakeBot = ({ logs = false, animal = null, hostile = null, health = 20, weapon = false } = {}) => ({
   health,
-  inventory: { items: () => [] },
+  inventory: { items: () => weapon ? [{ name: "stone_sword", count: 1 }] : [] },
   nyraMemory: { house: { done: true } }, // con casa terminada, "casa" no aparece como opción
   registry: { blocksByName: { oak_log: { id: 1, name: "oak_log" }, stone: { id: 2, name: "stone" } } },
   entity: { position: pos(0) },
@@ -66,7 +66,7 @@ const fakeBot = ({ logs = false, animal = null, hostile = null, health = 20 } = 
 
 test("solo ofrece acciones posibles", () => {
   assert.deepEqual(available(fakeBot()), ["explorar"]);
-  const all = available(fakeBot({ logs: true, animal: { name: "cow", position: pos(10) }, hostile: { name: "zombie", position: pos(10) } }));
+  const all = available(fakeBot({ logs: true, weapon: true, animal: { name: "cow", position: pos(10) }, hostile: { name: "zombie", position: pos(10) } }));
   assert.deepEqual(all, ["madera", "explorar", "cazar", "pelear"]);
   assert.deepEqual(available(fakeBot({ hostile: { name: "zombie", position: pos(50) } })), ["explorar"]); // lejos no cuenta
   assert.deepEqual(available(fakeBot({ hostile: { name: "zombie", position: pos(5) }, health: 8 })), ["explorar"]); // con poca vida no sale a pelear (sin comida tampoco descansa)
@@ -315,7 +315,7 @@ test("night-ready equipment allows normal play without refugio", () => {
 });
 
 test("night-ready bot prioritizes a reachable bed at night, then resumes by day", () => {
-  for (const distance of [3, 48, 96]) {
+  for (const distance of [3, 48, 96, 150]) {
     const bot = nightBot();
     bot.nyraMemory.bed = [distance, 64, 0];
     const memory = { plan: { items: [{ actions: ["explorar"], fails: 0 }] } };
@@ -327,7 +327,7 @@ test("night-ready bot prioritizes a reachable bed at night, then resumes by day"
     assert.equal(nextAuto(bot, [], memory), "explorar");
   }
   const bot = nightBot();
-  bot.nyraMemory.bed = [97, 64, 0];
+  bot.nyraMemory.bed = [151, 64, 0];
   assert.ok(!available(bot).includes("refugio"));
   assert.notEqual(nextAuto(bot, []), "refugio");
 });
@@ -402,7 +402,7 @@ test("night-ready refugio returns without shelter when the bed is absent, far or
     const g = new MinecraftGame({ log: { log() {}, warn() {} } });
     g._connected = true;
     g.memory.house = { done: true };
-    if (reason !== "absent") g.memory.bed = [reason === "far" ? 97 : 48, 64, 0];
+    if (reason !== "absent") g.memory.bed = [reason === "far" ? 151 : 48, 64, 0];
     g.bot = { ...nightBot(), nyraMemory: g.memory, waitForChunksToLoad: async () => {},
       blockAt: () => reason === "missing" ? { name: "air" } : { name: "red_bed" },
       sleep: async () => { throw new Error("Monsters nearby"); },
@@ -1856,4 +1856,162 @@ test("an air rescue cancelling unstuck prevents the old action from starting or 
   await g._run("minar");
   assert.deepEqual(touched, []);
   assert.equal(g.current.name, "respirar");
+});
+
+test("shelter travel accepts beds through 150 blocks with a distance-based walking budget", () => {
+  assert.ok(mining.shelterTravelBudget(51) >= 60000);
+  assert.ok(mining.shelterTravelBudget(150) >= 150000);
+  assert.equal(mining.shelterTravelBudget(151), 0);
+});
+
+test("an unequipped bot really walks to a bed 51 or 150 blocks away", async () => {
+  for (const distance of [51, 150]) {
+    const { g, put } = followupGame();
+    g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+    const bed = mp(1 + distance, 64, 2); put(bed, "red_bed");
+    g.memory.bed = [bed.x, bed.y, bed.z];
+    const trips = [];
+    g._goto = async (p, ms) => { trips.push(ms); g.bot.entity.position = p; return true; };
+    g.bot.sleep = async () => { g.bot.time.timeOfDay = 1000; };
+    assert.equal((await g._dormirEnCama())?.ok, true);
+    assert.equal(trips.length, 1); assert.ok(trips[0] >= 60000);
+  }
+});
+
+test("night refuge walks 51 blocks to the house, uses the door and closes it", async () => {
+  const { g, put, at } = followupGame();
+  g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g.memory.house = { x: 53, y: 68, z: 176, done: true };
+  g.bot.entity.position = mp(2, 68, 176);
+  const door = mp(53, 68, 178), bed = mp(55, 68, 177);
+  put(door, "oak_door", { open: false }); put(bed, "red_bed");
+  g.bot.pathfinder.goto = async goal => { g.bot.entity.position = mp(goal.x, goal.y ?? 68, goal.z); };
+  g.bot.findBlock = () => at(bed);
+  g.bot.sleep = async () => { g.bot.time.timeOfDay = 1000; };
+  const trips = [], goto = g._goto.bind(g);
+  g._goto = async (p, ms) => { trips.push(ms); return goto(p, ms); };
+  assert.equal((await g._dormirEnCasa())?.ok, true);
+  assert.ok(trips[0] >= 60000);
+  assert.equal(at(door).getProperties().open, false);
+  assert.equal(g.bot.entity.position.x, 54);
+});
+
+test("failed night refuge keeps priority over surface work and loot recovery until safe", () => {
+  const bot = nightBot({ names: [], worn: {} });
+  bot.nyraMemory.shelterFailedAt = Date.now();
+  bot.nyraMemory.bed = [51, 64, 0]; bot.nyraBedFailAt = Date.now();
+  bot.nyraDeath = { pos: new BedPosition(2, 64, 0), at: Date.now() };
+  const memory = { actions: {}, plan: { items: [{ cat: "principal", text: "Talar", actions: ["madera", "cazar", "explorar"] }] } };
+  assert.equal(nextAuto(bot, ["refugio", "refugio"], memory), "refugio");
+  bot.entity.position.offset = () => bot.entity.position;
+  bot.blockAt = () => ({ skyLight: 0 }); // el refugio fallido no habilita tareas por pararse bajo un saliente
+  assert.equal(nextAuto(bot, ["refugio", "refugio"], memory), "refugio");
+  bot.time.timeOfDay = 6000;
+  assert.notEqual(nextAuto(bot, [], memory), "refugio");
+});
+
+test("unarmed combat flees and witches require an iron sword or better and at least sixteen HP", async () => {
+  const { g, items } = followupGame();
+  const zombie = { name: "zombie", position: mp(2, 64, 2), isValid: true };
+  const witch = { ...zombie, name: "witch" };
+  g.bot.nearestEntity = f => [zombie].find(f) || null;
+  assert.equal(mining.ACTIONS.pelear.can(g.bot), false);
+  const fled = [];
+  g._escapar = async mob => { fled.push(mob.name); return { ok: true }; };
+  g._fight = async () => assert.fail("unarmed bot must flee");
+  await g._pelear(zombie);
+  assert.deepEqual(fled, ["zombie"]);
+  items.push({ name: "iron_sword", count: 1 });
+  g.bot.health = 15; assert.equal(g._shouldFlee(witch), true);
+  g.bot.health = 16; assert.equal(g._shouldFlee(witch), false);
+  items[0].name = "stone_sword"; g.bot.health = 20;
+  assert.equal(g._shouldFlee(witch), true);
+});
+
+test("recovery preserves the death marker and stays home when the killer could remain and no weapon is carried", async () => {
+  const { g, items } = followupGame();
+  g.current.name = "recuperar"; g._lastHitBy = "witch";
+  g.bot.nyraLastHitBy = "witch";
+  const death = g.bot.nyraDeath = { pos: mp(15, 64, 2), at: Date.now(), by: "witch" };
+  g.memory.lastDeath = { pos: [15, 64, 2], at: death.at, by: "witch" };
+  assert.equal(mining.ACTIONS.recuperar.can(g.bot), false);
+  let trips = 0;
+  g._goto = async () => { trips++; return true; };
+  assert.equal((await g._recuperar()).ok, false);
+  assert.equal(trips, 0); assert.equal(g.bot.nyraDeath, death);
+  items.push({ name: "iron_sword", count: 1 }); g.bot.health = 16;
+  assert.equal(mining.ACTIONS.recuperar.can(g.bot), true);
+  g.bot.health = 10; assert.equal(mining.ACTIONS.recuperar.can(g.bot), false);
+});
+
+test("unsafe water refuge moves to dry ground and gathers dirt before digging and covering", async () => {
+  const { g, put, at, items, events } = followupGame();
+  const b = g.bot, shore = mp(8, 64, 2);
+  g.current.name = "refugio"; b.time.timeOfDay = 14000;
+  b.waitForChunksToLoad = async () => {};
+  b.entity.isInWater = true;
+  for (let y = 60; y <= 65; y++) put(mp(1, y, 2), "water");
+  for (let y = 60; y <= 63; y++) {
+    put(mp(8, y, 2), "dirt"); at(mp(8, y, 2)).diggable = true;
+    put(mp(9, y, 2), "dirt"); at(mp(9, y, 2)).diggable = true;
+  }
+  const dirt = [mp(10, 63, 2), mp(10, 63, 3), mp(11, 63, 2), mp(11, 63, 3)];
+  for (const p of dirt) { put(p, "dirt"); at(p).diggable = true; }
+  const floors = [shore.offset(0, -1, 0), ...dirt];
+  b.findBlocks = ({ maxDistance }) => maxDistance >= 16 ? floors : dirt;
+  b.registry.blocksByName.dirt = { id: 1 };
+  g._goto = async p => { events.push(`walk:${p}`); b.entity.position = p; b.entity.isInWater = false; return true; };
+  const dig = b.dig;
+  b.dig = async block => {
+    assert.equal(b.entity.isInWater, false, "never dig while still over water");
+    await dig(block);
+    const i = items.find(i => i.name === "dirt"); if (i) i.count++; else items.push({ name: "dirt", count: 1 });
+    if (block.position.x === b.entity.position.x && block.position.z === b.entity.position.z && block.position.y === b.entity.position.y - 1)
+      b.entity.position = b.entity.position.offset(0, -1, 0);
+  };
+  const place = b.placeBlock;
+  b.placeBlock = async (block, face) => { await place(block, face); b.time.timeOfDay = 1000; };
+  g._climbOut = async () => {};
+  assert.equal((await g._refugio()).ok, true);
+  assert.equal(events[0], "walk:8,64,2");
+  assert.ok(events.filter(e => e === "dig:dirt").length >= 4);
+  assert.equal(at(mp(8, 63, 2)).boundingBox, "block", "pit is actually covered");
+});
+
+test("refuge never tries to box itself in over water when no dry landing is reachable", async () => {
+  const { g, put } = followupGame();
+  g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g.bot.waitForChunksToLoad = async () => {};
+  put(mp(1, 63, 2), "water");
+  g._caja = async () => assert.fail("cannot build a shelter over unsafe water");
+  const result = await g._refugio();
+  assert.equal(result.ok, false);
+  assert.equal(nextAuto(g.bot, ["refugio"], g.memory), "refugio");
+});
+
+test("unarmed escape starts immediately without trying to unstuck or manage inventory", async () => {
+  const { g, events } = followupGame();
+  g._unstuck = async () => events.push("unstuck");
+  g._tirarBasura = async () => events.push("inventory");
+  g._escapar = async mob => { events.push(`escape:${mob.name}`); return { ok: true }; };
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  await g._run("pelear", { name: "witch", position: mp(2, 64, 2) });
+  assert.deepEqual(events, ["escape:witch"]);
+});
+
+test("a failed shelter roof is not reported as a protected night", async t => {
+  const { g, put, at, items } = followupGame();
+  g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g.bot.waitForChunksToLoad = async () => {};
+  items.push({ name: "dirt", count: 4 });
+  for (let y = 60; y <= 63; y++) { put(mp(1, y, 2), "dirt"); put(mp(2, y, 2), "dirt"); }
+  const dig = g.bot.dig;
+  g.bot.dig = async block => { await dig(block); g.bot.entity.position = g.bot.entity.position.offset(0, -1, 0); };
+  g.bot.placeBlock = async () => { throw new Error("server refused"); };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const result = await g._refugio();
+  assert.equal(result.ok, false);
+  assert.equal(at(mp(1, 63, 2)).name, "air");
+  assert.equal(g._shelteredJob, undefined);
+  assert.equal(nextAuto(g.bot, ["refugio"], g.memory), "refugio");
 });
