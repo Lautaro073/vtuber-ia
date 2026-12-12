@@ -2684,8 +2684,8 @@ test("reserve kit keeps best gear and bounded supplies while storing spares and 
   assert.equal(count(plan.carry, "cobblestone") + count(plan.carry, "cobbled_deepslate"), 32);
   assert.equal(count(plan.store, "cobblestone"), 42);
   assert.equal(count(plan.carry, "bread"), 8);
-  assert.equal(count(plan.store, "raw_iron"), 24);
-  assert.equal(count(plan.carry, "iron_ingot"), 3);
+  assert.equal(count(plan.store, "raw_iron"), 0); assert.equal(count(plan.carry, "raw_iron"), 24); // se funde, no se guarda
+  assert.equal(count(plan.carry, "iron_ingot"), 12); // el hierro es el camino: no se guarda
   assert.equal(count(plan.store, "white_wool"), 8);
   assert.equal(count(plan.carry, "oak_log"), 8);
   assert.equal(count(plan.carry, "oak_planks"), 16);
