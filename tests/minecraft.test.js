@@ -4086,3 +4086,259 @@ test("the stranded-boat block survives the short retry cooldown and expires afte
   assert.equal(await g._travel(mp(70, 64, 2)), true);
   assert.equal(attempts, 1);
 });
+
+function riverGame(depth = 1, width = 6) {
+  const f = followupGame(), { g, put } = f;
+  g.current.name = "explorar"; g.bot.entity.position = mp(1.5, 64, 2.5);
+  g.bot.setControlState = () => {};
+  for (let x = 0; x <= 45; x++) {
+    put(mp(x, 63, 2), "stone");
+    if (x >= 3 && x < 3 + width) {
+      for (let y = 63; y > 63 - depth; y--) put(mp(x, y, 2), "water");
+      put(mp(x, 63 - depth, 2), "stone");
+    }
+  }
+  g.bot.pathfinder.goto = async goal => {
+    g.bot.entity.position = mp(goal.x + 0.5, goal.y ?? 64, goal.z + 0.5);
+  };
+  // Edge physics are exercised separately; these worlds simulate a successful step.
+  g._bridgeEdge = async (support, face) => {
+    g.bot.entity.position = support.offset(0.5 + face.x * 0.65, 1, 0.5 + face.z * 0.65);
+    return true;
+  };
+  return f;
+}
+
+test("water crossings inspect every column and require a loaded, clear far bank", () => {
+  const { g, put } = riverGame();
+  const crossing = () => mining.waterCrossing(p => g.bot.blockAt(p), g.bot.entity.position, mp(40, 64, 2));
+  const shallow = crossing();
+  assert.equal(shallow.shallow, true);
+  assert.deepEqual(shallow.blocks.map(p => p.x), [3, 4, 5, 6, 7, 8]);
+  assert.equal(shallow.start.x, 2); assert.equal(shallow.end.x, 9);
+  put(mp(6, 62, 2), "water"); assert.equal(crossing().shallow, false, "one deep column requires a bridge");
+  put(mp(9, 64, 2), "stone"); assert.equal(crossing(), null, "no headroom on arrival");
+  put(mp(9, 64, 2), "air");
+  const at = g.bot.blockAt; g.bot.blockAt = p => p.x === 7 ? null : at(p);
+  assert.equal(crossing(), null, "unloaded water cannot be assumed shallow");
+  const wide = riverGame(2, 38);
+  assert.equal(mining.waterCrossing(p => wide.g.bot.blockAt(p), wide.g.bot.entity.position, mp(45, 64, 2)), null);
+  const reverse = riverGame();
+  const back = mining.waterCrossing(p => reverse.g.bot.blockAt(p), mp(15, 64, 2), mp(0, 64, 2));
+  assert.deepEqual(back.blocks.map(p => p.x), [8, 7, 6, 5, 4, 3]);
+  for (let x = 0; x <= 40; x++) for (let z = 0; z <= 20; z++) {
+    reverse.put(mp(x, 63, z), x >= 3 && x <= 8 ? "water" : "stone");
+    reverse.put(mp(x, 62, z), "stone");
+  }
+  const diagonal = mining.waterCrossing(p => reverse.g.bot.blockAt(p), mp(1, 64, 2), mp(25, 64, 15));
+  assert.equal(diagonal.shallow, true);
+  const steps = [diagonal.start.offset(0, -1, 0), ...diagonal.blocks, diagonal.end.offset(0, -1, 0)];
+  for (let i = 1; i < steps.length; i++) assert.equal(steps[i].distanceTo(steps[i - 1]), 1, "diagonal bridges still attach face to face");
+});
+
+test("shallow travel wades without a boat or scaffolding, even within the last twenty blocks", async () => {
+  for (const destination of [mp(40, 64, 2), mp(15, 64, 2)]) {
+    const { g, items } = riverGame();
+    items.push({ name: "oak_boat", count: 1 });
+    g._rowTo = async () => assert.fail("one-block water does not need a boat");
+    g.bot.placeBlock = async () => assert.fail("one-block water does not need a bridge");
+    const mv = g.bot.pathfinder.movements;
+    Object.assign(mv, { liquidCost: 100, scafoldingBlocks: [1, 2] });
+    const goto = g.bot.pathfinder.goto; let settings;
+    g.bot.pathfinder.goto = async goal => {
+      if (goal.x === 9) {
+        settings = { liquidCost: mv.liquidCost, scaffolding: mv.scafoldingBlocks, canDig: mv.canDig };
+      }
+      await goto(goal);
+    };
+    assert.equal(await g._travel(destination), true); assert.ok(settings);
+    assert.ok(settings.liquidCost <= 2); assert.deepEqual(settings.scaffolding, []); assert.equal(settings.canDig, false);
+    assert.equal(mv.liquidCost, 100); assert.deepEqual(mv.scafoldingBlocks, [1, 2]);
+    assert.equal(mv.canDig, true);
+  }
+});
+
+test("deep travel builds a confirmed chain from the bank, looking at each support face before advancing", async () => {
+  const { g, items, at } = riverGame(3);
+  items.push({ name: "dirt", count: 3 }, { name: "cobblestone", count: 3 });
+  const placed = [], controls = new Map(); let looked;
+  g.bot.setControlState = (key, value) => controls.set(key, value);
+  g.bot.lookAt = async p => { looked = p; };
+  const place = g.bot.placeBlock;
+  g.bot.placeBlock = async (ref, face) => {
+    assert.equal(controls.get("sneak"), true);
+    assert.equal(ref.position.x, placed.length + 2, "each block attaches to the previous support");
+    assert.deepEqual([face.x, face.y, face.z], [1, 0, 0]);
+    assert.ok(looked.equals(ref.position.offset(1, 0.5, 0.5)));
+    assert.ok(g.bot.entity.position.distanceTo(ref.position.offset(0.5, 1, 0.5)) < 1);
+    await place(ref, face); placed.push(ref.position.x + 1);
+  };
+  const goto = g.bot.pathfinder.goto;
+  g.bot.pathfinder.goto = async goal => {
+    if (goal.x >= 3 && goal.x <= 8) assert.equal(at(mp(goal.x, 63, 2)).boundingBox, "block");
+    await goto(goal);
+  };
+  assert.equal(await g._travel(mp(40, 64, 2)), true);
+  assert.deepEqual(placed, [3, 4, 5, 6, 7, 8]);
+  assert.equal(controls.get("sneak"), false);
+});
+
+test("deep travel never starts a partial bridge without enough stable blocks", async () => {
+  const { g, items } = riverGame(3);
+  items.push({ name: "dirt", count: 5 }, { name: "sand", count: 64 });
+  g.bot.placeBlock = async () => assert.fail("cannot finish the six-block bridge");
+  const mv = g.bot.pathfinder.movements; mv.scafoldingBlocks = [1, 2];
+  const attempts = [];
+  g.bot.pathfinder.goto = async () => {
+    attempts.push([...mv.scafoldingBlocks]);
+    throw Error("no dry detour");
+  };
+  assert.equal(await g._travel(mp(40, 64, 2)), false);
+  assert.ok(attempts.length); assert.ok(attempts.every(a => a.length === 0), "no unplanned scaffolding");
+  assert.deepEqual(mv.scafoldingBlocks, [1, 2]);
+});
+
+test("a short water route with no known far bank cannot delegate an unfinished bridge to walking", async () => {
+  const { g, items } = riverGame(3, 38);
+  items.push({ name: "dirt", count: 64 });
+  const mv = g.bot.pathfinder.movements; mv.scafoldingBlocks = [1, 2];
+  const attempts = [];
+  g.bot.pathfinder.goto = async () => { attempts.push([...mv.scafoldingBlocks]); throw Error("no dry detour"); };
+  assert.equal(await g._travel(mp(15, 64, 2)), false);
+  assert.ok(attempts.length); assert.ok(attempts.every(a => a.length === 0));
+});
+
+test("bridge failures preserve the last support and yield after cancellation, reconnection or low oxygen", async () => {
+  for (const reason of ["unconfirmed", "cancelled", "reconnected", "air", "house", "new house"]) {
+    const { g, items, at, put } = riverGame(3);
+    items.push({ name: "cobblestone", count: 8 });
+    const plan = mining.waterCrossing(p => g.bot.blockAt(p), g.bot.entity.position, mp(40, 64, 2));
+    const b = g.bot, oldJob = g.current; let placements = 0;
+    if (reason === "house") g.memory.house = { x: 6, y: 64, z: 2 };
+    const equip = b.equip;
+    b.lookAt = async () => { if (reason === "new house") g.memory.house = { x: 3, y: 64, z: 2 }; };
+    b.equip = async item => {
+      await equip(item);
+      if (reason === "cancelled") g.current = { name: "refugio" };
+      if (reason === "reconnected") g.bot = { entity: { position: mp(50, 64, 2) } };
+      if (reason === "air") { b.entity.metadata = { 1: 0 }; put(b.entity.position.offset(0, 1.62, 0).floored(), "water"); }
+    };
+    b.placeBlock = async () => { placements++; };
+    g._waitBlock = async (p, predicate) => predicate(at(p));
+    assert.equal(await g._crossWater(plan), false, reason);
+    assert.equal(placements, reason === "unconfirmed" ? 1 : 0, reason);
+    assert.equal(at(mp(2, 63, 2)).name, "stone");
+    assert.equal(oldJob.cancelled, undefined);
+  }
+});
+
+test("a fall near the far bank exits toward the destination instead of turning back", async t => {
+  const { g, items } = riverGame(3);
+  items.push({ name: "cobblestone", count: 8 });
+  const plan = mining.waterCrossing(p => g.bot.blockAt(p), g.bot.entity.position, mp(40, 64, 2));
+  const b = g.bot, looks = [];
+  b.entity.position = mp(7.5, 63, 2.5); b.entity.isInWater = true;
+  b.findBlock = () => b.blockAt(mp(2, 63, 2)); // old recovery chose the starting shore
+  b.lookAt = async p => { looks.push(p); };
+  t.mock.method(globalThis, "setTimeout", (fn) => {
+    b.entity.position = mp(9.5, 64, 2.5); b.entity.isInWater = false; b.entity.onGround = true;
+    queueMicrotask(fn); return {};
+  });
+  await g._swimToShore(Date.now() + 3000, plan);
+  assert.ok(looks[0].x > 7.5); assert.equal(b.entity.position.x, 9.5);
+  // The nearer starting bank remains a valid escape immediately after entering.
+  b.entity.position = mp(3.2, 63, 2.5); b.entity.isInWater = true; looks.length = 0;
+  await g._swimToShore(Date.now() + 3000, plan);
+  assert.ok(looks[0].x < 3.2);
+  b.entity.position = mp(5.8, 63, 2.5); b.entity.isInWater = true; looks.length = 0;
+  await g._swimToShore(Date.now() + 3000, plan);
+  assert.ok(looks[0].x < 5.8, "measure both shores from their actual landing centers");
+});
+
+test("falling during bridge traversal triggers shore recovery and stops placing underwater", async () => {
+  const { g, items } = riverGame(3);
+  items.push({ name: "dirt", count: 8 });
+  const plan = mining.waterCrossing(p => g.bot.blockAt(p), g.bot.entity.position, mp(40, 64, 2));
+  const b = g.bot, goto = b.pathfinder.goto; let recovered = 0, placements = 0;
+  const place = b.placeBlock; b.placeBlock = async (...args) => { placements++; await place(...args); };
+  b.pathfinder.goto = async goal => {
+    if (goal.x === 6) { b.entity.position = mp(6.5, 63, 2.5); b.entity.isInWater = true; throw Error("fell"); }
+    await goto(goal);
+  };
+  g._swimToShore = async (_end, crossing) => {
+    assert.equal(crossing, plan); recovered++;
+    b.entity.position = mp(9.5, 64, 2.5); b.entity.isInWater = false;
+  };
+  assert.equal(await g._crossWater(plan), true);
+  assert.equal(recovered, 1); assert.equal(placements, 4);
+});
+
+test("bridge edge movement sneaks beyond the support face, stops if stuck and yields to air rescue", async t => {
+  let tick;
+  t.mock.method(globalThis, "setTimeout", fn => { tick(); queueMicrotask(fn); return {}; });
+  for (const mode of ["moving", "stuck", "cancelled"]) {
+    const { g } = riverGame(3); delete g._bridgeEdge;
+    const b = g.bot, controls = new Map(), support = mp(2, 63, 2), face = mp(1, 0, 0);
+    b.entity.position = mp(2.5, 64, 2.5);
+    b.setControlState = (key, value) => controls.set(key, value);
+    let ticks = 0;
+    tick = () => {
+      ticks++;
+      if (mode === "cancelled") { g.current = { name: "respirar" }; controls.set("forward", "rescue"); }
+      if (mode === "moving" && controls.get("forward")) {
+        assert.equal(controls.get("sneak"), true);
+        b.entity.position = b.entity.position.offset(0.15, 0, 0);
+      }
+    };
+    const job = g.current;
+    assert.equal(await g._bridgeEdge(support, face, () => g.current === job), mode === "moving");
+    assert.ok(ticks > 0 && ticks <= 30);
+    if (mode === "moving") assert.ok(b.entity.position.x > 3, "the side face is visible from beyond the edge");
+    if (mode === "cancelled") assert.equal(controls.get("forward"), "rescue");
+    else assert.equal(controls.get("forward"), false);
+  }
+});
+
+test("swimming toward the destination owns water recovery even without a boat cooldown", async t => {
+  let b, looked;
+  let now = 10000; t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    if (ms !== 200) return {}; // only the swim's physics tick moves this simulated bot
+    now += ms; b.entity.position = mp(12, 64, 2); b.entity.isInWater = false;
+    queueMicrotask(fn); return {};
+  });
+  for (const x of [15, 40]) {
+    const { g } = riverGame(3); b = g.bot; looked = false;
+    b.entity.position = mp(6, 63, 2); b.entity.isInWater = true;
+    g._crossWater = async () => assert.fail("already swimming");
+    b.lookAt = async p => { looked = true; assert.equal(g._toShore, true); assert.ok(p.x > b.entity.position.x); };
+    assert.equal(await g._travel(mp(x, 64, 2)), true);
+    assert.equal(looked, true, "short trips must also exit the water toward the destination");
+    assert.equal(!!g._toShore, false);
+  }
+});
+
+test("wading movements permit shallow steps but forbid a shortcut through adjacent deep water", async () => {
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const registry = require("minecraft-data")("1.21.4"), Block = require("prismarine-block")(registry);
+  const { g, put, at } = riverGame(); const b = g.bot;
+  b.registry = registry; b.game = { minY: -64 }; b.entity.effects = {};
+  b.pathfinder.bestHarvestTool = () => null;
+  b.blockAt = p => {
+    const blk = Block.fromStateId(registry.blocksByName[at(mp(p.x, p.y, p.z)).name].defaultState, 0);
+    blk.position = p.floored(); return blk;
+  };
+  for (const y of [63, 62]) put(mp(4, y, 3), "water"); put(mp(4, 61, 3), "stone");
+  const mv = b.pathfinder.movements = new pf.Movements(b);
+  mining.protectHouseMovements(mv, b, g.memory);
+  const neighbors = mv.getNeighbors, goto = b.pathfinder.goto; let wetSteps;
+  b.pathfinder.goto = async goal => {
+    wetSteps = mv.getNeighbors(Object.assign(mp(4, 63, 2), { remainingBlocks: 0 }));
+    await goto(goal);
+  };
+  assert.equal(await g._travel(mp(15, 64, 2)), true);
+  assert.ok(wetSteps.some(p => p.x === 5 && p.y === 63 && p.z === 2), JSON.stringify(wetSteps));
+  assert.equal(wetSteps.some(p => p.x === 4 && p.z === 3), false);
+  assert.equal(mv.getNeighbors, neighbors, "restore the existing house guard after wading");
+});
