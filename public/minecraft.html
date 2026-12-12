@@ -20,21 +20,26 @@
   .slot { position: absolute; top: calc(3px * var(--s)); width: calc(18px * var(--s)); height: calc(18px * var(--s)); image-rendering: pixelated; }
   #crack { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: none; opacity: .9; }
   #cross { position: absolute; left: 50%; top: 50%; width: calc(15px * 3); transform: translate(-50%, -50%); opacity: .85; }
-  #hand { position: absolute; right: 13%; bottom: -4%; width: 24vh; height: 24vh; transform-origin: 80% 100%; transform: rotate(-18deg); }
-  #hand img { width: 100%; height: 100%; }
-  #hand .arm { position: absolute; right: 10%; bottom: -30%; width: 34%; height: 110%; background: #e9b99a; box-shadow: inset -1.2vh 0 0 #d09c7d; transform: rotate(8deg); }
+  /* Size by screen height: the hotbar's remaining width must not squash the arm.
+     The fist/grip is (12vh, 8vh); most of the sleeve stays below/right of the screen. */
+  #hand { position: absolute; right: -20vh; bottom: -25vh; width: 48vh; height: 60vh; --grip-x: 12vh; --grip-y: 8vh; transform-origin: var(--grip-x) var(--grip-y); pointer-events: none; }
+  #hand canvas { position: absolute; image-rendering: pixelated; }
+  #hand .arm { inset: 0; width: 100%; height: 100%; }
+  #hand .held { left: var(--grip-x); top: var(--grip-y); width: 22vh; height: auto; transform-origin: 35% 78%; transform: translate(-35%, -78%) rotate(-16deg); visibility: hidden; }
+  #hand .held.tool { width: 27vh; transform-origin: 25% 75%; transform: translate(-25%, -75%) rotate(-24deg); }
+  #hand .held.block { width: 22vh; transform-origin: 50% 82%; transform: translate(-50%, -82%) rotate(-8deg); }
   #hand.swing { animation: swing .25s ease-out; }
-  @keyframes swing { 0% { transform: rotate(-18deg); } 40% { transform: rotate(-60deg) translate(-6%, -12%); } 100% { transform: rotate(-18deg); } }
+  @keyframes swing { 0%, 100% { transform: translate(0, 0) rotate(0); } 38% { transform: translate(-1vh, 1.5vh) rotate(-22deg); } 68% { transform: translate(-.4vh, .6vh) rotate(-9deg); } }
   /* ?overlay=1: solo el HUD, transparente, encima de la captura del Minecraft real (que ya muestra mira y grietas) */
   body.overlay { background: transparent; }
-  body.overlay #view, body.overlay #cross, body.overlay #crack, body.overlay #hand { display: none !important; }
+  body.overlay #view, body.overlay #cross, body.overlay #crack { display: none !important; }
 </style>
 </head>
 <body>
 <iframe id="view"></iframe>
 <img id="crack" alt="">
 <img id="cross" alt="">
-<div id="hand"></div>
+<div id="hand" hidden></div>
 <div id="hud" class="off">
   <div class="row" id="hearts"></div>
   <div class="row" id="food"></div>
@@ -158,6 +163,43 @@
       if (img) { x.drawImage(img, 0, 0, img.width, img.width, 0, 0, 16 * K, 16 * K); break; }
     }
     if (it.count > 1) await drawCount(x, it.count);
+    return !!layers;
+  };
+
+  // A broad, foreshortened arm. The exposed fist is the BOTTOM of the skin face.
+  const arm = Object.assign(document.createElement("canvas"), { className: "arm", width: 256, height: 320 });
+  const skin = new Image();
+  skin.onload = () => {
+    const x = arm.getContext("2d"); x.imageSmoothingEnabled = false;
+    const face = (sx, w, matrix, shade) => {
+      const c = Object.assign(document.createElement("canvas"), { width: w, height: 12 }), t = c.getContext("2d");
+      t.imageSmoothingEnabled = false;
+      // Flip base AND sleeve: rows 31/47 meet the grip; rows 20/36 run off-screen.
+      t.translate(0, 12); t.scale(1, -1);
+      t.drawImage(skin, sx, 20, w, 12, 0, 0, w, 12);
+      t.drawImage(skin, sx, 36, w, 12, 0, 0, w, 12);
+      t.setTransform(1, 0, 0, 1, 0, 0);
+      if (shade) { t.globalCompositeOperation = "source-atop"; t.fillStyle = `rgba(0,0,0,${shade})`; t.fillRect(0, 0, w, 12); }
+      x.save(); x.setTransform(...matrix); x.drawImage(c, 0, 0); x.restore();
+    };
+    face(44, 3, [72 / 3, -48 / 3, 240 / 12, 336 / 12, 16, 56], 0);
+    face(40, 4, [16 / 4, 16 / 4, 240 / 12, 336 / 12, 88, 8], .28);
+  };
+  skin.src = "/nyra-mc-skin.png";
+  let lastHeld;
+  const renderHand = held => {
+    const name = held?.name || "";
+    if (name === lastHeld) return; // Health, stack counts and other slots do not redraw the hand.
+    lastHeld = name;
+    const h = $("hand"); h.replaceChildren(arm);
+    if (!name) return;
+    const c = document.createElement("canvas");
+    c.className = "held" + (/_(sword|pickaxe|axe|shovel|hoe)$|^(bow|crossbow|trident|fishing_rod)$/.test(name) ? " tool" : "");
+    h.appendChild(c);
+    // Reuse inventory rendering, including cube models, but omit the stack count.
+    drawSlot(c, { name, count: 1 }).then(block => {
+      if (c.parentNode === h) { c.classList.toggle("block", block); c.style.visibility = "visible"; }
+    });
   };
 
   // 10 íconos: lleno / medio / vacío (corazones de izquierda a derecha, comida de derecha a izquierda como en el juego)
@@ -179,6 +221,7 @@
   const render = s => {
     if (!overlay && s.viewerPort && String(s.viewerPort) !== String(port)) setBase(s.viewerPort);
     $("hud").classList.toggle("off", !!s.off);
+    $("hand").hidden = !!s.off;
     if (s.off) return;
     const key = JSON.stringify([s.health, s.food, s.slot, s.hotbar]);
     if (key === last) return;
@@ -195,9 +238,7 @@
       $("bar").appendChild(c);
       drawSlot(c, it);
     });
-    const held = s.hotbar[s.slot];
-    $("hand").innerHTML = "";
-    $("hand").appendChild(held ? icon(held.name) : Object.assign(document.createElement("div"), { className: "arm" }));
+    renderHand(s.hotbar[s.slot]);
   };
 
   const swing = () => { const h = $("hand"); h.classList.remove("swing"); void h.offsetWidth; h.classList.add("swing"); };
