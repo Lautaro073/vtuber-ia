@@ -9,6 +9,257 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("direct reserve withdrawal ignores tiny supply deficits but still retrieves food and tools", async () => {
+  const { g, put, items } = followupGame(); g.current.name = "retirar";
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+  items.push({ name: "cobblestone", count: 31 });
+  const stock = [{ name: "cobblestone", type: 1, count: 64 }, { name: "bread", type: 2, count: 8 }];
+  const transfers = [];
+  g.bot.openContainer = async () => ({ containerItems: () => stock, close() {},
+    withdraw: async (type, _meta, count) => { transfers.push([type, count]); const i = stock.find(i => i.type === type); i.count -= count; items.push({ ...i, count }); } });
+  await g._retirar();
+  assert.deepEqual(transfers, [[2, 8]]);
+  assert.equal(mining.ACTIONS.retirar.can(g.bot), false);
+});
+
+test("raw meat waits for a nearby furnace above six hunger and cooked food is eaten first", async () => {
+  for (const hunger of [6, 7, 12]) for (const cooked of [false, true]) {
+    const { g, items } = followupGame(); g.bot.food = hunger;
+    items.push({ name: "beef", count: 3 }); if (cooked) items.push({ name: "bread", count: 2 });
+    g.bot.registry.foodsByName = { beef: {}, bread: {} };
+    g.bot.registry.blocksByName.furnace = { id: 1 };
+    g.bot.findBlock = () => ({ name: "furnace", position: mp(3, 64, 2) });
+    let eaten; g.bot.consume = async () => { eaten = g.bot.heldItem.name; };
+    await g._eat();
+    assert.equal(eaten, cooked ? "bread" : hunger <= 6 ? "beef" : undefined, `${hunger}, cooked=${cooked}`);
+  }
+});
+
+test("food preparation persists after eating and blocks random exploration until eight cooked meals", async () => {
+  const { g, items } = followupGame(); g.current.name = "explorar"; g.bot.food = 10;
+  g.memory.plan = { items: [{ text: "Explorar lejos", cat: "principal", actions: ["explorar"] }] };
+  g.bot.pathfinder.goto = async () => assert.fail("no random travel without a food reserve");
+  assert.equal((await g._explorar()).ok, false);
+  assert.equal(g.memory.foodPrep, true);
+  g.bot.food = 16;
+  items.push({ name: "bread", count: 7 });
+  assert.equal((await g._explorar()).ok, false);
+  items[0].count = 8;
+  g._leaveVehicle = async () => false;
+  await g._explorar(); assert.notEqual(g.memory.foodPrep, true);
+});
+
+test("food preparation cooks small batches even after hunger rises and otherwise hunts before mining", () => {
+  const { g, items } = followupGame(); g.bot.food = 10;
+  const cow = { name: "cow", position: mp(6, 64, 2) };
+  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  assert.equal(nextAuto(g.bot, [], g.memory), "cazar");
+  g.bot.food = 16;
+  items.push({ name: "beef", count: 2 }, { name: "coal", count: 2 }, { name: "cobblestone", count: 8 });
+  assert.equal(nextAuto(g.bot, [], g.memory), "fundir");
+  items.length = 0;
+  assert.equal(nextAuto(g.bot, [], g.memory), "cazar");
+});
+
+test("food preparation waits for cooking instead of hunting or exploring with a pending meal batch", () => {
+  const { g } = followupGame(); g.memory.foodPrep = true; g.bot.food = 16;
+  g.memory.furnaces = [{ pos: { x: 3, y: 64, z: 1 }, input: "beef", out: "cooked_beef", n: 8, at: Date.now() }];
+  assert.equal(nextAuto(g.bot, [], g.memory), undefined);
+});
+
+test("eating from the first cooked batch leaves preparation pending until eight meals remain", async () => {
+  const { g, items } = followupGame(); g.bot.food = 12; g.memory.foodPrep = true;
+  items.push({ name: "bread", count: 8 }); g.bot.registry.foodsByName.bread = {};
+  g.bot.consume = async () => { items[0].count--; g.bot.food = 18; };
+  await g._eat();
+  assert.equal(g.memory.foodPrep, true);
+  g.current.name = "explorar";
+  assert.equal((await g._explorar()).ok, false);
+});
+
+test("food preparation approaches known prey without sprinting and restores movement settings", async t => {
+  const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 10;
+  const cow = { id: 7, name: "cow", isValid: true, position: mp(40, 64, 2) };
+  g.bot.entities[7] = cow;
+  const mv = g.bot.pathfinder.movements; mv.allowSprinting = true;
+  g.bot.pathfinder.goto = async goal => {
+    assert.equal(mv.allowSprinting, false); assert.equal(mv.canDig, false);
+    g.bot.entity.position = mp(goal.x - 10, 64, goal.z);
+  };
+  const result = await g._explorar();
+  assert.equal(result.ok, true); assert.equal(mv.allowSprinting, true); assert.equal(mv.canDig, true);
+  assert.equal(g.memory.foodPrep, true);
+});
+
+test("raw meat away from a furnace stays available for hunger emergencies", async () => {
+  const { g, items } = followupGame(); g.bot.food = 8;
+  items.push({ name: "porkchop", count: 2 }); g.bot.registry.foodsByName.porkchop = {};
+  let consumed = false; g.bot.consume = async () => { consumed = true; };
+  await g._eat(); assert.equal(consumed, true); assert.equal(g.memory.foodPrep, true);
+});
+
+test("a healthy equipped iron milestone overrides precaution plans and recently completed chores", async () => {
+  for (const hunger of [14, 16, 20]) {
+    const { g, items } = followupGame(); g.bot.food = hunger;
+    g.memory.house = { x: 0, y: 64, z: 0, done: true, furniture: ["chest"] };
+    g.memory.chest = { items: [{ name: "cobblestone", count: 64 }] };
+    items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 }, { name: "torch", count: 16 }, { name: "cobblestone", count: 31 });
+    g.memory.goals = [{ action: "dragon", step: "hierro" }];
+    g.memory.lastSuccess = { retirar: Date.now(), fundir: Date.now() };
+    g.onPlan = async () => JSON.stringify({ plan: [{ texto: "Volver a casa y retirar kit", categoria: "principal", acciones: ["ir_casa", "retirar"] },
+      { texto: "Conseguir comida cocinada", categoria: "necesario", acciones: ["cazar", "fundir"] }] });
+    await g._replan("tres muertes", true);
+    assert.deepEqual(g.memory.plan.items.find(i => i.cat === "principal").actions, ["profundo"]);
+    assert.equal(nextAuto(g.bot, ["retirar", "fundir"], g.memory), "profundo");
+  }
+});
+
+test("recently fulfilled plans are not proposed again for five minutes but new deficits still count", async t => {
+  let now = 1000000; t.mock.method(Date, "now", () => now);
+  const { g, items } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, done: true, furniture: ["chest"] };
+  g.memory.chest = { items: [{ name: "cobblestone", count: 64 }] };
+  items.push({ name: "cobblestone", count: 31 }, { name: "bread", count: 8 });
+  g.memory.lastSuccess = { retirar: now };
+  g.onPlan = async () => '{"plan":[{"texto":"Retirar kit","categoria":"principal","acciones":["retirar"]},{"texto":"Explorar","acciones":["explorar"]}]}';
+  await g._replan("revisar", true);
+  assert.equal(g.memory.plan.items.some(i => i.cat === "principal" && i.actions.includes("retirar")), false);
+  now += 5 * 60000;
+  await g._replan("pasaron cinco minutos", true);
+  assert.deepEqual(g.memory.plan.items.find(i => i.cat === "principal").actions, ["retirar"]);
+  items[0].count = 0; now += 1000;
+  g.memory.lastSuccess.retirar = now;
+  await g._replan("perdí bloques", true);
+  assert.deepEqual(g.memory.plan.items.find(i => i.cat === "principal").actions, ["retirar"]);
+});
+
+test("a recent complete reserve plan does not send an equipped bot back home after leaving", () => {
+  const { g, items } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, done: true, furniture: ["chest"] };
+  g.memory.chest = { items: [{ name: "cobblestone", count: 64 }] };
+  g.memory.lastSuccess = { retirar: Date.now() };
+  items.push({ name: "iron_pickaxe", count: 1 }, { name: "iron_sword", count: 1 }, { name: "cobblestone", count: 31 }, { name: "bread", count: 8 });
+  g.bot.entity.position = mp(30, 64, 2);
+  g.memory.plan = { items: [{ text: "Volver a casa y retirar kit", cat: "principal", actions: ["ir_casa", "retirar"] }] };
+  assert.notEqual(nextAuto(g.bot, [], g.memory), "ir_casa");
+});
+
+test("activity heartbeat reports current phase or idle every sixty seconds and ends with its bot", async t => {
+  const { g, events } = followupGame(), b = Object.assign(new EventEmitter(), g.bot); g.bot = b;
+  let beat, interval, cleared;
+  t.mock.method(globalThis, "setInterval", (fn, ms) => { beat = fn; interval = ms; return { unref() {} }; });
+  t.mock.method(globalThis, "clearInterval", () => { cleared = true; });
+  g._installActivityBeat(b); assert.equal(interval, 60000);
+  g.current = { name: "profundo", phase: "regreso por escalera" }; beat();
+  assert.match(events.at(-1), /latido.*profundo.*regreso por escalera.*vida.*hambre/);
+  g.current = null; beat(); assert.match(events.at(-1), /latido.*sin acción/);
+  b.emit("end"); assert.equal(cleared, true);
+  const n = events.length; g.bot = null; beat(); assert.equal(events.length, n);
+});
+
+test("successful actions timestamp completion for future plans, failures do not", async t => {
+  const { g } = followupGame(); g.current = null;
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  g._retirar = async () => ({ ok: true });
+  await g._run("retirar"); assert.ok(Date.now() - g.memory.lastSuccess.retirar < 1000);
+  const at = g.memory.lastSuccess.retirar;
+  g._retirar = async () => ({ ok: false }); await g._run("retirar");
+  assert.equal(g.memory.lastSuccess.retirar, at);
+});
+
+test("profundo logs the explicit interruption reason before returning, including obstructed stairs", async () => {
+  for (const reason of ["hambre", "vida", "pico", "luz", "paso bloqueado"]) {
+    const { g, inventory } = branchMiningGame(({ g, inventory }) => {
+      if (reason === "hambre") g.bot.food = 6;
+      if (reason === "vida") g.bot.health = 11;
+      if (reason === "pico") inventory[0].durabilityUsed = inventory[0].maxDurability - 1;
+      if (reason === "luz") inventory.find(i => i.name === "torch").count = 0;
+    });
+    const logs = []; g._journal = s => logs.push(s);
+    if (reason === "paso bloqueado") {
+      const retrace = g._retrace; let called = false;
+      g._retrace = async (...args) => { if (!called) { called = true; return false; } return retrace(...args); };
+      // Start at the mouth so this failure actually interrupts the descent.
+      g.bot.entity.position = mp(0, 20, 0);
+    }
+    await g._profundo();
+    assert.ok(logs.some(s => /profundo: termina/.test(s) && s.includes(reason)), logs.join("\n"));
+  }
+});
+
+test("profundo reports its return-time reserve and mining errors as reasons for stopping", async t => {
+  let now = 1000; t.mock.method(Date, "now", () => now);
+  for (const failure of [false, true]) {
+    const { g } = branchMiningGame(() => { now += 4 * 60000; });
+    const logs = []; g._journal = s => logs.push(s);
+    if (failure) {
+      g._step = async () => { throw new Error("bloque de prueba rechazado"); };
+      await assert.rejects(g._profundo(), /bloque de prueba rechazado/);
+    } else await g._profundo();
+    assert.ok(logs.some(s => /profundo: termina/.test(s) && (failure ? /error: bloque de prueba rechazado/ : /presupuesto de tiempo/).test(s)), logs.join("\n"));
+  }
+});
+
+test("profundo logs an early stop when it cannot obtain eight torches", async () => {
+  const { g, inventory } = branchMiningGame(); inventory.find(i => i.name === "torch").count = 0;
+  const logs = []; g._journal = s => logs.push(s);
+  await g._profundo();
+  assert.ok(logs.some(s => /profundo: termina.*luz insuficiente/.test(s)));
+});
+
+test("mine sealing closes side openings with cobblestone in either direction without filling the stairs", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const forward of [true, false]) {
+    const { g, items, put, at, events } = mineRouteGame();
+    items.push({ name: "cobblestone", count: 32 });
+    const from = g.bot.entity.position.floored(), dest = from.offset(-1, forward ? -1 : 1, 0);
+    put(dest.offset(0, -1, 0), "stone"); put(dest.offset(0, 2, 0), "stone");
+    await g._retrace([dest], forward);
+    assert.equal(at(from.offset(0, 0, 1)).name, "cobblestone");
+    assert.equal(at(from.offset(0, 1, 1)).name, "cobblestone");
+    assert.equal(at(dest).boundingBox, "empty"); assert.equal(at(dest.offset(0, 1, 0)).boundingBox, "empty");
+    assert.ok(events.some(s => /selló.*lateral/.test(s)));
+  }
+});
+
+test("mine sealing preserves turns, saved branch mouths, house cells and unknown chunks", async () => {
+  const { g, items, put, at } = mineRouteGame();
+  g.bot.entity.position = mp(3.5, 16, 0.5);
+  items.push({ name: "cobblestone", count: 32 });
+  for (let x = 2; x <= 4; x++) put(mp(x, 15, 0), "stone");
+  g.memory.mine = { top: [0, 20, 0], trail: [], bottom: [0, 16, 0],
+    tunnel: { origin: [0, 16, 0], dir: 0, main: 3, side: 1, length: 0 } };
+  const route = [mp(2, 16, 0), mp(3, 16, 0), mp(3, 16, 1)];
+  await g._sealMineRoute(route, () => true);
+  assert.equal(at(mp(3, 16, -1)).boundingBox, "empty", "completed branch mouth stays open");
+  assert.equal(at(mp(3, 16, 1)).boundingBox, "empty", "turn stays open");
+  const blockAt = g.bot.blockAt; g.bot.blockAt = p => p.z === 1 ? null : blockAt(p);
+  g.memory.house = { x: 2, y: 16, z: -2 };
+  const count = items.at(-1).count;
+  await g._sealMineRoute([mp(2, 16, 0), mp(4, 16, 0)], () => true);
+  assert.equal(items.at(-1).count, count);
+});
+
+test("mine sealing yields to rescue after equipping and does nothing during emergency retreat", async () => {
+  for (const retreat of [false, true]) {
+    const { g, items } = mineRouteGame(); items.push({ name: "cobblestone", count: 16 });
+    g.current.mineRetreat = retreat;
+    if (!retreat) g.bot.equip = async () => { g.current = { name: "respirar" }; };
+    g.bot.placeBlock = async () => assert.fail("do not wall during retreat or after rescue takes over");
+    await g._sealMineRoute([mp(64, 18, 180), mp(66, 18, 180)], () => true);
+    assert.equal(items.at(-1).count, 16);
+  }
+});
+
+test("mine sealing leaves both corner cells open on diagonal stairs", async () => {
+  const { g, items, at } = mineRouteGame(); items.push({ name: "cobblestone", count: 16 });
+  const p = g.bot.entity.position.floored();
+  await g._sealMineRoute([p.offset(-1, -1, -1)], () => true);
+  for (const [x, z] of [[-1, 0], [0, -1], [1, 0], [0, 1]]) for (const y of [0, 1])
+    assert.equal(at(p.offset(x, y, z)).boundingBox, "empty");
+});
+
 test("tool rebuilding withdraws stone reserves before crafting, including an unknown chest snapshot", async () => {
   for (const kind of ["pickaxe", "sword", "axe", "shovel"]) for (const known of [true, false]) {
     const { g, items, put } = followupGame(); g.current.name = "herramientas";
