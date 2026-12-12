@@ -1337,6 +1337,7 @@ class StreamChatManager {
 
   // Algo pasó en Minecraft: NYRA lo comenta si está en vivo y no hay cola (no tapa al chat)
   minecraftEvent(text) {
+    if (!minecraft?.ready()) return;
     if (![...this.connections.values()].some(c => c.connected) || this.queue.length > 1) return;
     this._enqueue("NYRA", `[MINECRAFT] Estás jugando Minecraft en vivo y esto te acaba de pasar a vos: ${text} Contalo en primera persona, como quien está jugando ahora mismo ("me mató un zombie", "junté seis troncos"), con tu estilo y en 1 oración. No narres desde afuera ni pidas nada al chat.`, "idle", { rawPrompt: true }, PRI.event);
   }
@@ -2284,6 +2285,7 @@ class StreamChatManager {
 
   // Genera el texto y el audio de una respuesta, sin mostrar ni reproducir nada todavía
   async _prepare({ username, text, platform, opts, rank, at, turnId = null }, client = ai.llm) {
+    if (opts.rawPrompt && text.startsWith("[MINECRAFT]") && !minecraft?.ready()) return null;
     const tPrep = Date.now();
     this.tracer?.markPrepareStart?.(turnId, { overlappedWithPlayback: this._isResponding });
     const moodAtPrep = live.mood;
@@ -2601,6 +2603,7 @@ class StreamChatManager {
   async _respond(item) {
     const { username, text, platform, opts, rank, ready: p } = item;
     try {
+      if (opts.rawPrompt && text.startsWith("[MINECRAFT]") && !minecraft?.ready()) return;
       if (p.ignoreMins > 0 && username) this.ignoreUser(platform, username, p.ignoreMins);
       if (p.moodPenalty < 0 && live.adjustMood(p.moodPenalty, p.moodPenaltyKey)) live.broadcast();
       // Habla de su té y no pidió gesto: toma un sorbo (la IA casi nunca marcaba [GESTO: tomar_te]); como mucho cada 3 min
@@ -4263,14 +4266,17 @@ const minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame({
 // NYRA decide mirar su casa: captura de la ventana de Minecraft (la cámara la sigue) → visión → lo comenta.
 // Solo en vivo: fuera de directo no gasta la visión.
 async function lookAtMinecraft(about) {
+  if (!minecraft?.ready()) return false;
+  const bot = minecraft.bot;
   if (![...streamChat.connections.values()].some(c => c.connected)) return false;
   const file = join(tmpdir(), `nyra-mc-${Date.now()}.jpg`);
   try {
     await new Promise((res, rej) => execFile("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(__dirname, "scripts", "mc-capture.ps1"), file],
       { timeout: 15000, windowsHide: true }, (e, _o, err) => (e ? rej(new Error(String(err || e.message).trim().split("\n")[0])) : res())));
+    if (!minecraft.ready() || minecraft.bot !== bot) return false;
     const image = readFileSync(file).toString("base64");
     const desc = await ai.updateScreenContext(image, `Es Minecraft y NYRA está parada mirando la casa que se construyó (${about}). Fijate cómo se ve la casa: forma, materiales, si tiene techo y puerta, si quedó prolija o rara.`, true);
-    if (!desc) return false;
+    if (!desc || !minecraft.ready() || minecraft.bot !== bot) return false;
     streamChat._enqueue("NYRA", `[MINECRAFT] Fuiste a mirar cómo va quedando tu casa en Minecraft (${about}). Mirándola ves: ${desc} Opiná de tu casa en primera persona, con tu estilo (orgullo, autocrítica o burla de vos misma, lo que te salga), en 1-2 oraciones. No hables de "captura" ni "imagen": la estás mirando vos.`, "idle", { rawPrompt: true }, PRI.event);
     return true;
   } catch (e) {
@@ -4280,7 +4286,7 @@ async function lookAtMinecraft(about) {
     try { unlinkSync(file); } catch { }
   }
 }
-minecraft?.start().catch(e => console.warn("⚠️ Minecraft:", e.message));
+minecraft?.start().catch(e => console.warn("⚠️ Minecraft:", e.message.split("\n")[0]));
 
 // ─── Kick OAuth ───────────────────────────────────────────────────────────────
 app.get("/api/kick/status", (req, res) => res.json(kick.status()));

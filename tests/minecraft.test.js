@@ -1,6 +1,7 @@
 import { test } from "node:test";
+import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, parsePlan, MinecraftGame } from "../lib/minecraft.js";
+import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, parsePlan, MinecraftGame, nextReconnectDelay } from "../lib/minecraft.js";
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -317,6 +318,7 @@ test("night blocks profundo even when requested by the plan or goal", () => {
 
 test("refugio tries sleeping at home or in a bed before digging", async () => {
   const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  g._connected = true;
   g.bot = { ...nightBot({ names: [], worn: {} }), waitForChunksToLoad: async () => {} };
   const slept = { ok: true, text: "Slept in bed." };
   g.memory.house = { done: true };
@@ -330,6 +332,7 @@ test("refugio tries sleeping at home or in a bed before digging", async () => {
 
 test("night-ready refugio sleeps in the remembered bed and wakes without using the house", async () => {
   const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  g._connected = true;
   g.memory.house = { done: true };
   g.memory.bed = [96, 64, 0];
   const bed = { name: "red_bed", position: new BedPosition(...g.memory.bed) };
@@ -350,6 +353,7 @@ test("night-ready refugio sleeps in the remembered bed and wakes without using t
 test("night-ready refugio returns without shelter when the bed is absent, far or fails", async () => {
   for (const reason of ["absent", "far", "path", "missing", "monsters"]) {
     const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+    g._connected = true;
     g.memory.house = { done: true };
     if (reason !== "absent") g.memory.bed = [reason === "far" ? 97 : 48, 64, 0];
     g.bot = { ...nightBot(), nyraMemory: g.memory, waitForChunksToLoad: async () => {},
@@ -385,4 +389,89 @@ test("a failed bed attempt blocks retries for eight minutes without blocking eme
   bot.nyraBedFailAt = Date.now() - 8 * 60000 - 1000;
   assert.ok(available(bot).includes("refugio"));
   assert.equal(nextAuto(bot, ["refugio"]), "refugio");
+});
+
+test("Minecraft retry backoff doubles from 30 seconds and caps at five minutes", () => {
+  let delay = 0;
+  const schedule = Array.from({ length: 7 }, () => delay = nextReconnectDelay(delay));
+  assert.deepEqual(schedule, [30000, 60000, 120000, 240000, 300000, 300000, 300000]);
+  assert.equal(nextReconnectDelay(0), 30000);
+});
+
+test("Minecraft emits no events, context or planning prompts before spawn or after disconnect", async () => {
+  const events = [], plans = [];
+  const g = new MinecraftGame({ onEvent: text => events.push(text), onPlan: prompt => plans.push(prompt) });
+  g._event("Not an in-game event", true);
+  g.bot = fakeBot(); // an entity alone does not mean the first spawn has happened
+  assert.equal(g.ready(), false);
+  g._event("Still connecting", true);
+  assert.equal(g.context(), "");
+  await g._replan("Still connecting", true);
+  g._connected = true;
+  assert.equal(g.ready(), true);
+  g._event("A real in-game event", true);
+  g._connected = false;
+  g._event("Late event after disconnect", true);
+  assert.equal(g.context(), "");
+  await g._replan("Disconnected", true);
+  assert.deepEqual(events, ["A real in-game event"]);
+  assert.deepEqual(plans, []);
+});
+
+test("Minecraft retries an offline server silently, resets on spawn and warns once on disconnect", async t => {
+  const [{ default: mineflayer }, { default: pf }] = await Promise.all([
+    import("mineflayer"), import("mineflayer-pathfinder"), import("mineflayer-collectblock"), import("mineflayer-pvp"),
+  ]);
+  const warnings = [], logs = [], events = [], bots = [], timers = [];
+  t.mock.method(mineflayer, "createBot", options => {
+    assert.equal(options.logErrors, false, "Mineflayer must not install its raw-error console logger");
+    const bot = Object.assign(new EventEmitter(), {
+      loadPlugin() {}, quit() {}, dig() {}, swingArm() {},
+      registry: { blocksArray: [] }, time: { timeOfDay: 6000 },
+      inventory: new EventEmitter(), entity: {},
+      pathfinder: { setMovements() {} },
+    });
+    bots.push(bot);
+    return bot;
+  });
+  t.mock.method(pf, "Movements", function () {
+    this.exclusionAreasBreak = [];
+    this.blocksCantBreak = new Set();
+  });
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    const timer = { fn, ms, unref() {} };
+    timers.push(timer);
+    return timer;
+  });
+  const g = new MinecraftGame({ viewerPort: 0, onEvent: text => events.push(text),
+    log: { warn: (...args) => warnings.push(args), log: (...args) => logs.push(args) } });
+  t.mock.method(g, "_scheduleAuto", () => {});
+  t.after(() => { g.stop(); clearInterval(g._waterBeat); clearInterval(g._hudBeat); });
+  for (const [i, code] of ["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND"].entries()) {
+    if (!i) await g.start();
+    else await timers.at(-1).fn();
+    const bot = bots.at(-1);
+    bot.emit("error", Object.assign(new Error(`connect ${code}\nstack-like second line`), { code }));
+    bot.emit("end");
+    assert.equal(timers.at(-1).ms, [30000, 60000, 120000, 240000, 300000, 300000][i]);
+  }
+  assert.deepEqual(warnings, [["\u26a0\ufe0f Minecraft: el server no est\u00e1 prendido; reintento en segundo plano"]]);
+  assert.deepEqual(events, []);
+  await timers.at(-1).fn();
+  bots.at(-1).emit("spawn");
+  assert.equal(g.ready(), true);
+  assert.deepEqual(logs, [["\ud83d\udfe2 Minecraft: conectada"]]);
+  assert.equal(events.length, 1);
+  bots.at(-1).emit("error", new Error("socket closed\nno stack please"));
+  bots.at(-1).emit("end");
+  assert.equal(g.ready(), false);
+  assert.equal(warnings.length, 2, "one warning for the established connection dropping");
+  assert.match(warnings[1][0], /socket closed.*reintento en 30 s/);
+  assert.ok(warnings.every(args => args.every(arg => typeof arg === "string" && !arg.includes("\n"))));
+  assert.equal(timers.at(-1).ms, 30000);
+  await timers.at(-1).fn();
+  bots.at(-1).emit("error", Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }));
+  bots.at(-1).emit("end");
+  assert.equal(timers.at(-1).ms, 30000, "first failed reconnect uses a reset backoff");
+  assert.equal(warnings.length, 2);
 });
