@@ -39,12 +39,13 @@ test("food preparation persists after eating and blocks random exploration until
   const { g, items } = followupGame(); g.current.name = "explorar"; g.bot.food = 10;
   g.memory.plan = { items: [{ text: "Explorar lejos", cat: "principal", actions: ["explorar"] }] };
   g.bot.pathfinder.goto = async () => assert.fail("no random travel without a food reserve");
+  items.push({ name: "beef", count: 1 }); // con crudo para cocinar no se aleja (sin nada, explorar es buscar comida)
   assert.equal((await g._explorar()).ok, false);
   assert.equal(g.memory.foodPrep, true);
   g.bot.food = 16;
   items.push({ name: "bread", count: 7 });
   assert.equal((await g._explorar()).ok, false);
-  items[0].count = 8;
+  items.shift(); items[0].count = 8;
   g._leaveVehicle = async () => false;
   await g._explorar(); assert.notEqual(g.memory.foodPrep, true);
 });
@@ -73,7 +74,7 @@ test("eating from the first cooked batch leaves preparation pending until eight 
   g.bot.consume = async () => { items[0].count--; g.bot.food = 18; };
   await g._eat();
   assert.equal(g.memory.foodPrep, true);
-  g.current.name = "explorar";
+  g.current.name = "explorar"; items.push({ name: "beef", count: 1 });
   assert.equal((await g._explorar()).ok, false);
 });
 
