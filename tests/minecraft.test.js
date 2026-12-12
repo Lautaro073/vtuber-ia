@@ -9,6 +9,177 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("plugin movement replacements are protected before installation and remain idempotent", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const { g } = followupGame();
+  const b = Object.assign(new EventEmitter(), g.bot, {
+    registry: require("minecraft-data")("1.21.4"),
+    inventory: Object.assign(new EventEmitter(), g.bot.inventory),
+    loadPlugin() {}, quit() { this.emit("end"); }, swingArm() {},
+  });
+  g.bot = null; g.viewerPort = 0; g._scheduleAuto = () => {};
+  t.mock.method(mineflayer, "createBot", () => b);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  const installed = [];
+  b.pathfinder.setMovements = function (mv) {
+    assert.equal(this, b.pathfinder);
+    assert.equal(mv.nyraHouseProtected, true, "must protect before a plugin's new movements can plan");
+    installed.push(mv); this.movements = mv;
+  };
+  await g.start(); t.after(() => g.stop());
+  b.emit("spawn");
+  g.memory.house = { x: 51, y: 68, z: 175 };
+  for (const plugin of ["collectBlock", "pvp"]) {
+    const mv = new pf.Movements(b);
+    const wall = mp(51, 69, 176), outside = mp(49, 69, 176);
+    // A generator bypassing safeToBreak must still be blocked at the neighbor boundary.
+    mv.getNeighbors = () => [{ toBreak: [wall] }, { toBreak: [outside] }];
+    b[plugin] = { movements: mv, stop() {}, cancelTask() {} };
+    b.pathfinder.setMovements(mv);
+    b.pathfinder.setMovements(mv);
+    assert.equal(b.pathfinder.movements, mv);
+    assert.deepEqual(mv.getNeighbors({}), [{ toBreak: [outside] }]);
+    assert.equal(mv.safeToBreak({ position: wall }), false);
+    assert.equal(mv.exclusionAreasBreak.length, 1, "repeated installation cannot stack guards");
+    assert.equal(mv.exclusionAreasPlace.length, 1);
+    assert.equal(mv.nyraHouseProtected, true);
+  }
+  assert.equal(installed.length, 5);
+});
+
+test("outdoor jobs cross the door before searching, and yield on failure or cancellation", async () => {
+  for (const name of ["explorar", "cazar", "madera"]) for (const outcome of ["left", "blocked", "still inside", "cancelled", "reconnected"]) {
+    const { g } = followupGame(); g.current.name = name;
+    g.memory.house = { x: 0, y: 64, z: 0 };
+    const b = g.bot, order = [];
+    g._salirDeCasa = async () => {
+      order.push("door");
+      if (outcome === "cancelled") g.current = { name: "respirar" };
+      if (outcome === "reconnected") g.bot = { entity: { position: mp(-1, 64, 2) } };
+      if (outcome === "left") b.entity.position = mp(-1, 64, 2);
+      return outcome !== "blocked";
+    };
+    b.nearestEntity = () => { order.push("search"); return null; };
+    b.findBlocks = () => { order.push("search"); return []; };
+    g._libs.pf.goals.GoalXZ = class {};
+    b.pathfinder.goto = async () => { order.push("search"); b.entity.position = mp(-20, 64, 2); };
+    const result = await g[`_${name}`]();
+    assert.equal(order[0], "door", `${name}: ${outcome}`);
+    if (outcome === "left") assert.ok(order.includes("search"), name);
+    else {
+      assert.deepEqual(order, ["door"], `${name}: ${outcome} must not start outdoor work`);
+      if (["blocked", "still inside"].includes(outcome)) assert.equal(result.ok, false);
+      else assert.equal(result, null);
+    }
+  }
+});
+
+test("remembered mine steps clear feet and head with suitable tools, including falling gravel", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const descending of [false, true]) {
+    const { g, put, at, items, events } = followupGame(); g.current.name = "profundo";
+    const target = mp(48, 47, 197);
+    g.bot.entity.position = mp(49.5, descending ? 48 : 47, 197.5);
+    const shovel = { name: "stone_shovel", type: 1, count: 1 }, pick = { name: "stone_pickaxe", type: 2, count: 1 };
+    items.push(shovel, pick);
+    put(target.offset(0, -1, 0), "stone");
+    put(target, "gravel"); at(target).material = "shovel";
+    put(target.offset(0, 1, 0), "stone"); at(target.offset(0, 1, 0)).harvestTools = { 2: true };
+    put(target.offset(0, 2, 0), "stone"); at(target.offset(0, 2, 0)).harvestTools = { 2: true };
+    let gravel = 0;
+    g.bot.dig = async blk => {
+      assert.equal(g.bot.heldItem, blk.name === "gravel" ? shovel : pick);
+      assert.ok(!blk.position.equals(target.offset(0, -1, 0)), "preserve the stair floor");
+      events.push(`dig:${blk.name}`);
+      if (blk.name === "gravel" && ++gravel < 3) return; // sand/gravel falls into the same cell
+      put(blk.position, "air");
+    };
+    g.bot.setControlState = () => {};
+    g._walkTo = async p => {
+      assert.equal(at(target).name, "air"); assert.equal(at(target.offset(0, 1, 0)).name, "air");
+      if (descending) assert.equal(at(target.offset(0, 2, 0)).name, "air", "clear descent headroom");
+      g.bot.entity.position = p; return true;
+    };
+    assert.equal(await g._retrace([target], true), true);
+    assert.equal(gravel, 3);
+    assert.ok(events.includes("dig:stone"));
+    assert.equal(at(target.offset(0, -1, 0)).name, "stone");
+    if (!descending) assert.equal(at(target.offset(0, 2, 0)).name, "stone", "level passage needs only two cells");
+  }
+});
+
+test("remembered stair clearing refuses unsafe blocks and yields after equip or a deadline", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  let now = 1000; t.mock.method(Date, "now", () => now);
+  for (const reason of ["house", "water", "lava", "near water", "bedrock", "unloaded", "no floor", "no pick", "undiggable", "too far", "falling forever", "cancelled", "deadline", "new house", "low food", "low health", "hostile", "reconnected"]) {
+    const { g, put, at, items, events } = followupGame(); g.current.name = "profundo";
+    const target = mp(48, 47, 197); g.bot.entity.position = mp(reason === "too far" ? 60 : 49.5, 47, 197.5);
+    put(target.offset(0, -1, 0), "stone"); put(target, "dirt"); at(target).material = "shovel";
+    items.push({ name: "stone_shovel", type: 1, count: 1 });
+    if (reason === "house") g.memory.house = { x: 48, y: 47, z: 197 };
+    if (["water", "lava", "bedrock"].includes(reason)) put(target, reason);
+    if (reason === "near water") put(target.offset(-1, 0, 0), "water");
+    if (reason === "no floor") put(target.offset(0, -1, 0), "air");
+    if (reason === "no pick") at(target).harvestTools = { 2: true };
+    if (reason === "undiggable") at(target).diggable = false;
+    if (reason === "unloaded") g.bot.blockAt = p => p.floored().equals(target) ? null : at(p);
+    if (reason === "low food") g.bot.food = 6;
+    if (reason === "low health") g.bot.health = 11;
+    if (reason === "hostile") {
+      g.bot.blockAt = p => ({ ...at(p), skyLight: 0 });
+      g.bot.entities = Object.fromEntries([1, 2].map(id => [id, { id, name: "zombie", position: target, isValid: true }]));
+    }
+    now = 1000;
+    g.bot.equip = async () => {
+      if (reason === "cancelled") g.current = { name: "respirar" };
+      if (reason === "deadline") now = 3000;
+      if (reason === "new house") g.memory.house = { x: 48, y: 47, z: 197 };
+      if (reason === "reconnected") g.bot = { entity: { position: mp(0, 64, 0) } };
+    };
+    if (reason === "falling forever") g.bot.dig = async () => { events.push("dig:dirt"); };
+    g.bot.setControlState = () => {};
+    g._walkTo = async () => false;
+    assert.equal(await g._retrace([target], true, 2000), false, reason);
+    const digs = events.filter(e => e.startsWith("dig:"));
+    if (reason === "falling forever") assert.ok(digs.length > 0 && digs.length <= 8, "bound falling-block retries");
+    else assert.deepEqual(digs, [], reason);
+  }
+});
+
+test("real pathfinder neighbors never dig the house through horizontal, up, down or parkour moves", async () => {
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const registry = require("minecraft-data")("1.21.4"), Block = require("prismarine-block")(registry);
+  const { g, items } = followupGame(), b = g.bot;
+  b.registry = registry; b.entity.effects = {}; b.game = { minY: -64 };
+  items.push({ name: "cobblestone", type: registry.itemsByName.cobblestone.id, count: 32 });
+  b.pathfinder.bestHarvestTool = () => null;
+  g.memory.house = { x: 51, y: 68, z: 175 };
+  b.blockAt = p => {
+    const q = p.floored();
+    const shell = q.x >= 51 && q.x <= 55 && q.z >= 175 && q.z <= 179 && q.y >= 68 && q.y <= 71
+      && (q.x === 51 || q.x === 55 || q.z === 175 || q.z === 179 || q.y === 71);
+    const blk = Block.fromStateId(registry.blocksByName[shell ? "dirt" : q.y < 68 ? "stone" : "air"].defaultState, 0);
+    blk.position = q; return blk;
+  };
+  const original = new pf.Movements(b), guarded = new pf.Movements(b);
+  mining.protectHouseMovements(guarded, b, g.memory);
+  let wallPlans = 0, outsideDigs = 0, walkPlans = 0;
+  for (let x = 50; x <= 56; x++) for (let z = 174; z <= 180; z++) for (let y = 67; y <= 72; y++) {
+    const node = Object.assign(mp(x, y, z), { remainingBlocks: 32 });
+    wallPlans += original.getNeighbors(node).filter(n => n.toBreak.some(p => mining.houseProtected(g.memory.house, p))).length;
+    for (const next of guarded.getNeighbors(node)) {
+      assert.equal(next.toBreak.some(p => mining.houseProtected(g.memory.house, p)), false);
+      outsideDigs += next.toBreak.length; walkPlans++;
+    }
+  }
+  assert.ok(wallPlans > 0, "the unprotected library can generate wall/floor/roof excavation here");
+  assert.ok(outsideDigs > 0, "protection must still permit mining outside the house");
+  assert.ok(walkPlans > 0, "protection must not disable walking");
+});
+
 function completeShelterHouse({ g, put }) {
   const h = g.memory.house;
   for (const [x, y, z] of [...housePlan().walls, ...housePlan().roof,
