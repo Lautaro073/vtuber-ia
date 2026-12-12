@@ -17,7 +17,7 @@ echo   5. agy modo NYRA: apagar plugins y MCP (responde mas rapido)
 echo   6. agy: volver a prender los plugins y MCP de antes
 echo   7. Hacer clips del live (deja 1 video en D:\nyra-autoclips\input)
 echo   8. NYRA responde comentarios de TikTok (la 1ra vez pide autorizar)
-echo   9. Prender el server de Minecraft (para que NYRA juegue)
+echo   9. Prender el server de Minecraft (mundo del directo)
 echo   0. Salir
 echo.
 echo  Cada opcion se abre en su propia ventana. Para apagarla, cerra esa ventana.
