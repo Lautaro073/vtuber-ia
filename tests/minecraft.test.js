@@ -143,7 +143,7 @@ test("prioriza el equipo de piedra disponible aunque el plan principal siga mina
       { text: "Juntar recursos", cat: "principal", actions: [action], fails: 0 },
     ] } };
     assert.equal(nextAuto(bot, [action, action, action], memory), "herramientas", action);
-    assert.equal(nextAuto(bot, [action, "herramientas", "herramientas"], memory), action);
+    assert.equal(nextAuto(bot, [action, "herramientas", "herramientas"], memory), action === "minar" ? "explorar" : action); // 38 piedras y ningún mineral visible: buscar otro lugar
   }
   // Completa la espada antes de retomar el principal; equipada, respeta el plan.
   const memory = { actions: {}, plan: { items: [tools,
@@ -1569,4 +1569,291 @@ test("farming obtains seeds from grass before planting and leaves the house foot
   assert.equal((await g._granja()).ok, true);
   assert.equal(at(mp(-2, 64, 2)).name, "wheat");
   assert.equal(at(mp(2, 63, 2)).name, "dirt");
+});
+
+test("minar stops offering surplus stone without exposed ores and coal plans choose depth or caves", () => {
+  const { g, inventory, world } = miningGame();
+  g.bot.nyraMemory = g.memory;
+  inventory.push({ name: "cobblestone", count: 74 });
+  world.put(mp(2), "coal_ore", { 2: true }); // buried: not visible
+  assert.equal(mining.ACTIONS.minar.can(g.bot), false);
+  const memory = { actions: {}, plan: { items: [{ text: "Buscar carbón", cat: "principal", actions: ["minar"] }] } };
+  assert.equal(nextAuto(g.bot, [], memory), "profundo");
+  g.bot.health = 10;
+  assert.equal(nextAuto(g.bot, [], memory), "explorar");
+  world.put(mp(2, 17), "air");
+  assert.equal(mining.ACTIONS.minar.can(g.bot), true);
+  assert.equal(nextAuto(g.bot, [], memory), "minar");
+});
+
+test("two empty mining attempts suppress further mining at the same location even through a plan", async () => {
+  const { g } = miningGame();
+  g.bot.nyraMemory = g.memory;
+  g._step = async () => false;
+  await g._minar(); await g._minar();
+  assert.equal(mining.ACTIONS.minar.can(g.bot), false);
+  const memory = { ...g.memory, plan: { items: [{ text: "Piedra", cat: "principal", actions: ["minar"] }] } };
+  assert.notEqual(nextAuto(g.bot, [], memory), "minar");
+  g.bot.entity.position = mp(20);
+  assert.equal(mining.ACTIONS.minar.can(g.bot), true);
+});
+
+test("hunting and hostile selection reject mobs on another cave level", async () => {
+  const { g, put } = followupGame();
+  g.bot.entity.position = mp(85, 51, 189);
+  const pig = { id: 1, name: "pig", position: mp(85, 77, 189), isValid: true };
+  const zombie = { id: 2, name: "zombie", position: mp(85, 69, 189), isValid: true };
+  const mobs = [pig, zombie];
+  g.bot.nearestEntity = f => mobs.find(f) || null;
+  put(mp(85, 52, 189), "air");
+  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
+  assert.equal(mining.ACTIONS.pelear.can(g.bot), false);
+  g._fight = async () => assert.fail("must not chase a mob through a cave ceiling");
+  assert.equal((await g._cazar()).ok, false);
+  assert.equal((await g._pelear(zombie)).ok, false);
+  pig.position = mp(85, 57, 189);
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), true);
+  assert.equal(mining.mobReachable(g.bot, zombie), false);
+});
+
+test("air escape decisions find reachable surfaces, break a ceiling and avoid lava or bedrock", () => {
+  const { g, put } = followupGame();
+  g.bot.entity.position = mp(85, 55, 189);
+  g.bot.entity.isInWater = true; g.bot.oxygenLevel = 7;
+  const head = mp(85, 56, 189);
+  for (let y = 55; y <= 58; y++) put(mp(85, y, 189), "water");
+  assert.equal(mining.airEscapeDecision(g.bot).kind, "surface");
+  put(head.offset(0, 1, 0), "stone");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(head.offset(x, 0, z), "stone");
+  assert.equal(mining.airEscapeDecision(g.bot).kind, "dig");
+  assert.deepEqual(mining.airEscapeDecision(g.bot).target, head.offset(0, 1, 0));
+  put(head.offset(0, 1, 0), "bedrock");
+  put(head.offset(1, 0, 0), "lava");
+  assert.notEqual(mining.airEscapeDecision(g.bot).target?.toString(), head.offset(1, 0, 0).toString());
+  g.bot.oxygenLevel = 20;
+  assert.equal(mining.airEscapeDecision(g.bot).kind, "safe");
+});
+
+test("reserve kit keeps best gear and bounded supplies while storing spares and surplus", () => {
+  const items = [
+    ["wooden_pickaxe", 1], ["iron_pickaxe", 1], ["iron_sword", 1], ["stone_axe", 1],
+    ["cobblestone", 74], ["cobbled_deepslate", 20], ["oak_log", 20], ["oak_planks", 40],
+    ["coal", 30], ["torch", 40], ["bread", 18], ["raw_iron", 24], ["iron_ingot", 12], ["white_wool", 8],
+  ].map(([name, count]) => ({ name, count }));
+  const plan = mining.reserveKit(items);
+  const count = (list, name) => list.filter(e => e.item.name === name).reduce((n, e) => n + e.count, 0);
+  assert.equal(count(plan.carry, "iron_pickaxe"), 1);
+  assert.equal(count(plan.store, "wooden_pickaxe"), 1);
+  assert.equal(count(plan.carry, "cobblestone") + count(plan.carry, "cobbled_deepslate"), 32);
+  assert.equal(count(plan.store, "cobblestone"), 42);
+  assert.equal(count(plan.carry, "bread"), 8);
+  assert.equal(count(plan.store, "raw_iron"), 24);
+  assert.equal(count(plan.carry, "iron_ingot"), 3);
+  assert.equal(count(plan.store, "white_wool"), 8);
+  assert.equal(count(plan.carry, "oak_log"), 8);
+  assert.equal(count(plan.carry, "oak_planks"), 16);
+  assert.equal(count(plan.carry, "coal"), 8);
+});
+
+test("withdrawal after death builds a kit rather than emptying the reserve or duplicating gear", () => {
+  const stock = [["wooden_pickaxe", 1], ["iron_pickaxe", 1], ["iron_sword", 1], ["bread", 24], ["cobblestone", 64], ["iron_chestplate", 1]]
+    .map(([name, count]) => ({ name, count }));
+  const plan = mining.reserveWithdrawal([], stock);
+  const names = plan.map(e => e.item.name);
+  assert.ok(names.includes("iron_pickaxe") && names.includes("iron_chestplate"));
+  assert.ok(!names.includes("wooden_pickaxe"));
+  assert.equal(plan.find(e => e.item.name === "bread").count, 8);
+  assert.equal(plan.find(e => e.item.name === "cobblestone").count, 32);
+  const carried = [{ name: "diamond_pickaxe", count: 1 }, { name: "bread", count: 8 }];
+  assert.ok(!mining.reserveWithdrawal(carried, stock).some(e => /pickaxe|bread/.test(e.item.name)));
+});
+
+test("global air guard preempts mining even during shore recovery and ignores repeated breath events", async () => {
+  const { g } = followupGame();
+  const emitter = new EventEmitter(), b = g.bot;
+  b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
+  b.entity.isInWater = true; b.oxygenLevel = 8;
+  const oldJob = g.current = { name: "profundo" };
+  g._toShore = true;
+  let resolve, rescues = 0;
+  g._run = async name => { assert.equal(name, "respirar"); rescues++; await new Promise(r => { resolve = r; }); };
+  b.setControlState = () => {};
+  g._installAirGuard(b);
+  emitter.emit("breath"); emitter.emit("physicsTick"); emitter.emit("breath");
+  assert.equal(oldJob.cancelled, true);
+  assert.equal(rescues, 1);
+  resolve(); await g._airTask;
+});
+
+test("air rescue keeps jumping, digs a blocking ceiling and exits when oxygen recovers", async t => {
+  const { g, put, events } = followupGame();
+  g.current.name = "respirar";
+  const b = g.bot, head = mp(1, 65, 2);
+  b.entity.isInWater = true; b.oxygenLevel = 6;
+  put(head, "water"); put(head.offset(0, 1, 0), "stone");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(head.offset(x, 0, z), "stone");
+  b.setControlState = (name, value) => events.push(`${name}:${value}`);
+  const dig = b.dig;
+  b.dig = async blk => { await dig(blk); b.oxygenLevel = 20; };
+  assert.equal((await g._respirar()).ok, true);
+  assert.ok(events.includes("jump:true"));
+  assert.ok(events.includes("dig:stone"));
+});
+
+test("chest actions store surplus, refresh snapshots, close windows and restock before crafting", async () => {
+  const { g, items, put, at } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"], done: true };
+  const p = mp(3, 64, 3); put(p, "chest");
+  g.bot.entity.position = mp(2, 64, 2);
+  items.push({ name: "cobblestone", type: 1, count: 74 }, { name: "bread", type: 2, count: 16 });
+  const stock = [], window = {
+    inventoryStart: 27, slots: Array(63).fill(null),
+    containerItems: () => stock, close: async () => { closed++; },
+    deposit: async (type, meta, count) => {
+      const item = items.find(i => i.type === type && i.count >= count); assert.ok(item);
+      item.count -= count; stock.push({ ...item, count });
+    },
+    withdraw: async (type, meta, count) => {
+      const item = stock.find(i => i.type === type && i.count >= count); assert.ok(item);
+      item.count -= count; items.push({ ...item, count });
+    },
+  };
+  let closed = 0;
+  g.bot.openContainer = async block => { assert.equal(block, at(p)); return window; };
+  g.current.name = "guardar";
+  assert.equal((await g._guardar()).ok, true);
+  assert.equal(items[0].count, 32); assert.equal(items[1].count, 8);
+  assert.equal(g.memory.chest.items.find(i => i.name === "cobblestone").count, 42);
+  assert.equal(closed, 1);
+  items.length = 0; g.memory.restock = true;
+  assert.equal(nextAuto(g.bot, [], g.memory), "retirar");
+  g.current.name = "retirar";
+  assert.equal((await g._retirar()).ok, true);
+  assert.equal(items.find(i => i.name === "cobblestone").count, 32);
+  assert.equal(g.memory.chest.items.find(i => i.name === "cobblestone").count, 10);
+  assert.equal(closed, 2);
+  assert.equal(g.memory.restock, false);
+  assert.match(g.context(), /cofre.*10 cobblestone/i);
+});
+
+test("withdrawal leaves non-kit treasures and worn duplicate armor in the chest", () => {
+  const worn = [{ name: "iron_chestplate", count: 1 }];
+  const stored = [{ name: "iron_chestplate", count: 1 }, { name: "wheat_seeds", count: 64 }, { name: "redstone", count: 64 }];
+  assert.deepEqual(mining.reserveWithdrawal([], stored, worn), []);
+  assert.equal(mining.reserveKit([{ name: "iron_chestplate", count: 1 }], worn).store.length, 1);
+});
+
+test("chest deposits select the spare equipment slot even for two identical item types", async () => {
+  const { g, put, items } = followupGame();
+  g.current.name = "guardar"; g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] };
+  put(mp(3, 64, 3), "chest");
+  const best = { name: "iron_pickaxe", type: 1, slot: 9, count: 1, maxDurability: 250, durabilityUsed: 0 };
+  const spare = { ...best, slot: 10, durabilityUsed: 100 };
+  items.push(best, spare);
+  const stock = [], win = { inventoryStart: 27, inventoryEnd: 63, containerItems: () => stock, close: async () => {} };
+  g.bot.openContainer = async () => win;
+  g.bot.transfer = async options => {
+    assert.equal(options.window, win); assert.equal(options.sourceStart, 28); assert.equal(options.sourceEnd, 29);
+    assert.equal(options.destStart, 0); assert.equal(options.destEnd, 27);
+    items.splice(items.indexOf(spare), 1); stock.push({ ...spare, slot: 0 });
+  };
+  assert.equal((await g._guardar()).ok, true);
+  assert.deepEqual(items, [best]);
+  assert.equal(g.memory.chest.items[0].durabilityUsed, 100);
+});
+
+test("a failed chest transfer still snapshots actual contents and closes the window", async () => {
+  const { g, put, items } = followupGame();
+  g.current.name = "guardar"; g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] };
+  put(mp(3, 64, 3), "chest"); items.push({ name: "coal", type: 1, count: 30 });
+  let closed = 0;
+  g.bot.openContainer = async () => ({ inventoryStart: 27, slots: Array(63).fill(null),
+    containerItems: () => [{ name: "bread", type: 2, count: 7 }], close: async () => { closed++; },
+    deposit: async () => { throw new Error("transaction rejected"); } });
+  assert.equal((await g._guardar()).ok, false);
+  assert.equal(items[0].count, 30); assert.equal(g.memory.chest.items[0].count, 7); assert.equal(closed, 1);
+  assert.ok(g.memory.chest.retryAfter > Date.now());
+});
+
+test("a full chest expands with eight matching planks and matching orientation without breaking furniture", async () => {
+  const { g, put, at, items } = followupGame();
+  const p = mp(3, 64, 3), next = mp(3, 64, 2);
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  put(p, "chest", { type: "single", facing: "west" }); put(next.offset(0, -1, 0), "cobblestone");
+  items.push({ name: "oak_planks", count: 12 });
+  g._table = async () => ({ name: "crafting_table" });
+  g._craft = async (name, table) => { assert.equal(name, "chest"); assert.ok(table); items[0].count -= 8; items.push({ name: "chest", count: 1 }); return true; };
+  g.bot._placeBlockWithOptions = async (ground, face, options) => {
+    assert.deepEqual(ground.position, next.offset(0, -1, 0)); assert.equal(options.forceLook, "ignore");
+    put(next, "chest", { type: "left", facing: "west" }); put(p, "chest", { type: "right", facing: "west" });
+  };
+  assert.equal(await g._expandHomeChest(p), true);
+  assert.equal(items[0].count, 4); assert.equal(at(next).name, "chest");
+});
+
+test("chest reserve is visible to the AI planner with guardar and retirar available", async () => {
+  const { g } = followupGame();
+  g.memory.chest = { pos: { x: 3, y: 64, z: 3 }, items: [{ name: "iron_pickaxe", count: 1 }] };
+  let prompt;
+  g.onPlan = async text => { prompt = text; return '{"plan":[{"texto":"Reequiparme","acciones":["retirar"]}]}'; };
+  await g._replan("moriste", true);
+  assert.match(prompt, /Reserva.*1 iron_pickaxe/);
+  assert.match(prompt, /- guardar:/); assert.match(prompt, /- retirar:/);
+  assert.deepEqual(g.memory.plan.items[0].actions, ["retirar"]);
+});
+
+test("cave hunting also rejects a sunlit surface animal less than six blocks higher", () => {
+  const { g } = followupGame();
+  const pig = { name: "pig", position: mp(1, 69, 2) };
+  g.bot.blockAt = p => ({ name: "air", skyLight: p.y > 68 ? 15 : 0 });
+  assert.equal(mining.mobReachable(g.bot, pig), false);
+});
+
+test("cancelled shore swimming cannot overwrite the air rescue controls", async () => {
+  const { g, events } = followupGame();
+  g.bot.entity.isInWater = true;
+  g.bot.findBlock = () => ({ position: mp(10, 63, 2) });
+  g.bot.setControlState = (name, value) => events.push(`${name}:${value}`);
+  g.bot.clearControlStates = () => events.push("clear");
+  g.bot.lookAt = async () => { g.current = { name: "respirar" }; events.push("rescue-started"); };
+  await g._swimToShore();
+  assert.deepEqual(events, ["rescue-started"]);
+});
+
+test("cancelled retracing cannot overwrite the air rescue controls", async () => {
+  const { g, events } = followupGame();
+  g.bot.setControlState = (name, value) => events.push(`${name}:${value}`);
+  g.bot.clearControlStates = () => events.push("clear");
+  g.bot.lookAt = async () => { g.current = { name: "respirar" }; events.push("rescue-started"); };
+  assert.equal(await g._retrace([mp(1, 64, 2)]), false);
+  assert.deepEqual(events, ["rescue-started"]);
+});
+
+test("equipping recovered reserve armor never downgrades armor already worn", async () => {
+  const { g, items } = followupGame();
+  items.push({ name: "iron_chestplate", count: 1 });
+  g.bot.inventory.slots[6] = { name: "diamond_chestplate", count: 1 };
+  const equips = [];
+  g.bot.equip = async item => equips.push(item.name);
+  await g._equipArmor();
+  assert.deepEqual(equips, []);
+});
+
+test("reserve keeps cooked food first and stores surplus raw meat", () => {
+  const plan = mining.reserveKit([{ name: "beef", count: 20 }, { name: "bread", count: 18 }, { name: "chicken", count: 12 }]);
+  assert.equal(plan.carry.find(e => e.item.name === "bread").count, 8);
+  assert.ok(!plan.carry.some(e => e.item.name === "beef" || e.item.name === "chicken"));
+  assert.equal(plan.store.find(e => e.item.name === "beef").count, 20);
+});
+
+test("an air rescue cancelling unstuck prevents the old action from starting or touching inventory", async () => {
+  const { g } = followupGame();
+  const touched = [];
+  g._unstuck = async () => { g.current.cancelled = true; g.current = { name: "respirar" }; };
+  g._tirarBasura = async () => touched.push("inventory");
+  g._minar = async () => touched.push("mining");
+  await g._run("minar");
+  assert.deepEqual(touched, []);
+  assert.equal(g.current.name, "respirar");
 });
