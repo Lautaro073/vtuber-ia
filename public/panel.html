@@ -1068,9 +1068,13 @@
     sendTtsCaps();
   }).catch(e => console.warn('Panel: PCM progresivo no disponible, sigo con WAV:', e));
 
+  let wsReconnectTimer = null;
   function connectWS() {
+    if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
+    clearTimeout(wsReconnectTimer);
+    wsReconnectTimer = null;
     const wsProto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${wsProto}//${location.host}/?key=${encodeURIComponent(panelKey())}`);
+    const socket = ws = new WebSocket(`${wsProto}//${location.host}/?key=${encodeURIComponent(panelKey())}`);
     ws.binaryType = 'arraybuffer'; // PCM progresivo de SGLang
 
     ws.onopen = () => {
@@ -1088,12 +1092,14 @@
       }, 25000);
     };
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
+      console.warn('Panel: WebSocket cerrado', { code: event.code, reason: event.reason, wasClean: event.wasClean, visibilityState: document.visibilityState });
+      if (socket._pingInterval) clearInterval(socket._pingInterval);
+      if (socket !== ws) return; // un cierre pendiente del socket anterior no afecta al nuevo
       _sp?.sessions.forEach(s => s.cancel('disconnected'));
-      if (ws._pingInterval) clearInterval(ws._pingInterval);
       document.getElementById('ollamaDot').style.background = '#ff4444';
       document.getElementById('ollamaStatus').textContent = 'Desconectado · reconectando…';
-      setTimeout(connectWS, 3000);
+      wsReconnectTimer = setTimeout(connectWS, 3000);
     };
 
     ws.onmessage = (e) => {
@@ -1216,6 +1222,10 @@
     };
 
   }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && ws?.readyState === WebSocket.CLOSED) connectWS();
+  });
 
   function addMsg(role, text) {
     const el = document.createElement('div');

@@ -5297,7 +5297,7 @@ wss.on("connection", (ws, req) => {
     }
   });
 
-  ws.on("close", () => { console.log("🔌 Cliente desconectado"); if (ws.ttsStream) tts.streamClientGone(ws); });
+  ws.on("close", (code, reason) => { console.log(`🔌 Cliente desconectado (code ${code}, reason ${JSON.stringify(reason.toString())})`); if (ws.ttsStream) tts.streamClientGone(ws); });
 });
 
 // ─── Start ────────────────────────────────────────────────────────────────────
