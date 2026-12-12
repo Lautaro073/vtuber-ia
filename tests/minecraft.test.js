@@ -1704,12 +1704,12 @@ test("minar gathers a useful stone batch and reports inventory gained during fal
   assert.ok(fallback.inventory.find(i => i.name === "cobblestone").count >= 16);
 });
 
-test("profundo makes paired ten-block branches every three main blocks and resumes its saved mine", async () => {
+test("profundo makes paired twenty-block branches every three main blocks and resumes its saved mine", async () => {
   const { g } = miningGame(undefined, "profundo");
   g.memory.mine = { top: [0, 20, 0], trail: [[0, 20, 0], [0, 19, 0], [0, 18, 0], [0, 17, 0]], bottom: [0, 16, 0],
     tunnel: { origin: [0, 16, 0], dir: 0, main: 0, side: 0, length: 0, dug: 0 } };
   const steps = [], returns = [];
-  let stopAt = 25;
+  let stopAt = 45;
   g._goto = async p => { g.bot.entity.position = p; return true; };
   g._retrace = async (trail, forward = false) => { returns.push({ trail: trail.map(p => [p.x, p.y, p.z]), forward }); if (trail.length) g.bot.entity.position = forward ? trail.at(-1) : trail[0]; return true; };
   g._step = async (dx, dy, dz) => {
@@ -1722,8 +1722,8 @@ test("profundo makes paired ten-block branches every three main blocks and resum
   };
   await g._profundo();
   assert.deepEqual(steps.slice(0, 4), [[0, 16, 0, 1, 0], [1, 16, 0, 1, 0], [2, 16, 0, 1, 0], [3, 16, 0, 0, -1]]);
-  assert.equal(steps.filter(s => s[0] === 3 && s[4] === -1).length, 10);
-  assert.equal(steps.filter(s => s[0] === 3 && s[4] === 1).length, 10);
+  assert.equal(steps.filter(s => s[0] === 3 && s[4] === -1).length, 20);
+  assert.equal(steps.filter(s => s[0] === 3 && s[4] === 1).length, 20);
   assert.equal(g.memory.mine.tunnel.main, 5);
   assert.equal(g.bot.entity.position.y, 20, "returns up the staircase");
   g.bot.food = 20;
@@ -1751,6 +1751,46 @@ function branchMiningGame(onStep) {
   };
   return { ...fixture, steps };
 }
+
+test("profundo finds exposed wall, ceiling and floor veins across chunk corners despite a hundred buried ores", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const registry = require("minecraft-data")("1.21.4");
+  const Chunk = require("prismarine-chunk")(registry), World = require("prismarine-world")(registry);
+  const { g, inventory } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+  const b = g.bot, scanned = new EventEmitter();
+  Object.assign(scanned, { registry, _client: new EventEmitter(), game: { minY: -64, height: 384 }, entity: b.entity });
+  require("./lib/plugins/blocks.js")(scanned, { version: "1.21.4" });
+  scanned.world = new World().sync;
+  // Four loaded chunks meet here. Other columns stay unloaded, never inferred as air.
+  for (const x of [-1, 0]) for (const z of [-1, 0]) {
+    const chunk = new Chunk({ minY: -64, worldHeight: 384 });
+    scanned.world.setColumn(x, z, chunk);
+  }
+  const Vec3 = require("vec3").Vec3;
+  const put = (p, name) => scanned.world.setBlockStateId(new Vec3(p.x, p.y, p.z), registry.blocksByName[name].defaultState);
+  for (let x = -8; x <= 8; x++) for (let y = 8; y <= 24; y++) for (let z = -8; z <= 8; z++) put(mp(x, y, z), "stone");
+  // More than findBlocks(count:100) can return before any exposure filtering.
+  for (let x = -3; x <= 3; x++) for (let y = 13; y <= 19; y++) for (let z = -3; z <= 3; z++) put(mp(x, y, z), "coal_ore");
+  const targets = [mp(-3, 16, -2), mp(-2, 19, -1), mp(-1, 13, -2)];
+  const names = ["iron_ore", "deepslate_iron_ore", "iron_ore"];
+  targets.forEach((p, i) => { put(p, names[i]); put(p.offset(0, 0, 1), "cave_air"); });
+  const capped = scanned.findBlocks({ matching: names.map(n => registry.blocksByName[n].id).concat(registry.blocksByName.coal_ore.id), maxDistance: 8, count: 100 });
+  assert.equal(capped.length, 100);
+  assert.equal(targets.every(p => capped.some(q => p.equals(q))), false, "buried matches hide at least one exposed face before filtering");
+  inventory[0].type = registry.itemsByName.stone_pickaxe.id;
+  b.registry = registry; b.world = scanned.world; b.findBlocks = opts => scanned.findBlocks(opts); b.blockAt = p => scanned.blockAt(p);
+  b.dig = async block => {
+    put(block.position, "air"); inventory[0].durabilityUsed++;
+    inventory.push({ name: block.name, count: 1 });
+    if (targets.every(p => b.blockAt(p).name === "air")) b.food = 6;
+  };
+  g._placeTorch = async () => false;
+  const result = await g._profundo();
+  assert.equal(result.ok, true);
+  assert.deepEqual(targets.map(p => b.blockAt(p).name), ["air", "air", "air"], "mine all three exposed faces, including deepslate iron");
+  assert.equal(b.blockAt(mp(-2, 14, -2)).name, "coal_ore", "never use buried ore as a search seed");
+});
 
 test("profundo resumes an interrupted side branch from its saved tip", async () => {
   let stopAt = 7;
@@ -2696,6 +2736,96 @@ test("air rescue keeps jumping, digs a blocking ceiling and exits when oxygen re
   assert.equal((await g._respirar()).ok, true);
   assert.ok(events.includes("jump:true"));
   assert.ok(events.includes("dig:stone"));
+});
+
+test("open-water rescue immediately swims up toward the nearest dry shore without pathfinding", async t => {
+  const { g, put, events } = followupGame(), b = g.bot;
+  g.current.name = "respirar"; b.entity.position = mp(19, 60, 162); b.entity.isInWater = true;
+  b.entity.metadata = { 1: 150 }; b.oxygenLevel = 20;
+  b.blockAt = p => p.y < 64 ? { name: "water", boundingBox: "empty", position: p.floored() } : { name: "air", boundingBox: "empty", position: p.floored() };
+  const shore = { name: "stone", boundingBox: "block", position: mp(22, 63, 162) };
+  const at = b.blockAt; b.blockAt = p => p.floored().equals(shore.position) ? shore : at(p);
+  const controls = new Map(); b.setControlState = (name, state) => controls.set(name, state);
+  b.clearControlStates = () => controls.clear();
+  b.findBlock = ({ matching }) => { assert.equal(controls.get("jump"), true, "start ascending before searching"); assert.equal(matching(shore), true); return shore; };
+  b.pathfinder.goto = () => assert.fail("liquidCost=100 cannot delay emergency swimming");
+  b.dig = () => assert.fail("open water needs swimming, not excavation");
+  g._fillAt = () => assert.fail("do not build a pillar during the first reaction");
+  const looked = []; b.lookAt = async p => { looked.push(p); };
+  let now = 0, ticks = 0; t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    assert.ok(ms <= 200); assert.equal(controls.get("jump"), true);
+    assert.equal(controls.get("forward"), true, "swim toward shore, not only a vertical BFS waypoint");
+    assert.notEqual(controls.get("sneak"), true); assert.notEqual(controls.get("sprint"), true);
+    now += ms; ticks++; b.entity.position = b.entity.position.offset(0.1, 0.4, 0);
+    queueMicrotask(fn); return {};
+  });
+  assert.equal((await g._respirar()).ok, true);
+  assert.ok(ticks > 1); assert.ok(looked.every(p => p.x === 22.5 && p.y > 62));
+  assert.ok(events.some(s => /aire:.*nado/.test(s)), "log the first reaction and its progress");
+});
+
+test("stalled open-water rescue pulses Paper shift for a ghost boat and escalates within three seconds", async t => {
+  const { g, put, events } = followupGame(), b = g.bot;
+  g.current.name = "respirar"; b.version = "1.21.4"; b.entity.id = 7; b.oxygenLevel = 5;
+  const start = b.entity.position.clone(), head = start.offset(0, 1, 0);
+  for (let y = 0; y <= 5; y++) put(start.offset(0, y, 0), "water");
+  const controls = new Map(), packets = [];
+  b.setControlState = (name, state) => controls.set(name, state); b.clearControlStates = () => controls.clear();
+  b._client = { write: (name, packet) => packets.push([name, packet]) };
+  let now = 1000, dugAt;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    now += ms;
+    // Cannot ascend; a low ceiling comes into view before the fallback.
+    if (now >= 3500) {
+      put(head.offset(0, 1, 0), "stone");
+      for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(head.offset(x, 0, z), "stone");
+    }
+    queueMicrotask(fn); return {};
+  });
+  b.dig = async block => { dugAt = now; put(block.position, "air"); b.oxygenLevel = 20; };
+  assert.equal((await g._respirar()).ok, true);
+  assert.ok(packets.some(([name, p]) => name === "entity_action" && p.actionId === 0), "unknown mounting still needs real Paper shift");
+  assert.ok(packets.some(([name, p]) => name === "entity_action" && p.actionId === 1), "release shift to avoid sinking");
+  assert.ok(dugAt <= 4000, "bounded swimming phase must yield to ceiling escape");
+  assert.ok(events.some(s => /aire:.*nado/.test(s)));
+});
+
+test("cancelled emergency swimming leaves the replacement action's controls untouched", async () => {
+  const { g, put } = followupGame(), b = g.bot;
+  g.current.name = "respirar"; b.oxygenLevel = 5;
+  put(mp(1, 65, 2), "water"); put(mp(1, 66, 2), "water");
+  put(mp(5, 63, 2), "stone");
+  b.findBlock = () => b.blockAt(mp(5, 63, 2));
+  const replacement = { name: "escapar" }, controls = [];
+  b.setControlState = (name, state) => controls.push([name, state]);
+  b.clearControlStates = () => controls.push(["clear"]);
+  b.lookAt = async () => { g.current = replacement; controls.length = 0; };
+  await g._respirar();
+  assert.equal(g.current, replacement); assert.deepEqual(controls, []);
+});
+
+test("air escape locates the actual submerged head at fractional height before opening its ceiling", () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.position = mp(19.5, 60.7, 162.5); b.entity.metadata = { 1: 75 };
+  const head = mp(19, 62, 162);
+  put(head, "water"); put(head.offset(0, 1, 0), "stone");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(head.offset(x, 0, z), "stone");
+  const decision = mining.airEscapeDecision(b);
+  assert.equal(decision.kind, "dig", "air beside the neck does not let the submerged head breathe");
+  assert.deepEqual(decision.target, mp(19, 63, 162));
+});
+
+test("running an air rescue cannot be blocked by the normal vehicle-exit prerequisite", async t => {
+  const { g } = followupGame(); g.current = null;
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  g._leaveVehicle = async () => false; // Paper has not acknowledged the mount yet.
+  let rescued = false;
+  g._respirar = async () => { rescued = true; return { ok: true }; };
+  g._eat = async () => {}; g._equipArmor = async () => {}; g._scheduleAuto = () => {};
+  await g._run("respirar");
+  assert.equal(rescued, true, "emergency swimming must take control before waiting for a normal dismount");
 });
 
 test("chest actions store surplus, refresh snapshots, close windows and restock before crafting", async () => {
