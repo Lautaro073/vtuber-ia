@@ -426,7 +426,7 @@ test("Minecraft retries an offline server silently, resets on spawn and warns on
   t.mock.method(mineflayer, "createBot", options => {
     assert.equal(options.logErrors, false, "Mineflayer must not install its raw-error console logger");
     const bot = Object.assign(new EventEmitter(), {
-      loadPlugin() {}, quit() {}, dig() {}, swingArm() {},
+      loadPlugin() {}, quit() { this.emit("end"); }, dig() {}, swingArm() {},
       registry: { blocksArray: [] }, time: { timeOfDay: 6000 },
       inventory: new EventEmitter(), entity: {},
       pathfinder: { setMovements() {} },
@@ -446,7 +446,7 @@ test("Minecraft retries an offline server silently, resets on spawn and warns on
   const g = new MinecraftGame({ viewerPort: 0, onEvent: text => events.push(text),
     log: { warn: (...args) => warnings.push(args), log: (...args) => logs.push(args) } });
   t.mock.method(g, "_scheduleAuto", () => {});
-  t.after(() => { g.stop(); clearInterval(g._waterBeat); clearInterval(g._hudBeat); });
+  t.after(() => g.stop());
   for (const [i, code] of ["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND"].entries()) {
     if (!i) await g.start();
     else await timers.at(-1).fn();
@@ -474,4 +474,51 @@ test("Minecraft retries an offline server silently, resets on spawn and warns on
   bots.at(-1).emit("end");
   assert.equal(timers.at(-1).ms, 30000, "first failed reconnect uses a reset backoff");
   assert.equal(warnings.length, 2);
+});
+
+test("Minecraft stop closes the viewer, clears timers and waits for the bot to end", async () => {
+  const hud = [];
+  const g = new MinecraftGame({ onHud: state => hud.push(state), log: { log() {}, warn() {} } });
+  const bot = new EventEmitter();
+  let viewerOpen = true, quit = false;
+  bot.viewer = { close() { viewerOpen = false; } };
+  bot.quit = () => { quit = true; };
+  g.bot = bot;
+  g._connected = true;
+  g._retryTimer = setTimeout(() => assert.fail("retry after stop"), 10000);
+  g._autoTimer = setTimeout(() => assert.fail("action after stop"), 10000);
+  g._hudT = setTimeout(() => assert.fail("HUD after stop"), 10000);
+  g._hudBeat = setInterval(() => assert.fail("HUD heartbeat after stop"), 10000);
+  g._waterBeat = setInterval(() => assert.fail("water heartbeat after stop"), 10000);
+  const timers = [g._retryTimer, g._autoTimer, g._hudT, g._hudBeat, g._waterBeat];
+  let stopped = false;
+  const stopping = Promise.resolve(g.stop()).then(() => { stopped = true; });
+  try {
+    assert.equal(viewerOpen, false);
+    assert.equal(quit, true);
+    assert.equal(g.ready(), false);
+    g.onHud({ swing: true });
+    assert.deepEqual(hud, [], "late actions cannot overwrite the replacement HUD");
+    assert.ok(timers.every(timer => timer._destroyed));
+    await Promise.resolve();
+    assert.equal(stopped, false, "replacement must wait until the old bot disconnects");
+    bot.emit("end");
+    await stopping;
+    assert.equal(g.bot, null);
+    await g.stop();
+  } finally {
+    timers.forEach(clearTimeout);
+    bot.emit("end");
+    await stopping;
+  }
+});
+
+test("Minecraft stop still disconnects the bot when viewer shutdown fails", async () => {
+  const g = new MinecraftGame({});
+  const bot = new EventEmitter();
+  bot.viewer = { close() { throw new Error("viewer shutdown failed"); } };
+  bot.quit = () => bot.emit("end");
+  g.bot = bot;
+  await assert.rejects(g.stop(), /viewer shutdown failed/);
+  assert.equal(g.bot, null);
 });

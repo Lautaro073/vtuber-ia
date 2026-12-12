@@ -7,9 +7,9 @@
 import express from "express";
 import { WebSocketServer } from "ws";
 import { createServer } from "http";
-import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync, readdirSync, rmSync, appendFileSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, unlinkSync, mkdirSync, renameSync, readdirSync, rmSync, appendFileSync, copyFileSync, watch } from "fs";
 import { join, dirname } from "path";
-import { fileURLToPath } from "url";
+import { fileURLToPath, pathToFileURL } from "url";
 import { tmpdir } from "os";
 import { exec, execFile, spawn } from "child_process";
 import { createInterface } from "readline";
@@ -34,7 +34,6 @@ import { evaluateContextualSafety } from "./lib/moderation/safety-guard.js";
 import { hasHate, scrubHate, isOffensiveName, BUILTIN_TERMS } from "./lib/moderation/hate-filter.js";
 import { looksRisky, riskPrompt, parseRisk } from "./lib/moderation/risk-learn.js";
 import { diceNote, rouletteNote, TRIVIA_RE, TRIVIA, isTriviaAnswer, nextTriviaLevel } from "./lib/games.js";
-import { MinecraftGame, ACTIONS as MC_ACTIONS, available as mcAvailable } from "./lib/minecraft.js";
 import { Versus } from "./lib/versus.js";
 import { Arena, creatureFor, fuzzyMatch, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
@@ -4275,7 +4274,25 @@ const wishes = new Wishes({ file: join(__dirname, "nyra_wishes.json"), clean: cl
 const orders = new Orders({ file: join(__dirname, "nyra_orders.json"), clean: cleanUntrusted, ask: p => ai.scribe.run(p) });
 const evolution = new Evolution({ file: join(__dirname, "nyra_evolution.json"), clean: cleanUntrusted, ask: p => ai.learner.run(p) });
 // NYRA juega Minecraft sola (MC_ENABLED=1 en .env); lo que pasa en el juego lo comenta ella
-const minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame({
+const minecraftSource = join(__dirname, "lib", "minecraft.js");
+const mcCopyName = () => `.mc-live-${createHash("sha1").update(readFileSync(minecraftSource)).digest("hex").slice(0, 12)}.js`;
+async function loadMinecraftModule() {
+  // Node --watch sólo debe conocer las copias; nunca importar el archivo editable.
+  // La copia se nombra por contenido: al reiniciar se reusa la misma y --watch no ve cambios.
+  const copy = join(__dirname, "lib", mcCopyName());
+  if (!existsSync(copy)) {
+    copyFileSync(minecraftSource, copy);
+    // shortcut: Windows avisa la creación con retraso; si --watch ya vigila la copia, reinicia todo. 1 s alcanzó en las pruebas.
+    await new Promise(r => setTimeout(r, 1000));
+  }
+  return import(`${pathToFileURL(copy).href}?v=${Date.now()}`); // ?v: si el contenido vuelve a uno viejo, igual re-evalúa
+}
+// Sólo al arrancar y sin tocar la copia actual: borrar una copia importada reinicia Node (a lo sumo una vez acá).
+for (const file of readdirSync(join(__dirname, "lib"))) {
+  if (/^\.mc-live-.*\.js$/.test(file) && file !== mcCopyName()) try { unlinkSync(join(__dirname, "lib", file)); } catch { }
+}
+let { MinecraftGame, ACTIONS: MC_ACTIONS, available: mcAvailable } = await loadMinecraftModule();
+function minecraftOptions() { return {
   host: process.env.MC_HOST || "127.0.0.1", port: Number(process.env.MC_PORT) || 25565,
   username: process.env.MC_USER || "NYRA", auth: process.env.MC_AUTH || "offline",
   viewerPort: Number(process.env.MC_VIEWER_PORT ?? 3007), camera: process.env.MC_CAMERA || "", memoryFile: join(__dirname, "nyra_minecraft.json"), profilesFolder: join(__dirname, "minecraft", ".auth"),
@@ -4284,7 +4301,42 @@ const minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame({
   onLook: about => lookAtMinecraft(about),
   canLook: () => [...streamChat.connections.values()].some(c => c.connected),
   onPlan: prompt => ai.aux.run(prompt), // ella decide sus subobjetivos camino al Ender Dragon
-}) : null;
+}; }
+let minecraft = process.env.MC_ENABLED === "1" ? new MinecraftGame(minecraftOptions()) : null;
+function startMinecraft() {
+  return minecraft?.start();
+}
+let minecraftReload = null;
+async function reloadMinecraft() {
+  if (process.env.MC_ENABLED !== "1") return false;
+  if (minecraftReload) return minecraftReload;
+  minecraftReload = (async () => {
+    let next;
+    try {
+      next = await loadMinecraftModule();
+      if (typeof next.MinecraftGame !== "function" || !next.ACTIONS || typeof next.available !== "function") {
+        throw new Error("faltan los exports de Minecraft");
+      }
+    } catch (e) {
+      console.warn(`⚠️ Minecraft: no recargué, el código nuevo tiene un error: ${String(e.message).split(/[\r\n]/)[0]}`);
+      return false;
+    }
+    try {
+      await minecraft.stop();
+      const replacement = new next.MinecraftGame(minecraftOptions());
+      ({ MinecraftGame, ACTIONS: MC_ACTIONS, available: mcAvailable } = next);
+      minecraft = replacement;
+      await startMinecraft();
+      console.log("♻️ Minecraft recargado");
+      return true;
+    } catch (e) {
+      console.warn(`⚠️ Minecraft: no pude recargar: ${String(e.message).split(/[\r\n]/)[0]}`);
+      return false;
+    }
+  })();
+  try { return await minecraftReload; }
+  finally { minecraftReload = null; }
+}
 
 // NYRA decide mirar su casa: captura de la ventana de Minecraft (la cámara la sigue) → visión → lo comenta.
 // Solo en vivo: fuera de directo no gasta la visión.
@@ -4309,7 +4361,24 @@ async function lookAtMinecraft(about) {
     try { unlinkSync(file); } catch { }
   }
 }
-minecraft?.start().catch(e => console.warn("⚠️ Minecraft:", e.message.split("\n")[0]));
+startMinecraft()?.catch(e => console.warn("⚠️ Minecraft:", e.message.split("\n")[0]));
+if (process.env.MC_ENABLED === "1") {
+  let reloadTimer;
+  // se vigila la carpeta: un guardado que reemplaza el archivo deja sordo a un watch sobre el archivo
+  const watcher = watch(join(__dirname, "lib"), (_ev, file) => {
+    if (file !== "minecraft.js") return;
+    clearTimeout(reloadTimer);
+    reloadTimer = setTimeout(() => { void reloadMinecraft(); }, 1500);
+    reloadTimer.unref?.();
+  });
+  watcher.on("error", e => console.warn(`⚠️ Minecraft: no pude vigilar el código: ${String(e.message).split(/[\r\n]/)[0]}`));
+  watcher.unref();
+}
+app.post("/api/minecraft/reload", async (_req, res) => {
+  if (process.env.MC_ENABLED !== "1") return res.status(400).json({ ok: false, error: "Minecraft no está habilitado" });
+  const ok = await reloadMinecraft();
+  res.status(ok ? 200 : 500).json({ ok });
+});
 
 // ─── Kick OAuth ───────────────────────────────────────────────────────────────
 app.get("/api/kick/status", (req, res) => res.json(kick.status()));
