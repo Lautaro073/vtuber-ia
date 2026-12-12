@@ -243,7 +243,7 @@ test("distant roof repairs approach a clear interior cell instead of walking int
 test("home roof and entrance are not caves, but a mine below home still is", () => {
   const { g } = followupGame();
   g.memory.house = { x: 0, y: 64, z: 0 };
-  g.bot.blockAt = () => ({ skyLight: 0 });
+  g.bot.blockAt = caveBlocks(g.bot);
   for (const p of [mp(2, 64, 2), mp(-1, 64, 2)]) {
     g.bot.entity.position = p; assert.equal(mining.underground(g.bot), false);
   }
@@ -915,6 +915,201 @@ class Vec3 {
   toString() { return [this.x, this.y, this.z].join(","); }
 }
 const mp = (x, y = 16, z = 0) => new Vec3(x, y, z);
+// A cave fixture needs actual overhead geometry, not just missing skylight.
+function caveBlocks(bot, skyLight = () => 0) {
+  return p => {
+    const roof = p.y >= Math.floor(bot.entity.position.y) + 2;
+    return { name: roof ? "stone" : "air", boundingBox: roof ? "block" : "empty", skyLight: skyLight(p) };
+  };
+}
+
+test("zero skylight requires a solid ceiling within twenty blocks or a depth below fifty", () => {
+  const b = { entity: { position: mp(31, 66, 258) }, blockAt: p => ({ name: "air", boundingBox: "empty", skyLight: 0 }) };
+  assert.equal(mining.underground(b), false, "open surface with missing light data");
+  for (const height of [68, 87]) {
+    b.blockAt = p => ({ name: p.y === height ? "stone" : "air", boundingBox: p.y === height ? "block" : "empty", skyLight: 0 });
+    assert.equal(mining.underground(b), true, `ceiling at ${height}`);
+  }
+  b.blockAt = p => ({ boundingBox: p.y === 88 ? "block" : "empty", skyLight: 0 });
+  assert.equal(mining.underground(b), false, "a distant roof is outside the scan");
+  b.entity.position = mp(0, 49);
+  b.blockAt = () => ({ name: "air", boundingBox: "empty", skyLight: 0 });
+  assert.equal(mining.underground(b), true, "deep cavern with a high roof");
+  b.entity.position = mp(0, 50);
+  assert.equal(mining.underground(b), false);
+  b.entity.position = mp(0, 49);
+  b.blockAt = () => ({ skyLight: 15 });
+  assert.equal(mining.underground(b), false, "a sunlit valley still counts as surface");
+  b.blockAt = () => null;
+  assert.equal(mining.underground(b), false, "unloaded blocks are not a ceiling");
+});
+
+test("surface hunting survives zero skylight appearing between selection and the first chase tick", async t => {
+  const { g, events } = followupGame(); g.current.name = "cazar";
+  g.bot.entity.position = mp(-4, 72, 305);
+  const pig = { name: "pig", isValid: true, height: 1, position: mp(3, 72, 305) };
+  let ownLight = 15, now = 10000, hits = 0;
+  g.bot.blockAt = p => ({ name: "air", boundingBox: "empty", skyLight: p.x < 0 ? ownLight : 15 });
+  g._equipArmor = async () => { ownLight = 0; };
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; g.bot.entity.position = mp(1, 72, 305); queueMicrotask(fn); return {}; });
+  g.bot.attack = () => { hits++; pig.isValid = false; };
+  await g._fight(pig);
+  assert.equal(hits, 1);
+  assert.equal(events.some(e => /0 golpes en 0s/.test(e)), false);
+});
+
+test("hunting treats a timed out or partial path search as inconclusive, but respects noPath", () => {
+  const { g } = followupGame();
+  const pig = { name: "pig", position: mp(8, 64, 2), isValid: true };
+  for (const [status, allowed] of [["success", true], ["partial", true], ["timeout", true], ["noPath", false]]) {
+    let closed = false;
+    g.bot.pathfinder.getPathFromTo = function* () { try { yield { result: { status } }; } finally { closed = true; } };
+    assert.equal(g._huntPath(pig), allowed, status);
+    assert.equal(closed, true);
+  }
+});
+
+test("pathfinder rejects protected coordinates without banning the same material elsewhere", async () => {
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const registry = require("minecraft-data")("1.21.4");
+  const { g } = followupGame(); g.bot.registry = registry;
+  g.bot.blockAt = p => ({ position: p, name: "air", boundingBox: "empty", type: registry.blocksByName.air.id, shapes: [] });
+  const mv = new pf.Movements(g.bot);
+  mining.protectHouseMovements(mv, g.bot, g.memory);
+  g.memory.house = { x: 51, y: 68, z: 175 }; // house can be set after movements are installed
+  const block = p => ({ position: p, type: registry.blocksByName.dirt.id, diggable: true });
+  for (const p of [mp(52, 67, 176), mp(51, 68, 176), mp(55, 71, 179)]) {
+    assert.equal(mv.safeToBreak(block(p)), false);
+    // Hard protection still applies if a caller temporarily replaces cost exclusions.
+    const exclusions = mv.exclusionAreasBreak; mv.exclusionAreasBreak = [];
+    assert.equal(mv.safeToBreak(block(p)), false);
+    mv.exclusionAreasBreak = exclusions;
+  }
+  assert.equal(mv.safeToBreak(block(mp(60, 67, 176))), true);
+});
+
+test("harvesting skips protected house blocks, including newly exposed vein neighbours", async () => {
+  const { g, world } = miningGame();
+  g.memory.house = { x: 2, y: 17, z: 0 };
+  world.put(mp(1), "iron_ore", { 2: true }); world.put(mp(1, 17), "air");
+  world.put(mp(2), "iron_ore", { 2: true }); world.put(mp(2, 17), "air");
+  assert.equal(await g._harvest([mp(1), mp(2)], 12, b => pickFor(g.bot, b), ["minar"]), 1);
+  assert.equal(world.blockAt(mp(2)).name, "iron_ore");
+});
+
+test("harvesting rechecks house protection after navigation", async () => {
+  const { g, world } = miningGame(); world.put(mp(6), "stone");
+  g.bot.pathfinder.goto = async () => { g.memory.house = { x: 6, y: 17, z: 0 }; };
+  assert.equal(await g._harvest([mp(6)], 1, b => pickFor(g.bot, b), ["minar"]), 0);
+  assert.equal(world.blockAt(mp(6)).name, "stone");
+});
+
+test("mining steps reject the entire house intersection before breaking any block", async t => {
+  const { g, world } = miningGame();
+  g.memory.house = { x: 1, y: 18, z: 0 };
+  g._libs.pf.goals.GoalBlock = class {};
+  g.bot.lookAt = async () => {};
+  g.bot.setControlState = () => {};
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  assert.equal(await g._step(1, 0, 0), false);
+  assert.equal(world.blockAt(mp(1)).name, "stone", "the lower block outside protection must also remain intact");
+  assert.equal(world.blockAt(mp(1, 17)).name, "stone", "protected floor");
+});
+
+test("minar and profundo must leave home before attempting any excavation", async () => {
+  for (const name of ["minar", "profundo"]) {
+    for (const exit of [false, true, "cancel"]) {
+      const { g } = miningGame(undefined, name);
+      g.memory.house = { x: 0, y: 16, z: 0 }; g.bot.entity.position = mp(2, 16, 2);
+      let tried = 0;
+      g._salirDeCasa = async () => { tried++; if (exit === "cancel") g.current = { name: "respirar" }; return exit !== false; };
+      g.bot.dig = async () => assert.fail("must not excavate while still inside home");
+      g._step = async () => assert.fail("must not start a staircase inside home");
+      g._harvest = async () => assert.fail("must leave before gathering minerals");
+      await g[`_${name}`]();
+      assert.equal(tried, 1, `${name}: ${exit}`);
+    }
+  }
+});
+
+test("juntar yields to cancellation while leaving home", async () => {
+  const { g } = followupGame(); g.current.name = "casa";
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  g._salirDeCasa = async () => { g.current = { name: "respirar" }; g.bot.entity.position = mp(-2, 64, 2); return true; };
+  let gathered = 0;
+  g._tierra = async () => { gathered++; };
+  await g._juntar("dirt", 16);
+  assert.equal(gathered, 0, "must leave controls to air rescue");
+});
+
+test("live dig guard preserves house shell during travel and unburying but permits construction clearance", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const inventory = Object.assign(new EventEmitter(), { items: () => [], slots: [] });
+  const dug = [], logs = [];
+  const b = Object.assign(new EventEmitter(), {
+    registry: require("minecraft-data")("1.21.4"), inventory, entity: { position: mp(52, 68, 177) }, time: { timeOfDay: 6000 },
+    loadPlugin() {}, quit() { this.emit("end"); }, swingArm() {}, digTime: () => 100,
+    blockAt: p => ({ position: p.floored(), name: "air", boundingBox: "empty" }),
+    dig: async block => { dug.push(block.position.toString()); },
+    pathfinder: { setMovements(mv) { this.movements = mv; }, bestHarvestTool: () => null },
+  });
+  t.mock.method(mineflayer, "createBot", () => b);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  const g = new MinecraftGame({ viewerPort: 0, log: { log() {}, warn() {} } });
+  g._save = () => {}; g._journal = text => logs.push(text); g._scheduleAuto = () => {};
+  await g.start(); t.after(() => g.stop());
+  g.memory.house = { x: 51, y: 68, z: 175 }; b.emit("spawn");
+  const block = position => ({ position, name: "dirt", boundingBox: "block", diggable: true });
+  for (const name of ["explorar", "retirar", "profundo", "minar", "casa"]) {
+    g.current = { name };
+    for (const p of [mp(52, 67, 176), mp(51, 69, 176), mp(54, 71, 178)]) await assert.rejects(b.dig(block(p)), /casa/);
+  }
+  assert.equal(dug.length, 0);
+  g.current = { name: "explorar" };
+  b.blockAt = p => block(p.floored()); b.entity.position = mp(51, 68, 176);
+  b.emit("health"); await new Promise(resolve => queueMicrotask(resolve));
+  assert.equal(dug.length, 0, "health listener must not remove a wall at eye height");
+  assert.ok(logs.some(text => /explorar/.test(text)), "blocked excavation records its action");
+  g.current = { name: "casa" };
+  await b.dig(block(mp(52, 68, 178))); // interior leveling
+  await b.dig(block(mp(51, 68, 177))); // door opening
+  assert.equal(dug.length, 2);
+  g.current = { name: "cama" }; g._digBed = true;
+  await b.dig({ ...block(mp(53, 68, 176)), name: "red_bed" });
+  assert.equal(dug.length, 3, "intentional bed relocation survives protection");
+  g._digBed = false; g.current = { name: "casa" };
+  b.pathfinder.bestHarvestTool = () => ({ type: 999 });
+  b.equip = async () => { g.current = { name: "explorar" }; };
+  await assert.rejects(b.dig(block(mp(52, 68, 178))), /casa/);
+  assert.equal(dug.length, 3, "recheck protection after equipping yields to another action");
+});
+
+test("profundo never uses its vertical fallback on a newly protected house floor", async () => {
+  const { g } = miningGame(undefined, "profundo");
+  g.bot.entity.position = mp(2, 68, 2);
+  let steps = 0, dug = 0;
+  g._step = async () => { steps++; g.memory.house = { x: 0, y: 68, z: 0 }; return false; };
+  g._stockTorches = async () => 0; g._placeTorch = async () => false;
+  g._goto = async () => false; g._retrace = async () => true;
+  g.bot.dig = async () => { dug++; };
+  await g._profundo();
+  assert.ok(steps >= 4, "exercise the blocked stairs fallback");
+  assert.equal(dug, 0);
+});
+
+test("dirt gathering rechecks house protection after walking to its target", async () => {
+  const { g, put, at, events } = followupGame(); g.current.name = "casa";
+  const target = mp(6, 63, 2); put(target, "dirt");
+  g._libs.pf.goals.GoalLookAtBlock = class {};
+  g.bot.findBlocks = () => [target];
+  g.bot.pathfinder.goto = async () => { g.memory.house = { x: 6, y: 64, z: 0 }; };
+  await g._tierra(1);
+  assert.equal(at(target).name, "dirt");
+  assert.equal(events.includes("dig:dirt"), false);
+});
 
 function inventoryGame() {
   const { g } = followupGame(), slots = Array(46).fill(null);
@@ -1656,7 +1851,7 @@ test("step records newly opened ore for vein mining and never uses an insufficie
 test("underground uses raw skylight at the head, unaffected by nighttime or torches", () => {
   assert.equal(typeof mining.underground, "function");
   const bot = { entity: { position: mp(0, 70) }, time: { timeOfDay: 14000 }, blockAt: p => {
-    assert.equal(Math.floor(p.y), 71); return { skyLight: 0, light: 15 };
+    assert.ok(p.y >= 71.62); return { skyLight: 0, light: 15, boundingBox: p.y >= 72 ? "block" : "empty" };
   } };
   assert.equal(mining.underground(bot), true);
   bot.blockAt = () => ({ skyLight: 15, light: 0 });
@@ -1669,7 +1864,7 @@ test("underground uses raw skylight at the head, unaffected by nighttime or torc
 test("underground night permits profundo and minar and never selects refugio, even near a bed", () => {
   const bot = nightBot({ names: ["stone_pickaxe", "coal", "coal", "stick", "stick"], worn: {} });
   bot.entity.position = mp(0, 64);
-  bot.blockAt = () => ({ skyLight: 0 });
+  bot.blockAt = caveBlocks(bot);
   bot.nyraMemory.bed = [1, 64, 1];
   assert.equal(mining.ACTIONS.refugio.can(bot), false);
   assert.equal(mining.ACTIONS.profundo.can(bot), true);
@@ -2236,7 +2431,7 @@ test("hunting and hostile selection reject mobs on another cave level", async ()
   const mobs = [pig, zombie];
   g.bot.nearestEntity = f => mobs.find(f) || null;
   put(mp(85, 52, 189), "air");
-  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  g.bot.blockAt = caveBlocks(g.bot);
   assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
   assert.equal(mining.ACTIONS.pelear.can(g.bot), false);
   g._fight = async () => assert.fail("must not chase a mob through a cave ceiling");
@@ -2437,7 +2632,7 @@ test("chest reserve is visible to the AI planner with guardar and retirar availa
 test("cave hunting also rejects a sunlit surface animal less than six blocks higher", () => {
   const { g } = followupGame();
   const pig = { name: "pig", position: mp(1, 69, 2) };
-  g.bot.blockAt = p => ({ name: "air", skyLight: p.y > 68 ? 15 : 0 });
+  g.bot.blockAt = caveBlocks(g.bot, p => p.y > 68 ? 15 : 0);
   assert.equal(mining.mobReachable(g.bot, pig), false);
 });
 
@@ -2535,8 +2730,8 @@ test("failed night refuge keeps priority over surface work and loot recovery unt
   bot.nyraDeath = { pos: new BedPosition(2, 64, 0), at: Date.now() };
   const memory = { actions: {}, plan: { items: [{ cat: "principal", text: "Talar", actions: ["madera", "cazar", "explorar"] }] } };
   assert.equal(nextAuto(bot, ["refugio", "refugio"], memory), "refugio");
-  bot.entity.position.offset = () => bot.entity.position;
-  bot.blockAt = () => ({ skyLight: 0 }); // el refugio fallido no habilita tareas por pararse bajo un saliente
+  bot.entity.position = mp(bot.entity.position.x, bot.entity.position.y, bot.entity.position.z);
+  bot.blockAt = caveBlocks(bot); // el refugio fallido no habilita tareas por pararse bajo un saliente
   assert.equal(nextAuto(bot, ["refugio", "refugio"], memory), "refugio");
   bot.time.timeOfDay = 6000;
   assert.notEqual(nextAuto(bot, [], memory), "refugio");
@@ -2709,7 +2904,7 @@ test("fundir makes charcoal with planks or spare logs without double spending it
 test("underground combat retreats below twelve HP or against two nearby reachable hostiles", () => {
   const { g, items } = followupGame();
   items.push({ name: "stone_sword", count: 1 });
-  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  g.bot.blockAt = caveBlocks(g.bot);
   const zombie = { id: 1, name: "zombie", position: mp(2, 64, 2), isValid: true };
   const skeleton = { id: 2, name: "skeleton", position: mp(4, 64, 2), isValid: true };
   g.bot.entities = { 1: zombie };
@@ -2724,7 +2919,7 @@ test("underground combat retreats below twelve HP or against two nearby reachabl
 test("mine escape retraces the active staircase upwards instead of running into the cave", async () => {
   const { g } = followupGame(); g.current.name = "escapar";
   g.bot.entity.position = mp(4, 43, 0);
-  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  g.bot.blockAt = caveBlocks(g.bot);
   g._trail = [mp(0, 46, 0), mp(1, 45, 0), mp(2, 44, 0)];
   g._libs.pf.goals.GoalInvert = class { constructor() { assert.fail("must use staircase"); } };
   g._libs.pf.goals.GoalFollow = class {};
@@ -2751,7 +2946,7 @@ test("a deep-mining plan crafts sticks and torches before enabling descent", asy
 
 test("cave breadcrumbs preserve the entry and remove loops", () => {
   const { g } = followupGame();
-  g.bot.blockAt = p => ({ name: "air", skyLight: p.x === 0 ? 15 : 0 });
+  g.bot.blockAt = caveBlocks(g.bot, p => p.x === 0 ? 15 : 0);
   for (const p of [mp(0, 60), mp(1, 59), mp(2, 58), mp(1, 59), mp(3, 58)]) {
     g.bot.entity.position = p; g._recordCaveTrail(g.bot);
   }
@@ -2763,7 +2958,7 @@ test("explorar exits an enclosed cave using the entrance, or climbs when no entr
     const { g } = followupGame(); g.current.name = "explorar";
     g._libs.pf.goals.GoalXZ = class {};
     g.bot.entity.position = mp(3, 57, 143);
-    g.bot.blockAt = () => ({ name: "air", skyLight: g.bot.entity.position.y >= 67 ? 15 : 0 });
+    g.bot.blockAt = caveBlocks(g.bot, () => g.bot.entity.position.y >= 67 ? 15 : 0);
     g.bot.pathfinder.goto = async () => { throw Error("noPath"); };
     g.bot.nyraCaveTrail = known ? [mp(0, 67, 140), mp(2, 60, 142), mp(3, 57, 143)] : [];
     const route = [];
@@ -2856,7 +3051,7 @@ test("profundo stops digging and returns up known stairs as soon as two hostiles
 test("combat rechecks underground health after a hit and escapes before a second attack", async t => {
   const { g, items } = followupGame(); g.current.name = "pelear";
   items.push({ name: "stone_sword", count: 1 });
-  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  g.bot.blockAt = caveBlocks(g.bot);
   const zombie = { name: "zombie", isValid: true, height: 1.8, position: mp(2, 64, 2) };
   let hits = 0, fled = 0;
   g._equipArmor = async () => {};
@@ -2895,7 +3090,7 @@ test("dusk and move listeners interrupt exploration early and record the cave en
   g.memory.bed = [205, 64, 0];
   g.current = { name: "explorar" };
   bot.emit("move");
-  bot.entity.position = mp(1, 63); bot.blockAt = () => ({ skyLight: 0 }); bot.emit("move");
+  bot.entity.position = mp(1, 63); bot.blockAt = caveBlocks(bot); bot.emit("move");
   assert.deepEqual(bot.nyraCaveTrail.map(p => p.y), [64, 63]);
   bot.time.timeOfDay = 11500; bot.emit("time");
   assert.deepEqual(actions, ["refugio"]);
@@ -2915,7 +3110,7 @@ test("charcoal is prepared before metal and an explicit charcoal plan can replen
 test("failed cave retracing climbs as a fallback and cancellation leaves air rescue controls alone", async () => {
   for (const cancel of [false, true]) {
     const { g } = followupGame(); g.current.name = "explorar";
-    g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+    g.bot.blockAt = caveBlocks(g.bot);
     g.bot.nyraCaveTrail = [mp(0, 65), mp(1, 64)];
     let climbed = false;
     g._retrace = async () => { if (cancel) g.current = { name: "respirar" }; return false; };
