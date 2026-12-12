@@ -7,6 +7,52 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("house protection includes the floor and door routing uses the west entrance", () => {
+  const h = { x: 10, y: 64, z: -10 };
+  for (const p of [{ x: 10, y: 63, z: -10 }, { x: 14, y: 67, z: -6 }])
+    assert.equal(mining.houseProtected(h, p), true);
+  assert.equal(mining.houseProtected(h, { x: 12, y: 62, z: -8 }), false);
+  assert.equal(mining.insideHouse(h, { x: 11.5, y: 64, z: -7.5 }), true);
+  assert.equal(mining.insideHouse(h, { x: 9.5, y: 64, z: -7.5 }), false);
+  assert.deepEqual(mining.houseDoor(h), { x: 10, y: 64, z: -8 });
+  assert.equal(mining.houseProtected({ done: true }, { x: 0, y: 0, z: 0 }), false);
+});
+
+test("boat preference requires a long watery route and usable boat resources", () => {
+  const route = { distance: 60, waterRatio: 0.7, hasBoat: true };
+  assert.equal(mining.shouldBoat(route), true);
+  assert.equal(mining.shouldBoat({ ...route, distance: 20 }), false);
+  assert.equal(mining.shouldBoat({ ...route, hasBoat: false }), false);
+  assert.equal(mining.shouldBoat({ ...route, waterRatio: 0, swimming: true }), true);
+  assert.equal(mining.shouldBoat({ ...route, waterRatio: 0, failed: true }), true);
+  assert.equal(mining.shouldBoat({ ...route, waterRatio: 0 }), false);
+  assert.equal(mining.shouldBoat({ ...route, hasBoat: false, canCraft: true }), true);
+});
+
+test("crops use modern age properties and only harvest ripe plants", () => {
+  assert.equal(mining.cropMature({ name: "wheat", metadata: 7, getProperties: () => ({ age: 2 }) }), false);
+  assert.equal(mining.cropMature({ name: "wheat", getProperties: () => ({ age: "7" }) }), true);
+  assert.equal(mining.cropMature({ name: "wheat", metadata: 7 }), true);
+  assert.equal(mining.cropMature({ name: "carrots", getProperties: () => ({ age: 7 }) }), true);
+  assert.equal(mining.cropMature({ name: "potatoes", getProperties: () => ({ age: 6 }) }), false);
+  assert.equal(mining.cropMature({ name: "grass_block", metadata: 7 }), false);
+});
+
+test("breeding food matches species and never uses poisonous potatoes", () => {
+  const items = ["wheat", "wheat_seeds", "potato", "poisonous_potato"].map(name => ({ name, count: 2 }));
+  assert.equal(mining.breedingFood("cow", items)?.name, "wheat");
+  assert.equal(mining.breedingFood("sheep", items)?.name, "wheat");
+  assert.equal(mining.breedingFood("chicken", items)?.name, "wheat_seeds");
+  assert.equal(mining.breedingFood("pig", items)?.name, "potato");
+  assert.equal(mining.breedingFood("pig", [{ name: "poisonous_potato", count: 2 }]), undefined);
+  assert.equal(mining.breedingFood("cow", [{ name: "wheat", count: 0 }]), undefined);
+});
+
+test("planner accepts sustainable food actions", () => {
+  const plan = parsePlan(JSON.stringify({ plan: [{ texto: "Comida sostenible", acciones: ["granja", "criar"] }] }), { itemsByName: {} });
+  assert.deepEqual(plan?.items[0].actions, ["granja", "criar"]);
+});
+
 const pos = d => ({ distanceTo: () => d });
 const fakeBot = ({ logs = false, animal = null, hostile = null, health = 20 } = {}) => ({
   health,
@@ -437,6 +483,7 @@ test("Minecraft retries an offline server silently, resets on spawn and warns on
   });
   t.mock.method(pf, "Movements", function () {
     this.exclusionAreasBreak = [];
+    this.exclusionAreasPlace = [];
     this.blocksCantBreak = new Set();
   });
   t.mock.method(globalThis, "setTimeout", (fn, ms) => {
@@ -1261,4 +1308,265 @@ test("spawn and night listeners leave underground mining alone and shelter a low
     timers.at(-1).fn();
     assert.deepEqual(actions, light ? ["refugio"] : []);
   }
+});
+
+
+function followupGame() {
+  const g = new MinecraftGame({ log: { log() {}, warn() {} } });
+  const cells = new Map(), items = [], events = [];
+  const put = (p, name, properties = {}) => cells.set(p.toString(), { position: p, name,
+    boundingBox: /^(air|water|wheat|carrots|potatoes|short_grass)$/.test(name) ? "empty" : "block",
+    getProperties: () => properties });
+  const at = p => cells.get(p.floored().toString()) || { position: p.floored(), name: "air", boundingBox: "empty" };
+  g.current = { name: "granja" }; g._connected = true;
+  g.bot = { entity: { position: mp(1, 64, 2) }, health: 20, food: 20, entities: {},
+    time: { timeOfDay: 6000 }, nyraMemory: g.memory, registry: { blocksArray: [], blocksByName: {}, itemsByName: {}, foodsByName: {} },
+    inventory: { items: () => items, slots: [] }, blockAt: at,
+    findBlocks: () => [], findBlock: () => null, nearestEntity: () => null,
+    equip: async i => { g.bot.heldItem = i; },
+    activateBlock: async b => {
+      if (/_door$/.test(b.name)) b.getProperties().open = !b.getProperties().open;
+      else if (/_hoe$/.test(g.bot.heldItem?.name || "")) put(b.position, "farmland");
+    },
+    placeBlock: async (b, face) => {
+      const i = g.bot.heldItem; i.count--;
+      put(b.position.offset(face.x, face.y, face.z), { wheat_seeds: "wheat", carrot: "carrots", potato: "potatoes" }[i.name] || i.name, { age: 0 });
+    },
+    dig: async b => { events.push(`dig:${b.name}`); put(b.position, "air"); },
+    lookAt: async () => {}, clearControlStates() {},
+    pathfinder: { movements: { canDig: true, allow1by1towers: true }, setGoal() {},
+      goto: async goal => { g.bot.entity.position = mp(goal.x, goal.y, goal.z); } },
+  };
+  g._libs = { pf: { goals: { GoalBlock: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } },
+    GoalNear: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } },
+    GoalNearXZ: class { constructor(x, z) { Object.assign(this, { x, z }); } } } } };
+  g._save = () => {}; g._journal = text => events.push(text); g._pickup = async () => "";
+  return { g, put, at, items, events };
+}
+
+test("movement exclusions forbid digging and scaffolding in the house and bridging with a boat", () => {
+  const { g, put, items } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  g.bot.registry.blocksArray = [{ id: 1, name: "oak_door" }, { id: 2, name: "red_bed" }];
+  const mv = { exclusionAreasBreak: [], exclusionAreasPlace: [], blocksCantBreak: new Set() };
+  mining.protectHouseMovements(mv, g.bot, g.memory);
+  assert.equal(mv.exclusionAreasBreak[0]({ position: mp(2, 63, 2) }), Infinity);
+  assert.equal(mv.exclusionAreasPlace[0]({ position: mp(2, 64, 2) }), Infinity);
+  assert.ok(mv.blocksCantBreak.has(1) && mv.blocksCantBreak.has(2));
+  const sea = mp(10, 63); put(sea, "water");
+  assert.equal(mv.exclusionAreasPlace[0]({ position: sea }), 0);
+  items.push({ name: "oak_boat", count: 1 });
+  assert.equal(mv.exclusionAreasPlace[0]({ position: sea }), Infinity);
+});
+
+test("goto opens the west door, crosses and closes it in both directions", async () => {
+  const { g, put, at } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  put(mp(0, 64, 2), "oak_door", { open: false });
+  const states = [], navigate = g.bot.pathfinder.goto;
+  g.bot.pathfinder.goto = async goal => {
+    states.push([goal.x, at(mp(0, 64, 2)).getProperties().open]);
+    await navigate(goal);
+  };
+  assert.equal(await g._goto(mp(-3, 64, 2), 1000), true);
+  assert.deepEqual(states.slice(0, 2), [[1, false], [-1, true]]);
+  assert.equal(at(mp(0, 64, 2)).getProperties().open, false);
+  states.length = 0;
+  assert.equal(await g._goto(mp(2, 64, 2), 1000), true);
+  assert.deepEqual(states.slice(0, 2), [[-1, false], [1, true]]);
+  assert.equal(at(mp(0, 64, 2)).getProperties().open, false);
+  assert.equal(g.bot.pathfinder.movements.canDig, true);
+});
+
+test("failed door crossing closes the door and preserves movement settings", async () => {
+  const { g, put, at } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  put(mp(0, 64, 2), "oak_door", { open: false });
+  g.bot.pathfinder.goto = async goal => { if (goal.x === -1) throw new Error("blocked"); };
+  assert.equal(await g._salirDeCasa(), false);
+  assert.equal(at(mp(0, 64, 2)).getProperties().open, false);
+  assert.equal(g.bot.pathfinder.movements.canDig, true);
+});
+
+test("house floor repairs use house material and preserve intact floor", async () => {
+  const { g, put, at, items } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, material: "cobblestone", done: true };
+  for (let x = 0; x < 5; x++) for (let z = 0; z < 5; z++) put(mp(x, 63, z), "dirt");
+  put(mp(2, 63, 2), "air");
+  items.push({ name: "cobblestone", count: 5 });
+  assert.equal(available(g.bot).includes("casa"), true);
+  assert.equal(await g._repairHouseFloor(), 1);
+  assert.equal(at(mp(2, 63, 2)).name, "cobblestone");
+  assert.equal(at(mp(1, 63, 2)).name, "dirt");
+});
+
+test("long watery trips attempt a boat before a scaffolding route", async () => {
+  const { g, items, events } = followupGame();
+  items.push({ name: "oak_boat", count: 1 });
+  g._waterAhead = () => true; g._waterRatio = () => 0.8;
+  g._rowTo = async p => { events.push("boat-first"); g.bot.entity.position = p; return true; };
+  g.bot.pathfinder.goto = async () => { events.push("walk"); throw new Error("no path"); };
+  assert.equal(await g._travel(mp(70, 64, 2)), true);
+  assert.equal(events[0], "boat-first");
+});
+
+test("breeding feeds two of the same species and enforces persistent five-minute cooldowns", async () => {
+  const { g, items } = followupGame();
+  g.current.name = "criar";
+  items.push({ name: "wheat", count: 4 });
+  const fed = [];
+  g.bot.entities = { 1: { id: 1, uuid: "cow1", name: "cow", position: mp(2, 64, 2), isValid: true },
+    2: { id: 2, uuid: "cow2", name: "cow", position: mp(3, 64, 2), isValid: true } };
+  g.bot.activateEntity = async e => fed.push(e.id);
+  assert.equal(mining.ACTIONS.criar.can(g.bot), true);
+  assert.equal((await g._criar()).ok, true);
+  assert.deepEqual(fed, [1, 2]);
+  assert.equal(mining.breedingPair(g.bot), null);
+  const expiry = Math.max(...Object.values(g.memory.breedCooldowns)) + 300000;
+  assert.ok(mining.breedingPair(g.bot, expiry));
+});
+
+test("farming tills hydrated soil, plants and remembers the plot; harvest replants only ripe crops", async () => {
+  const { g, put, at, items, events } = followupGame();
+  items.push({ name: "wooden_hoe", count: 1 }, { name: "wheat_seeds", count: 4 });
+  put(mp(3, 63, 2), "water"); put(mp(2, 63, 2), "dirt");
+  g.bot.findBlock = ({ matching }) => Array.isArray(matching) ? at(mp(3, 63, 2)) : null;
+  g.bot.registry.blocksByName.water = { id: 9 };
+  assert.equal((await g._granja()).ok, true);
+  assert.equal(at(mp(2, 63, 2)).name, "farmland");
+  assert.equal(at(mp(2, 64, 2)).name, "wheat");
+  assert.deepEqual(g.memory.farm.plots[0], { x: 2, y: 63, z: 2 });
+  assert.equal(mining.ACTIONS.granja.can(g.bot), false, "growing crops need no work");
+  put(mp(2, 64, 2), "wheat", { age: 7 });
+  assert.equal(mining.ACTIONS.granja.can(g.bot), true);
+  assert.equal((await g._granja()).ok, true);
+  assert.ok(events.includes("dig:wheat"));
+  assert.equal(at(mp(2, 64, 2)).getProperties().age, 0);
+});
+
+test("sustainable food precedes an exploration plan when stock is low and a pair can breed", () => {
+  const { g, items } = followupGame();
+  items.push({ name: "wheat_seeds", count: 2 });
+  g.bot.entities = { 1: { id: 1, name: "chicken", position: mp(2, 64, 2) }, 2: { id: 2, name: "chicken", position: mp(3, 64, 2) } };
+  const memory = { actions: {}, plan: { items: [{ cat: "principal", text: "Explore", actions: ["explorar"] }] } };
+  assert.equal(nextAuto(g.bot, [], memory), "criar");
+  assert.equal(nextAuto(g.bot, ["criar"], memory), "explorar");
+});
+
+test("boat crafting converts matching logs even when mixed planks already exceed five", async () => {
+  const { g, items } = followupGame();
+  items.push({ name: "oak_planks", count: 4 }, { name: "birch_planks", count: 4 }, { name: "birch_log", count: 1 });
+  Object.assign(g.bot.registry.itemsByName, { oak_boat: { id: 1 }, birch_boat: { id: 2 }, birch_planks: { id: 3 } });
+  g._table = async () => ({ name: "crafting_table" });
+  g._craft = async name => {
+    if (name === "birch_planks") { items[2].count--; items[1].count += 4; return true; }
+    assert.equal(name, "birch_boat");
+    assert.ok(items[1].count >= 5); items[1].count -= 5;
+    items.push({ name, count: 1 }); return true;
+  };
+  assert.equal((await g._boat())?.name, "birch_boat");
+});
+
+test("boat sailing steers, dismounts and recovers the boat without leaking listeners", async t => {
+  const { g, items, events } = followupGame();
+  const b = g.bot, emitter = new EventEmitter(), client = new EventEmitter();
+  b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
+  b._client = client;
+  const boat = { name: "oak_boat", position: mp(3, 64, 2), isValid: true };
+  boat.position.clone = () => mp(boat.position.x, boat.position.y, boat.position.z);
+  boat.position.set = (x, y, z) => Object.assign(boat.position, { x, y, z });
+  items.push({ name: "oak_boat", count: 1 });
+  b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
+  b.blockAt = p => ({ position: p.floored(), name: "water", boundingBox: "empty" });
+  b.activateItem = () => emitter.emit("entitySpawn", boat);
+  b.mount = e => { b.vehicle = e; };
+  b.moveVehicle = (left, forward) => events.push(`steer:${left},${forward}`);
+  b.dismount = () => { events.push("dismount"); b.vehicle = null; b.entity.position = boat.position.clone(); };
+  b.attack = async () => { events.push("recover"); boat.isValid = false; };
+  client.write = () => {};
+  let now = 10000;
+  t.mock.method(Date, "now", () => now);
+  const nativeTimeout = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    if (ms === 3000) return nativeTimeout(fn, ms);
+    return nativeTimeout(() => { now += ms; fn(); }, 0);
+  });
+  assert.equal(await g._rowTo(mp(12, 64, 2)), true);
+  assert.ok(events.includes("steer:0,1"));
+  assert.ok(events.indexOf("dismount") < events.indexOf("recover"));
+  assert.equal(client.listenerCount("vehicle_move"), 0);
+  assert.equal(emitter.listenerCount("entitySpawn"), 0);
+  assert.equal(g._toShore, false);
+});
+
+test("unstuck leaves the house through the door before considering a dug escape", async () => {
+  const { g, put } = followupGame();
+  g.current.name = "explorar";
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  g.bot.entity.position = mp(2, 64, 2);
+  for (const [x, z] of [[1, 2], [3, 2], [2, 1], [2, 3]]) {
+    put(mp(x, 64, z), "cobblestone"); put(mp(x, 65, z), "cobblestone");
+  }
+  put(mp(2, 66, 2), "cobblestone");
+  g._climbOut = async () => assert.fail("do not dig a house escape");
+  let left = false;
+  g._salirDeCasa = async () => { left = true; return true; };
+  await g._unstuck();
+  assert.equal(left, true);
+});
+
+test("farming waits for Paper's farmland update before recording and planting", async t => {
+  const { g, items, put, at } = followupGame();
+  items.push({ name: "stone_hoe", count: 1 }, { name: "carrot", count: 2 });
+  put(mp(3, 63, 2), "water"); put(mp(2, 63, 2), "grass_block");
+  g.bot.findBlock = () => at(mp(3, 63, 2));
+  g.bot.activateBlock = async b => { setTimeout(() => put(b.position, "farmland"), 10); };
+  assert.equal((await g._granja()).ok, true);
+  assert.equal(at(mp(2, 64, 2)).name, "carrots");
+  assert.equal(g.memory.farm.plots.length, 1);
+});
+
+test("farming crafts bread with three wheat and a crafting table", async () => {
+  const { g, items } = followupGame();
+  items.push({ name: "wheat", count: 6 });
+  const table = { name: "crafting_table" };
+  g._table = async () => table;
+  g._craft = async (name, at) => {
+    assert.equal(name, "bread"); assert.equal(at, table);
+    items[0].count -= 3; items.push({ name: "bread", count: 1 }); return true;
+  };
+  assert.equal((await g._granja()).ok, true);
+  assert.equal(items[0].count, 0);
+  assert.equal(items.filter(i => i.name === "bread").length, 2);
+});
+
+
+test("boat spawn timeout removes its listener and returns control to walking", async t => {
+  const { g, items } = followupGame();
+  const emitter = new EventEmitter(), b = g.bot;
+  b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
+  b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
+  items.push({ name: "oak_boat", count: 1 });
+  b.activateItem = () => {};
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  assert.equal(await g._rowTo(mp(60, 64, 2)), false);
+  assert.equal(emitter.listenerCount("entitySpawn"), 0);
+  assert.equal(g._toShore, false);
+});
+
+test("farming obtains seeds from grass before planting and leaves the house footprint alone", async () => {
+  const { g, items, put, at } = followupGame();
+  items.push({ name: "stone_hoe", count: 1 });
+  g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  put(mp(2, 63, 2), "dirt");
+  put(mp(-2, 63, 2), "dirt"); put(mp(-3, 63, 2), "water"); put(mp(1, 64, 1), "short_grass");
+  Object.assign(g.bot.registry.blocksByName, { short_grass: { id: 8 }, water: { id: 9 } });
+  g.bot.findBlocks = () => [mp(1, 64, 1)];
+  g.bot.findBlock = ({ matching }) => matching.includes(9) ? at(mp(-3, 63, 2)) : at(mp(1, 64, 1));
+  const dig = g.bot.dig;
+  g.bot.dig = async b => { await dig(b); items.push({ name: "wheat_seeds", count: 2 }); };
+  assert.equal(mining.ACTIONS.granja.can(g.bot), true);
+  assert.equal((await g._granja()).ok, true);
+  assert.equal(at(mp(-2, 64, 2)).name, "wheat");
+  assert.equal(at(mp(2, 63, 2)).name, "dirt");
 });
