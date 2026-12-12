@@ -1276,6 +1276,10 @@ class StreamChatManager {
   constructor() {
     // Map: platform -> { client, channel, connected }
     this.connections = new Map();
+    const tiktokAuto = (process.env.TIKTOK_AUTOCONNECT ?? "nyravtia").trim().replace(/^@/, "");
+    this._tiktokAuto = !tiktokAuto || tiktokAuto === "0" ? null : tiktokAuto;
+    this._tiktokAutoBusy = false;
+    this._tiktokAutoErr = null;
     this.settings = { respondToAll: false, maxQueue: 10 };
     this._lastByUser = new Map();   // viewer → último mensaje aceptado (cooldown)
     this._acceptedTs = [];          // timestamps aceptados en el último minuto (tope global)
@@ -1293,6 +1297,8 @@ class StreamChatManager {
     this._nicking = new Set();      // viewers a los que se les está inventando un apodo
     this.tracer = null;             // observabilidad opcional (Fase 4A, desactivada por defecto)
     setInterval(() => this._refreshTikTok().catch(() => { }), 15000).unref();
+    setInterval(() => this._tiktokAutoTick(), 60000).unref();
+    setTimeout(() => this._tiktokAutoTick(), 5000).unref();
     this._idleGap = idleGap();
     if (IDLE_FACT_MS > 0 || PROMO_MS > 0) setInterval(() => this._idleTick(), 1000).unref();
   }
@@ -1572,7 +1578,21 @@ class StreamChatManager {
     }, 20000).unref?.();
   }
 
-  async connect(platform, channel) {
+  async _tiktokAutoTick() {
+    if (!this._tiktokAuto || this._tiktokAutoBusy || this._refreshing) return;
+    if (this.connections.get("tiktok")?.connected) return;
+    this._tiktokAutoBusy = true;
+    try {
+      const r = await this.connect("tiktok", this._tiktokAuto, { quiet: true });
+      if (r.ok) {
+        this._tiktokAutoErr = null;
+        broadcast({ type: "stream_status", ...this.getStatus() });
+      }
+    } catch { }
+    finally { this._tiktokAutoBusy = false; }
+  }
+
+  async connect(platform, channel, opts = {}) {
     if (this.connections.has(platform)) await this.disconnect(platform);
     try {
       let client;
@@ -1585,7 +1605,10 @@ class StreamChatManager {
       this._scheduleAgenda(platform);
       return { ok: true };
     } catch (err) {
-      console.error("❌ Stream connect error:", err?.message || err);
+      if (!opts.quiet || err.message !== this._tiktokAutoErr) {
+        console.error("❌ Stream connect error:", err?.message || err);
+        if (opts.quiet) this._tiktokAutoErr = err.message;
+      }
       return { ok: false, error: err.message };
     }
   }
@@ -4996,12 +5019,14 @@ app.post("/api/stream/connect", async (req, res) => {
   const { platform, channel } = req.body;
   if (!platform || !channel) return res.status(400).json({ error: "Faltan datos" });
   const result = await streamChat.connect(platform, channel);
+  if (platform === "tiktok" && result.ok) streamChat._tiktokAuto = channel.replace(/^@/, "");
   broadcast({ type: "stream_status", ...streamChat.getStatus() });
   res.json(result);
 });
 
 app.post("/api/stream/disconnect", async (req, res) => {
   const { platform } = req.body || {};
+  if (platform === "tiktok" || !platform) streamChat._tiktokAuto = null;
   await streamChat.disconnect(platform || undefined);
   broadcast({ type: "stream_status", ...streamChat.getStatus() });
   res.json({ ok: true });
