@@ -952,7 +952,9 @@ test("inventory never merges distinct NBT and yields to windows, combat and oxyg
   g.bot.moveSlotItem = async () => assert.fail("unsafe inventory move");
   for (const name of ["pelear", "cazar", "escapar", "respirar"]) { g.current = { name }; await g._organizeInventory(); }
   g.current = { name: "guardar" }; g.bot.currentWindow = {}; await g._organizeInventory();
-  delete g.bot.currentWindow; g.bot.oxygenLevel = 5; g.bot.entity.isInWater = true; await g._organizeInventory();
+  delete g.bot.currentWindow; g.bot.oxygenLevel = 5; g.bot.entity.isInWater = true;
+  g.bot.blockAt = p => ({ position: p.floored(), name: "water", boundingBox: "empty" });
+  await g._organizeInventory();
 });
 
 test("inventory preserves modern item components when compacting stacks", async () => {
@@ -1039,14 +1041,101 @@ test("house damage diagnostics identify the exact block and action while ignorin
   assert.equal(events.length, 1);
 });
 
-test("recent hits extend hunting patience when a fleeing pig moves beyond five blocks", async t => {
+test("a wounded pig beyond six blocks gets twenty seconds of hunting patience after the hit", async t => {
   const { g } = followupGame(); g.current.name = "cazar"; g._equipArmor = async () => {};
   const mob = { name: "pig", isValid: true, height: 1, position: mp(3, 64, 2) };
   let now = 10000, hitAt = 0;
   t.mock.method(Date, "now", () => now);
   g.bot.attack = () => { hitAt = now; mob.position = mp(8, 69, 2); };
   t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
-  await g._fight(mob); assert.ok(now - hitAt >= 6000);
+  await g._fight(mob);
+  assert.ok(now - hitAt >= 20000 && now - hitAt <= 20400, `gave up ${now - hitAt}ms after the hit`);
+});
+
+test("unhit prey within six blocks gets twenty seconds instead of the distant chase cutoff", async t => {
+  let now = 10000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  for (const distance of [4.8, 6]) {
+    const { g } = followupGame(); g.current.name = "cazar"; g._equipArmor = async () => {};
+    const mob = { name: "pig", isValid: true, height: 1, position: mp(1 + distance, 64, 2) };
+    g.bot.attack = () => assert.fail("prey is outside attack range");
+    const started = now;
+    await g._fight(mob);
+    assert.ok(now - started >= 20000 && now - started <= 20400, `distance ${distance}: stopped after ${now - started}ms`);
+  }
+});
+
+test("a wounded pig at 4.8 blocks can be caught after the old six second cutoff", async t => {
+  const { g } = followupGame(); g.current.name = "cazar"; g._equipArmor = async () => {};
+  const mob = { name: "pig", isValid: true, height: 1, position: mp(3, 64, 2) };
+  let now = 10000, hits = 0;
+  t.mock.method(Date, "now", () => now);
+  g.bot.attack = () => { if (++hits === 1) mob.position = mp(5.8, 64, 2); else mob.isValid = false; };
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    now += ms; if (now >= 25000) mob.position = mp(3, 64, 2);
+    queueMicrotask(fn); return {};
+  });
+  await g._fight(mob);
+  assert.equal(hits, 2); assert.equal(mob.isValid, false);
+});
+
+test("close hunting patience still yields immediately to a new air rescue", async t => {
+  const { g } = followupGame(); g.current.name = "cazar"; g._equipArmor = async () => {};
+  const mob = { name: "pig", isValid: true, position: mp(5.8, 64, 2) };
+  const rescue = { name: "respirar" }, goals = [];
+  let now = 10000;
+  t.mock.method(Date, "now", () => now);
+  g.bot.pathfinder.setGoal = goal => goals.push(goal);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    now += ms; g.current = rescue; goals.length = 0; queueMicrotask(fn); return {};
+  });
+  await g._fight(mob);
+  assert.equal(g.current, rescue); assert.deepEqual(goals, []);
+});
+
+test("low global oxygen and foreign breath events never interrupt a bot with its head above shallow water", async () => {
+  for (const ownAir of [undefined, 0, 300]) {
+    const { g, put } = followupGame(), b = g.bot, emitter = new EventEmitter();
+    b.on = emitter.on.bind(emitter); b.health = 10; b.entity.isInWater = true; b.oxygenLevel = 0;
+    b.entity.metadata = ownAir === undefined ? {} : { 1: ownAir };
+    put(mp(1, 64, 2), "water"); // feet wet, head in air, no dry support
+    const oldJob = g.current;
+    const controls = []; b.setControlState = (key, value) => controls.push([key, value]);
+    let rescues = 0; g._run = async () => { rescues++; };
+    g._installAirGuard(b);
+    for (let i = 0; i < 400; i++) {
+      emitter.emit("breath"); emitter.emit("physicsTick"); await Promise.resolve();
+    }
+    assert.equal(mining.ACTIONS.respirar.can(b), false);
+    assert.equal(mining.airEscapeDecision(b).kind, "safe");
+    assert.equal(rescues, 0); assert.equal(g.current, oldJob);
+    assert.equal(oldJob.cancelled, undefined); assert.deepEqual(controls, []);
+  }
+});
+
+test("foreign oxygen updates cannot hide a submerged bot's own low air or invent an emergency", async () => {
+  for (const [ownAir, sharedOxygen, expected] of [[300, 0, 0], [15, 20, 1]]) {
+    const { g, put } = followupGame(), b = g.bot, emitter = new EventEmitter();
+    b.on = emitter.on.bind(emitter); b.entity.isInWater = true;
+    b.entity.metadata = { 1: ownAir }; b.oxygenLevel = sharedOxygen;
+    put(mp(1, 65, 2), "water"); b.setControlState = () => {};
+    let rescues = 0; g._run = async () => { rescues++; };
+    g._installAirGuard(b); emitter.emit("breath"); await g._airTask;
+    assert.equal(rescues, expected);
+    assert.equal(mining.ACTIONS.respirar.can(b), expected === 1);
+  }
+});
+
+test("head immersion activates air rescue immediately after ignoring a false zero at the surface", async () => {
+  const { g, put } = followupGame(), b = g.bot, emitter = new EventEmitter();
+  b.on = emitter.on.bind(emitter); b.entity.isInWater = true; b.oxygenLevel = 0;
+  b.setControlState = () => {};
+  let rescues = 0; g._run = async () => { rescues++; };
+  g._installAirGuard(b); emitter.emit("physicsTick"); await g._airTask;
+  assert.equal(rescues, 0);
+  put(mp(1, 65, 2), "water"); emitter.emit("physicsTick"); await g._airTask;
+  assert.equal(rescues, 1);
 });
 
 test("rowTo reuses an unoccupied boat sixteen blocks away before crafting and keeps cooldown", async () => {
@@ -2209,10 +2298,11 @@ test("withdrawal after death builds a kit rather than emptying the reserve or du
 });
 
 test("global air guard preempts mining even during shore recovery and ignores repeated breath events", async () => {
-  const { g } = followupGame();
+  const { g, put } = followupGame();
   const emitter = new EventEmitter(), b = g.bot;
   b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
   b.entity.isInWater = true; b.oxygenLevel = 8;
+  put(mp(1, 65, 2), "water");
   const oldJob = g.current = { name: "profundo" };
   g._toShore = true;
   let resolve, rescues = 0;
@@ -2927,15 +3017,15 @@ test("critical hunger permits a reachable prey at thirty blocks but still abando
   assert.ok(now >= 7000 && now <= 7600, `stalled chase stopped at ${now}`);
 });
 
-test("air decisions prefer Mineflayer oxygenLevel and dry ground suppresses stale low air", () => {
+test("air decisions prefer the bot's own metadata over shared oxygenLevel and ignore stale air on land", () => {
   const { g, put } = followupGame(), b = g.bot;
   b.entity.isInWater = true; b.entity.metadata = { 1: 15 }; b.oxygenLevel = 20;
   put(mp(1, 65, 2), "water");
-  assert.equal(mining.ACTIONS.respirar.can(b), false);
-  assert.equal(mining.airEscapeDecision(b).kind, "safe");
-  b.entity.metadata[1] = 300; b.oxygenLevel = 5;
   assert.equal(mining.ACTIONS.respirar.can(b), true);
   assert.notEqual(mining.airEscapeDecision(b).kind, "safe");
+  b.entity.metadata[1] = 300; b.oxygenLevel = 5;
+  assert.equal(mining.ACTIONS.respirar.can(b), false);
+  assert.equal(mining.airEscapeDecision(b).kind, "safe");
   put(mp(1, 65, 2), "air"); put(mp(1, 63, 2), "stone");
   assert.equal(mining.ACTIONS.respirar.can(b), false);
   assert.equal(mining.airEscapeDecision(b).kind, "safe");
