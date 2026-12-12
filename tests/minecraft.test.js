@@ -537,7 +537,7 @@ const mp = (x, y = 16, z = 0) => new Vec3(x, y, z);
 function miningWorld() {
   const cells = new Map();
   const put = (p, name, harvestTools) => cells.set(p.toString(), { position: p, name, harvestTools,
-    boundingBox: ["air", "cave_air", "water", "lava", "torch"].includes(name) ? "empty" : "block" });
+    boundingBox: ["air", "cave_air", "water", "lava", "torch", "short_grass"].includes(name) ? "empty" : "block" });
   const blockAt = p => cells.get(p.floored().toString()) || { position: p.floored(), name: "stone", boundingBox: "block", harvestTools: { 2: true, 3: true } };
   return { cells, put, blockAt };
 }
@@ -749,13 +749,210 @@ test("profundo returns without further digging on low health, hunger, wear or ti
   }
 });
 
-test("profundo places available torches at ten tunnel steps", async () => {
-  const { g, inventory } = branchMiningGame(({ g }, steps) => { if (steps.length === 11) g.bot.food = 6; });
-  inventory.push({ name: "torch", count: 2 });
+test("profundo lights tunnel junctions and keeps branch lights at most eight steps apart", async () => {
+  const { g, inventory } = branchMiningGame(({ g }, steps) => { if (steps.length === 12) g.bot.food = 6; });
+  inventory.push({ name: "torch", count: 16 });
   const placed = [];
   g.bot.placeBlock = async (floor, face) => { placed.push([floor.position.x, floor.position.y, floor.position.z]); assert.deepEqual([face.x, face.y, face.z], [0, 1, 0]); };
   await g._profundo();
-  assert.deepEqual(placed, [[3, 15, -7]]);
+  assert.ok(placed.some(([x, y, z]) => x === 3 && y === 15 && z === 0), "lights the branch junction");
+  assert.ok(placed.some(([x, y, z]) => x === 3 && y === 15 && z < 0 && z >= -8), "lights the branch within eight steps");
+});
+
+test("profundo lights both new and remembered stairs at intervals of eight steps", async () => {
+  for (const reuse of [false, true]) {
+    const { g, world, inventory } = miningGame(undefined, "profundo");
+    inventory.push({ name: "torch", count: 16 });
+    g.bot.entity.position = mp(0, reuse ? 34 : 28);
+    if (reuse) {
+      g.memory.mine = { top: [0, 34, 0], trail: Array.from({ length: 18 }, (_, i) => [0, 34 - i, 0]), bottom: [0, 16, 0] };
+      for (let y = 16; y <= 35; y++) world.put(mp(0, y), "air");
+    } else { world.put(mp(0, 28), "air"); world.put(mp(0, 29), "air"); }
+    g._goto = async p => { g.bot.entity.position = p; return true; };
+    g._retrace = async (trail, forward = false) => { if (trail.length) g.bot.entity.position = forward ? trail.at(-1) : trail[0]; return true; };
+    let steps = 0;
+    g._step = async (dx, dy, dz) => {
+      const p = g.bot.entity.position.floored();
+      g._trail.push(p); g.bot.entity.position = p.offset(dx, dy, dz);
+      world.put(g.bot.entity.position, "air"); world.put(g.bot.entity.position.offset(0, 1, 0), "air");
+      if (++steps === (reuse ? 1 : 10)) g.bot.food = 6;
+      return true;
+    };
+    const placed = [], journal = [];
+    g._journal = line => journal.push(line);
+    g.bot.placeBlock = async (ref, face) => { const p = ref.position.offset(face.x, face.y, face.z); placed.push(p); world.put(p, "torch"); inventory.find(i => i.name === "torch").count--; };
+    await g._profundo();
+    if (reuse) { assert.ok(placed.some(p => p.y === 26)); assert.ok(placed.some(p => p.y === 18)); }
+    else assert.ok(placed.some(p => p.y === 20), "new staircase gets a torch on its eighth step");
+    assert.ok(journal.some(line => line.includes(`${placed.length} antorchas colocadas`)));
+  }
+});
+
+test("profundo adds missing lights at existing main-tunnel junctions", async () => {
+  const { g, world, inventory } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+  g.memory.mine.tunnel.main = 6; g.memory.mine.tunnel.side = 2;
+  for (let x = 0; x <= 7; x++) { world.put(mp(x), "air"); world.put(mp(x, 17), "air"); }
+  inventory.push({ name: "torch", count: 16 });
+  const placed = [];
+  g.bot.placeBlock = async (ref, face) => { const p = ref.position.offset(face.x, face.y, face.z); placed.push(p); world.put(p, "torch"); };
+  await g._profundo();
+  assert.ok(placed.some(p => p.equals(mp(3))), "retrofits the first junction");
+  assert.ok(placed.some(p => p.equals(mp(6))), "retrofits the second junction");
+});
+
+test("torch crafting plans four-torch batches up to stock sixteen using available fuel and sticks", () => {
+  assert.equal(typeof mining.torchCraftsNeeded, "function");
+  assert.equal(mining.torchCraftsNeeded(0, 9, 9), 4);
+  assert.equal(mining.torchCraftsNeeded(13, 9, 9), 1);
+  assert.equal(mining.torchCraftsNeeded(16, 9, 9), 0);
+  assert.equal(mining.torchCraftsNeeded(0, 2, 9), 2);
+  assert.equal(mining.torchCraftsNeeded(0, 9, 1), 1);
+  assert.equal(mining.torchCraftsNeeded(0, 0, 9), 0);
+});
+
+test("dry landing accepts any solid support with two dry non-solid spaces, including cave air above", () => {
+  assert.equal(typeof mining.isDryLanding, "function");
+  const w = miningWorld(), p = mp(0, 55);
+  w.put(p, "oak_planks"); w.put(p.offset(0, 1, 0), "cave_air"); w.put(p.offset(0, 2, 0), "short_grass");
+  assert.equal(mining.isDryLanding(w.blockAt, p), true);
+  for (const bad of ["water", "lava", "stone"]) {
+    w.put(p.offset(0, 2, 0), bad);
+    assert.equal(mining.isDryLanding(w.blockAt, p), false, bad);
+  }
+  w.put(p.offset(0, 2, 0), "air");
+  assert.equal(mining.isDryLanding(q => q.equals(p.offset(0, 1, 0)) ? null : w.blockAt(q), p), false);
+  w.put(p, "water");
+  assert.equal(mining.isDryLanding(w.blockAt, p), false);
+});
+
+test("deep submerged targets are ignored but shallow water targets and dry mobs remain eligible", () => {
+  assert.equal(typeof mining.avoidUnderwaterTarget, "function");
+  const w = miningWorld(), origin = mp(22, 65, 136);
+  const drowned = { name: "drowned", position: mp(22, 54, 136) };
+  w.put(drowned.position, "water");
+  assert.equal(mining.avoidUnderwaterTarget(origin, drowned, w.blockAt), true);
+  drowned.position = mp(22, 62, 136); w.put(drowned.position, "water");
+  assert.equal(mining.avoidUnderwaterTarget(origin, drowned, w.blockAt), false);
+  drowned.position = mp(22, 54, 136); w.put(drowned.position, "air");
+  assert.equal(mining.avoidUnderwaterTarget(origin, drowned, w.blockAt), false);
+});
+
+function torchCrafter(g, inventory, fuel = "coal") {
+  const calls = [];
+  g._craft = async (name, table) => {
+    calls.push(name); assert.equal(name, "torch"); assert.equal(table, null);
+    const carbon = inventory.find(i => i.name === fuel), sticks = inventory.find(i => i.name === "stick");
+    assert.ok(carbon.count > 0 && sticks.count > 0);
+    carbon.count--; sticks.count--;
+    const torches = inventory.find(i => i.name === "torch");
+    if (torches) torches.count += 4; else inventory.push({ name: "torch", count: 4 });
+    return true;
+  };
+  return calls;
+}
+
+test("stock torches uses coal or charcoal and stops if crafting makes no progress", async () => {
+  for (const fuel of ["coal", "charcoal"]) {
+    const { g, inventory } = miningGame();
+    inventory.push({ name: fuel, count: 8 }, { name: "stick", count: 8 });
+    const calls = torchCrafter(g, inventory, fuel);
+    assert.equal(typeof g._stockTorches, "function");
+    await g._stockTorches();
+    assert.equal(calls.length, 4);
+    assert.equal(inventory.find(i => i.name === "torch").count, 16);
+    await g._stockTorches(); assert.equal(calls.length, 4);
+  }
+  const { g, inventory } = miningGame();
+  inventory.push({ name: "coal", count: 4 }, { name: "stick", count: 4 });
+  let tries = 0; g._craft = async () => { tries++; return true; };
+  await g._stockTorches();
+  assert.equal(tries, 1);
+});
+
+test("torch placement falls back to a wall when the floor placement fails", async () => {
+  const { g, inventory, world } = miningGame();
+  inventory.push({ name: "torch", count: 1 });
+  world.put(mp(0), "air");
+  const faces = [];
+  g.bot.placeBlock = async (_ref, face) => { faces.push([face.x + 0, face.y + 0, face.z + 0]); if (faces.length === 1) throw Error("floor cannot support torch"); };
+  assert.equal(await g._placeTorch(), true);
+  assert.deepEqual(faces, [[0, 1, 0], [-1, 0, 0]]);
+});
+
+test("profundo crafts before descending and replenishes immediately after collecting coal", async () => {
+  const { g, inventory, world } = branchMiningGame(({ g }, steps) => { if (steps.length === 1) g.bot.food = 6; });
+  inventory.push({ name: "coal", count: 4 }, { name: "stick", count: 8 });
+  const calls = torchCrafter(g, inventory);
+  g.bot.placeBlock = async () => {};
+  const step = g._step;
+  g._step = async (...args) => { assert.equal(calls.length, 4, "crafts before the first digging step"); return step(...args); };
+  await g._profundo();
+
+  const late = branchMiningGame(({ g }, steps) => { if (steps.length === 1) g.bot.food = 6; });
+  late.inventory.push({ name: "stick", count: 4 });
+  const lateCalls = torchCrafter(late.g, late.inventory);
+  late.world.put(mp(0), "air"); late.world.put(mp(0, 16, 1), "coal_ore", { 2: true });
+  late.g.bot.placeBlock = async () => {};
+  assert.equal((await late.g._profundo()).ok, true, "coal used for lighting still counts as a productive mine");
+  assert.equal(lateCalls.length, 1);
+});
+
+test("mining water exit searches dry supports above the bot out to forty-eight blocks", async () => {
+  const { g, world } = miningGame();
+  g.bot.entity.position = mp(22, 54, 136); world.put(g.bot.entity.position, "water");
+  const floor = mp(22, 60, 136);
+  world.put(floor, "oak_planks"); world.put(floor.offset(0, 1, 0), "cave_air"); world.put(floor.offset(0, 2, 0), "air");
+  g.bot.findBlocks = ({ matching, maxDistance }) => { assert.equal(maxDistance, 48); assert.equal(matching(world.blockAt(floor)), true); return [floor]; };
+  g._goto = async p => { g.bot.entity.position = p; return true; };
+  assert.equal(typeof g._leaveMiningWater, "function");
+  assert.equal(await g._leaveMiningWater(), true);
+  assert.deepEqual(g.bot.entity.position, mp(22, 61, 136));
+});
+
+test("mining water exit builds a cobblestone ledge when no dry landing exists", async () => {
+  const { g, world, inventory } = miningGame();
+  inventory.push({ name: "cobblestone", count: 16 });
+  world.put(mp(0), "water");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    world.put(mp(x, 16, z), "water"); world.put(mp(x, 17, z), "air"); world.put(mp(x, 18, z), "air");
+  }
+  g.bot.findBlocks = () => [];
+  const placed = [];
+  g.bot.placeBlock = async (ref, face) => { const p = ref.position.offset(face.x, face.y, face.z); placed.push(p); world.put(p, "cobblestone"); };
+  g._goto = async p => { g.bot.entity.position = p; return true; };
+  assert.equal(await g._leaveMiningWater(), true);
+  assert.ok(placed.length > 0);
+  assert.equal(world.blockAt(g.bot.entity.position.offset(0, -1, 0)).name, "cobblestone");
+});
+
+test("mining water platform builds successive supported steps to get above deeper water", async () => {
+  const { g, world, inventory } = miningGame();
+  inventory.push({ name: "cobblestone", count: 32 });
+  for (let x = -3; x <= 6; x++) for (let z = -3; z <= 3; z++) {
+    for (let y = 16; y <= 18; y++) world.put(mp(x, y, z), "water");
+    world.put(mp(x, 19, z), "air"); world.put(mp(x, 20, z), "air");
+  }
+  g.bot.findBlocks = () => [];
+  g.bot.placeBlock = async (ref, face) => { world.put(ref.position.offset(face.x, face.y, face.z), "cobblestone"); inventory.find(i => i.name === "cobblestone").count--; };
+  g._goto = async p => { g.bot.entity.position = p; return true; };
+  assert.equal(await g._leaveMiningWater(), true);
+  assert.equal(g.bot.entity.position.y, 19);
+  assert.equal(world.blockAt(g.bot.entity.position.offset(0, -1, 0)).name, "cobblestone");
+});
+
+test("combat never starts chasing a deep submerged mob, including an explicit target", async () => {
+  const { g, world } = miningGame();
+  g.bot.entity.position = mp(22, 65, 136);
+  const drowned = { id: 17, name: "drowned", position: mp(22, 54, 136), isValid: true };
+  world.put(drowned.position, "water");
+  g.bot.nearestEntity = predicate => predicate(drowned) ? drowned : null;
+  assert.ok(!available(g.bot).includes("pelear"));
+  g._fight = async () => assert.fail("must not begin a chase");
+  await g._pelear(drowned);
+  const direct = miningGame();
+  direct.g.bot.entity.position = mp(22, 65, 136); direct.world.put(drowned.position, "water");
+  direct.g._equipArmor = async () => assert.fail("must skip even a direct fight call");
+  await direct.g._fight(drowned);
 });
 
 test("profundo rejoins the tunnel after collecting a vein", async () => {
