@@ -2308,3 +2308,209 @@ test("an interrupted hunt does not clear the goal of a new air rescue", async t 
   await g._fight(mob);
   assert.equal(activeGoal, goal);
 });
+
+test("home plans travel toward home instead of exploring when their final action is unavailable", async () => {
+  for (const [action, text] of [["retirar", "Volver a casa y retirar pollo"], ["guardar", "Guardar reservas"],
+    ["descansar", "Descansar en casa"], ["explorar", "Volver a casa"]]) {
+    const { g } = followupGame();
+    g.memory.house = { x: 50, y: 68, z: 175, done: true, furniture: ["chest"] };
+    g.memory.chest = { items: [{ name: "chicken", count: 1 }] };
+    g.memory.plan = { items: [{ cat: "principal", text, actions: [action] }] };
+    if (action === "descansar") g.bot.health = 17;
+    g.bot.entity.position = mp(-1, 70, 328);
+    assert.equal(nextAuto(g.bot, Array(6).fill("explorar"), g.memory), "ir_casa", action);
+    g.current.name = "ir_casa";
+    const trips = [];
+    g._goto = async (p, ms) => { trips.push([p, ms]); g.bot.entity.position = p; return true; };
+    assert.equal((await g._ir_casa()).ok, true);
+    assert.deepEqual(trips[0][0], mp(51, 68, 177));
+    assert.ok(trips[0][1] >= 60000);
+    assert.notEqual(nextAuto(g.bot, [], g.memory), "ir_casa", "arrival ends the travel action");
+  }
+});
+
+test("home travel has a distance limit, safety checks and a failed-route cooldown", async () => {
+  const { g } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  g.memory.plan = { items: [{ cat: "principal", text: "Volver a casa", actions: ["retirar"] }] };
+  g.bot.entity.position = mp(252, 64, 2);
+  assert.notEqual(nextAuto(g.bot, [], g.memory), "ir_casa");
+  g.bot.entity.position = mp(151, 64, 2);
+  g.bot.health = 6;
+  assert.notEqual(nextAuto(g.bot, [], g.memory), "ir_casa");
+  g.bot.health = 20;
+  g.current.name = "ir_casa";
+  g._goto = async () => false;
+  assert.equal((await g._ir_casa()).ok, false);
+  assert.notEqual(nextAuto(g.bot, [], g.memory), "ir_casa");
+});
+
+test("critical hunger retrieves home food before hunting or an exploration plan", () => {
+  for (const source of ["chest", "chicken", "furnace"]) {
+    const { g } = followupGame();
+    g.bot.food = 6;
+    g.memory.house = { x: 150, y: 64, z: 0, done: true, furniture: ["chest"] };
+    g.memory.plan = { items: [{ cat: "principal", text: "Explorar", actions: ["explorar"] }] };
+    const cow = { name: "cow", position: mp(10, 64, 2) };
+    g.bot.nearestEntity = f => f(cow) ? cow : null;
+    if (source === "furnace") g.memory.furnaces = [{ pos: { x: 153, y: 64, z: 1 }, input: "chicken", out: "cooked_chicken", n: 1, at: Date.now() - 20000 }];
+    else g.memory.chest = { items: [{ name: source === "chicken" ? "chicken" : "bread", count: 1 }] };
+    assert.equal(nextAuto(g.bot, [], g.memory), "ir_casa", source);
+    g.bot.entity.position = mp(151, 64, 2);
+    assert.equal(nextAuto(g.bot, [], g.memory), source === "furnace" ? "recoger_horno" : "retirar", source);
+  }
+});
+
+test("withdrawal includes bounded raw chicken for cooking without treating it as safe food", () => {
+  const stock = [{ name: "chicken", count: 20 }];
+  assert.equal(mining.reserveWithdrawal([], stock).find(e => e.item.name === "chicken")?.count, 8);
+  assert.equal(mining.reserveWithdrawal([{ name: "chicken", count: 7 }], stock).find(e => e.item.name === "chicken")?.count, 1);
+  assert.deepEqual(mining.reserveWithdrawal([{ name: "chicken", count: 8 }], stock), []);
+  assert.equal(mining.reserveKit(stock).store[0].count, 20);
+});
+
+test("critical hunger permits a reachable prey at thirty blocks but still abandons a stalled chase", async t => {
+  const { g } = followupGame(); g.current.name = "cazar";
+  const cow = { id: 30, name: "cow", position: mp(31, 64, 2), isValid: true };
+  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
+  g.bot.food = 8;
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), true);
+  cow.position = mp(34, 64, 2);
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
+  cow.position = mp(31, 64, 2);
+  let radius, now = 1000;
+  g.bot.pathfinder.getPathFromTo = function* (_mv, _start, _goal, options) {
+    radius = options.searchRadius; return { result: { status: "success" } };
+  };
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  g._equipArmor = async () => {};
+  assert.equal((await g._cazar()).ok, false);
+  assert.ok(radius >= 32);
+  assert.ok(now >= 7000 && now <= 7600, `stalled chase stopped at ${now}`);
+});
+
+test("air decisions prefer Mineflayer oxygenLevel and dry ground suppresses stale low air", () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.isInWater = true; b.entity.metadata = { 1: 15 }; b.oxygenLevel = 20;
+  put(mp(1, 65, 2), "water");
+  assert.equal(mining.ACTIONS.respirar.can(b), false);
+  assert.equal(mining.airEscapeDecision(b).kind, "safe");
+  b.entity.metadata[1] = 300; b.oxygenLevel = 5;
+  assert.equal(mining.ACTIONS.respirar.can(b), true);
+  assert.notEqual(mining.airEscapeDecision(b).kind, "safe");
+  put(mp(1, 65, 2), "air"); put(mp(1, 63, 2), "stone");
+  assert.equal(mining.ACTIONS.respirar.can(b), false);
+  assert.equal(mining.airEscapeDecision(b).kind, "safe");
+});
+
+test("air guard detects submerged vegetation when isInWater flickers off", async () => {
+  for (const [name, properties] of [["water", {}], ["kelp", {}], ["seagrass", {}], ["oak_slab", { waterlogged: true }]]) {
+    const { g, put } = followupGame(), b = g.bot, emitter = new EventEmitter();
+    b.on = emitter.on.bind(emitter); b.entity.isInWater = false; b.oxygenLevel = 4;
+    put(mp(1, 65, 2), name, properties);
+    let rescues = 0; b.setControlState = () => {};
+    g._run = async () => { rescues++; };
+    g._installAirGuard(b); emitter.emit("physicsTick"); await g._airTask;
+    assert.equal(rescues, 1, name);
+  }
+});
+
+test("a repeated safe air rescue at the same position moves to a dry landing", async t => {
+  const { g, put } = followupGame(), b = g.bot;
+  g.current.name = "respirar"; b.entity.isInWater = false; b.oxygenLevel = 5;
+  b.setControlState = () => {};
+  assert.equal((await g._respirar()).ok, true);
+  b.entity.isInWater = true; b.oxygenLevel = 5;
+  put(mp(5, 63, 2), "stone"); put(mp(3, 63, 2), "stone"); put(mp(3, 65, 2), "water");
+  const wet = b.blockAt(mp(3, 63, 2)), dry = b.blockAt(mp(5, 63, 2));
+  b.findBlock = ({ matching }) => { assert.equal(matching(wet), false); assert.equal(matching(dry), true); return dry; };
+  const looked = [];
+  b.lookAt = async p => { looked.push(p); };
+  t.mock.method(globalThis, "setTimeout", fn => { b.entity.position = mp(5, 64, 2); b.entity.isInWater = false; b.entity.onGround = true; queueMicrotask(fn); return {}; });
+  assert.equal((await g._respirar()).ok, true);
+  assert.ok(looked.some(p => p.x === 5.5));
+  assert.equal(mining.isDryLanding(b.blockAt, b.entity.position.offset(0, -1, 0)), true);
+});
+
+test("antorchas crafts logs into planks and sticks in 2x2 even when replenishing eight torches", async () => {
+  for (const stock of [0, 8, 12]) {
+    const { g, items } = followupGame(); g.current.name = "antorchas";
+    items.push({ name: "coal", count: 34 }, { name: "oak_log", count: 3 }, { name: "torch", count: stock });
+    g.bot.registry.itemsByName.oak_planks = { id: 1 };
+    const calls = [];
+    g._craft = async (name, table) => {
+      calls.push(name); assert.equal(table, null);
+      const count = n => items.find(i => i.name === n);
+      if (name === "oak_planks") { count("oak_log").count--; items.push({ name, count: 4 }); }
+      else if (name === "stick") { assert.ok(count("oak_planks").count >= 2); count("oak_planks").count -= 2; items.push({ name, count: 4 }); }
+      else { assert.equal(name, "torch"); assert.ok(count("stick").count > 0); count("stick").count--; count("coal").count--; count("torch").count += 4; }
+      return true;
+    };
+    assert.equal((await g._antorchas()).ok, true, `initial stock ${stock}`);
+    assert.deepEqual(calls.slice(0, 2), ["oak_planks", "stick"]);
+    assert.equal(items.find(i => i.name === "torch").count, 16);
+  }
+});
+
+test("critical hunger without known home food may explore, and carrying food preserves the short hunting range", () => {
+  const { g, items } = followupGame();
+  g.bot.food = 8;
+  g.memory.house = { x: 150, y: 64, z: 0, done: true };
+  g.memory.plan = { items: [{ cat: "principal", text: "Explorar", actions: ["explorar"] }] };
+  g.memory.furnaces = [{ pos: { x: 153, y: 64, z: 1 }, input: "chicken", out: "cooked_chicken", n: 64, at: Date.now() }];
+  assert.equal(nextAuto(g.bot, [], g.memory), "explorar");
+  const cow = { id: 1, name: "cow", position: mp(30, 64, 2) };
+  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), true);
+  items.push({ name: "bread", count: 1 });
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
+  items.length = 0; g.bot.food = 9;
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
+});
+
+test("critical hunger cooks withdrawn chicken before depositing it or hunting again", () => {
+  const { g, items } = followupGame();
+  g.bot.food = 6;
+  g.memory.house = { x: 0, y: 64, z: 0, done: true, furniture: ["chest", "furnace"] };
+  items.push({ name: "chicken", count: 1 }, { name: "coal", count: 34 });
+  const cow = { name: "cow", position: mp(10, 64, 2) };
+  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  assert.equal(nextAuto(g.bot, [], g.memory), "fundir");
+});
+
+test("a repeated safe air rescue without reachable land remains unsuccessful and bounded", async t => {
+  const { g } = followupGame(), b = g.bot;
+  let now = 1000, searches = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  b.entity.isInWater = false; b.oxygenLevel = 5; b.setControlState = () => {};
+  g.current.name = "respirar";
+  assert.equal((await g._respirar()).ok, true);
+  b.entity.isInWater = true;
+  b.findBlock = () => { searches++; return null; };
+  assert.equal((await g._respirar()).ok, false);
+  assert.equal(searches, 1);
+  assert.ok(now >= 21000 && now <= 21100);
+});
+
+test("cancelled home travel never claims arrival or changes the new action", async () => {
+  const { g } = followupGame();
+  g.memory.house = { x: 150, y: 64, z: 0, done: true };
+  g.current.name = "ir_casa";
+  const rescue = { name: "respirar" };
+  g._goto = async () => { g.current = rescue; return false; };
+  assert.equal(await g._ir_casa(), null);
+  assert.equal(g.current, rescue);
+  assert.equal(g.bot.nyraHomeRetryAfter, undefined);
+});
+
+test("dry-ground stale-air filtering never suppresses a submerged head at fractional height", () => {
+  const { g, put } = followupGame();
+  g.bot.entity.position = mp(1, 64.7, 2);
+  put(mp(1, 63, 2), "stone"); put(mp(1, 66, 2), "water");
+  g.bot.oxygenLevel = 3; g.bot.entity.isInWater = true;
+  assert.equal(mining.ACTIONS.respirar.can(g.bot), true);
+  assert.notEqual(mining.airEscapeDecision(g.bot).kind, "safe");
+});
