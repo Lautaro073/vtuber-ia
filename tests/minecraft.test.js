@@ -3367,3 +3367,185 @@ test("critical hunger cooks available food before making charcoal for the iron p
   assert.equal((await g._fundir()).ok, true);
   assert.equal([...windows.values()][0].slot.input.name, "chicken");
 });
+
+function lostBoatSailing(t, acknowledgeAt, loseMount = true) {
+  const fixture = vehicleGame(t), { g, b, events } = fixture;
+  b.off = events.off.bind(events);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 64, 2), passengers: [], isValid: true };
+  boat.position.set = (x, y, z) => Object.assign(boat.position, { x, y, z });
+  b.entities[42] = boat;
+  b._client.emit("set_passengers", { entityId: 42, passengers: [7] });
+  b.blockAt = p => ({ position: p.floored(), name: "water", boundingBox: "empty" });
+  b.moveVehicle = () => {};
+  let shifts = 0, recovered = 0, serverMounted = true, now = 10000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  b._client.write = (name, packet) => {
+    if (name === "vehicle_move") {
+      b.entity.position = mp(packet.x, packet.y, packet.z);
+      if (loseMount && packet.x >= 5.5) { // Paper still has RootVehicle; Mineflayer lost all mount references.
+        b.vehicle = null; b.entity.vehicle = null; b.nyraVehicleId = null; boat.passengers = [];
+      }
+    }
+    if (packet.inputs?.shift && ++shifts >= acknowledgeAt) {
+      serverMounted = false;
+      b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+    }
+  };
+  b.attack = async () => {
+    assert.equal(serverMounted, false, "cannot recover the boat while Paper still has RootVehicle");
+    recovered++; boat.isValid = false;
+  };
+  return { ...fixture, boat, state: () => ({ shifts, recovered, serverMounted }) };
+}
+
+test("rowing recovers a lost mount and retries shift until Paper confirms dismount", async t => {
+  const { g, b, state } = lostBoatSailing(t, 4);
+  assert.equal(await g._rowTo(mp(40, 64, 2)), true);
+  assert.deepEqual(state(), { shifts: 4, recovered: 1, serverMounted: false });
+  assert.equal(b.vehicle, null);
+  assert.equal(g._rowing, false);
+});
+
+test("rowing refuses success and boat recovery when dismount remains unconfirmed", async t => {
+  const { g, b, boat, state } = lostBoatSailing(t, Infinity);
+  assert.equal(await g._rowTo(mp(40, 64, 2)), false);
+  assert.equal(state().recovered, 0);
+  assert.equal(state().serverMounted, true);
+  assert.equal(b.vehicle, boat, "keep the inferred mount so later foot actions must dismount first");
+  assert.equal(g._rowing, false);
+  assert.equal(g._toShore, false);
+});
+
+test("rowing also refuses success when the visible mount rejects shift at the destination", async t => {
+  const { g, b, boat, state } = lostBoatSailing(t, Infinity, false);
+  assert.equal(await g._rowTo(mp(12, 64, 2)), false);
+  assert.equal(state().recovered, 0);
+  assert.equal(b.vehicle, boat);
+  assert.equal(g._rowing, false);
+});
+
+test("dismount rechecks a mount dropped by Mineflayer while shift is pending", async t => {
+  const { g, b } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 64, 2), passengers: [], isValid: true };
+  b.entities[42] = boat;
+  b._client.emit("set_passengers", { entityId: 42, passengers: [7] });
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  let shifts = 0;
+  b._client.write = (name, packet) => {
+    if (!packet.inputs?.shift) return;
+    if (++shifts === 4) b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+    else { b.vehicle = null; b.entity.vehicle = null; b.nyraVehicleId = null; boat.passengers = []; }
+  };
+  assert.equal(await g._leaveVehicle(), true);
+  assert.equal(shifts, 4);
+  assert.equal(b.vehicle, null);
+});
+
+test("post-row shift without a visible boat stops immediately when an air rescue replaces the job", async t => {
+  const { g, b } = vehicleGame(t);
+  g._rowing = true;
+  const rescue = { name: "respirar" }, controls = [];
+  b.setControlState = (key, value) => controls.push([key, value]);
+  let shifts = 0;
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  b._client.write = (name, packet) => {
+    assert.equal(packet.inputs?.shift, true, "do not release the new job's controls");
+    shifts++; g.current = rescue;
+  };
+  assert.equal(await g._leaveVehicle(), false);
+  assert.equal(shifts, 1);
+  assert.deepEqual(controls, [["sneak", true]]);
+  assert.equal(g.current, rescue);
+});
+
+function stationaryFootActions(t) {
+  const fixture = vehicleGame(t), { g, b } = fixture;
+  const boat = { id: 42, name: "oak_boat", position: mp(2, 64, 2), passengers: [], isValid: true };
+  b.entities[42] = boat;
+  g._retirar = async () => ({ ok: false });
+  g._eat = g._equipArmor = async () => {};
+  g._scheduleAuto = () => {};
+  // Keep action timeouts inert while advancing only the bounded dismount waits.
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    if (ms <= 1000) queueMicrotask(fn);
+    return { unref() {} };
+  });
+  let shifts = 0;
+  b._client.write = (name, packet) => {
+    if (packet.inputs?.shift) {
+      shifts++;
+      b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+    }
+  };
+  return { ...fixture, boat, shifts: () => shifts };
+}
+
+test("three stationary foot actions beside a boat dismount even without moving controls", async t => {
+  const { g, b, shifts } = stationaryFootActions(t);
+  for (let i = 0; i < 2; i++) { await g._run("retirar"); assert.equal(shifts(), 0); }
+  await g._run("retirar");
+  assert.equal(shifts(), 1);
+  assert.equal(b.vehicle, null);
+  for (let i = 0; i < 3; i++) await g._run("retirar");
+  assert.equal(shifts(), 1, "confirmed detached boats must not trigger another inference");
+});
+
+test("walking progress between foot attempts resets the consecutive boat-stall count", async t => {
+  const { g, b, boat, shifts } = stationaryFootActions(t);
+  await g._run("retirar"); await g._run("retirar");
+  b.entity.position = b.entity.position.offset(0, 0, 0.3);
+  boat.position = b.entity.position.clone();
+  await g._run("retirar"); await g._run("retirar");
+  assert.equal(shifts(), 0);
+  await g._run("retirar"); assert.equal(shifts(), 1);
+});
+
+test("movement during a foot action clears earlier stationary boat attempts", async t => {
+  const { g, b, boat, shifts } = stationaryFootActions(t);
+  await g._run("retirar"); await g._run("retirar");
+  const withdraw = g._retirar;
+  g._retirar = async () => {
+    await g._walkTo(mp(2, 64, 2));
+    return { ok: true };
+  };
+  await g._run("retirar");
+  boat.position = b.entity.position.clone(); g._retirar = withdraw;
+  await g._run("retirar"); await g._run("retirar");
+  assert.equal(shifts(), 0);
+  await g._run("retirar"); assert.equal(shifts(), 1);
+});
+
+test("stationary foot actions ignore distant, occupied and invalid boats", async t => {
+  const { g, boat, shifts } = stationaryFootActions(t);
+  for (const kind of ["distant", "occupied", "invalid"]) {
+    boat.position = kind === "distant" ? mp(2.01, 64, 2) : mp(1, 64, 2);
+    boat.passengers = kind === "occupied" ? [8] : [];
+    boat.isValid = kind !== "invalid";
+    for (let i = 0; i < 3; i++) await g._run("retirar");
+    assert.equal(shifts(), 0, kind);
+  }
+});
+
+test("a foot action that needs air clears boat-stall attempts before oxygen recovery", async t => {
+  const { g, b, put, shifts } = stationaryFootActions(t);
+  await g._run("retirar"); await g._run("retirar");
+  b.entity.metadata = { 1: 15 }; b.entity.isInWater = true;
+  put(mp(1, 65, 2), "water");
+  await g._run("retirar");
+  assert.equal(shifts(), 0, "leave oxygen recovery in control");
+  b.entity.metadata[1] = 300; put(mp(1, 65, 2), "air");
+  await g._run("retirar"); await g._run("retirar");
+  assert.equal(shifts(), 0, "the pre-emergency attempts were cleared");
+  await g._run("retirar"); assert.equal(shifts(), 1);
+});
+
+test("cancelled foot actions never infer a mount or send shift for their replacement", async t => {
+  const { g, shifts } = stationaryFootActions(t);
+  await g._run("retirar"); await g._run("retirar");
+  const replacement = { name: "respirar" };
+  g._retirar = async () => { g.current.cancelled = true; g.current = replacement; return null; };
+  await g._run("retirar");
+  assert.equal(shifts(), 0);
+  assert.equal(g.current, replacement);
+});
