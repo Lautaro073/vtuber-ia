@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
+import { createRequire } from "node:module";
+import { performance } from "node:perf_hooks";
 import assert from "node:assert/strict";
 const mining = await import(process.env.MINECRAFT_TEST_MODULE || "../lib/minecraft.js");
 const { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, parsePlan, MinecraftGame, nextReconnectDelay } = mining;
@@ -3548,4 +3550,173 @@ test("cancelled foot actions never infer a mount or send shift for their replace
   await g._run("retirar");
   assert.equal(shifts(), 0);
   assert.equal(g.current, replacement);
+});
+
+// Real installed physics and protocol encoding; no sockets or Minecraft server.
+function vehiclePackets(t, version = "1.21.4") {
+  const fixture = vehicleGame(t), { b, events } = fixture;
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  const data = require("minecraft-data")(version), { Vec3 } = require("vec3");
+  const serializer = require("minecraft-protocol").createSerializer({ state: "play", isServer: false, version });
+  b.version = version; b.registry = data; b.supportFeature = data.supportFeature;
+  Object.assign(b.entity, { position: new Vec3(1, 64, 2), velocity: new Vec3(0, 0, 0),
+    yaw: 0, pitch: 0, onGround: true, effects: {} });
+  b._client.state = "play";
+  let now = 10000, physicsTimer, onTick = () => {}, onPacket = () => {};
+  const packets = [];
+  const clearInterval = globalThis.clearInterval;
+  const physicsInterval = {};
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(performance, "now", () => now);
+  t.mock.method(globalThis, "setInterval", fn => { physicsTimer = fn; return physicsInterval; });
+  t.mock.method(globalThis, "clearInterval", timer => { if (timer !== physicsInterval) clearInterval(timer); });
+  b._client.write = (name, packet) => {
+    const bytes = serializer.createPacketBuffer({ name, params: packet });
+    packets.push({ name, packet: structuredClone(packet), bytes: bytes.toString("hex"), at: now });
+    onPacket(name, packet);
+  };
+  require("./lib/plugins/physics.js")(b, { physicsEnabled: false });
+  b.isAlive = true;
+  events.emit("login");
+  b._client.emit("position", { x: 1, y: 64, z: 2, yaw: 0, pitch: 0, flags: {}, teleportId: 1 });
+  const advance = ms => {
+    for (let elapsed = 0; elapsed < ms; elapsed += 50) {
+      now += 50; physicsTimer(); onTick();
+    }
+  };
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { advance(ms); queueMicrotask(fn); return {}; });
+  const boat = { id: 42, name: "oak_boat", position: b.entity.position.clone(), passengers: [], isValid: true };
+  b.entities[42] = boat;
+  b._client.emit("set_passengers", { entityId: 42, passengers: [7] });
+  packets.length = 0;
+  return { ...fixture, boat, packets, advance, now: () => now,
+    onTick: fn => { onTick = fn; }, onPacket: fn => { onPacket = fn; } };
+}
+
+test("installed mounted physics does not overwrite held shift with empty input", t => {
+  const { b, packets, advance } = vehiclePackets(t);
+  b.setControlState("sneak", true);
+  advance(1000);
+  assert.equal(b.getControlState("sneak"), true);
+  assert.deepEqual(packets.map(p => [p.name, p.bytes]), [["player_input", "2920"]],
+    "1.21.4's installed sneak route sends the input bit, but no legacy player command");
+  b.setControlState("sneak", false);
+  assert.equal(packets.at(-1).bytes, "2900");
+});
+
+test("Paper 1.21.4 dismount sends encoded shift commands and holds until the passenger ACK", async t => {
+  const f = vehiclePackets(t), { g, b, packets } = f;
+  let pressed = false, inputShift = false, ticks = 0, ackAt;
+  f.onPacket((name, p) => {
+    if (name === "entity_action") pressed = p.actionId === 0;
+    if (name === "player_input") inputShift = !!p.inputs.shift;
+  });
+  f.onTick(() => {
+    if (!pressed || !inputShift) return;
+    assert.equal(b.getControlState("sneak"), true);
+    if (++ticks === 3) {
+      ackAt = f.now();
+      b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+    }
+  });
+  assert.equal(await g._leaveVehicle(), true);
+  assert.equal(b.vehicle, null);
+  assert.equal(b.getControlState("sneak"), false);
+  assert.deepEqual(packets.filter(p => p.name === "entity_action").map(p => p.bytes), ["28070000", "28070100"]);
+  assert.ok(ackAt >= 10150);
+  assert.ok(packets.filter(p => p.name === "player_input" && !p.packet.inputs.shift).every(p => p.at >= ackAt));
+});
+
+test("Paper dismount timeout holds both sneak routes for one second and keeps the mount", async t => {
+  const { g, b, boat, packets, now, onTick } = vehiclePackets(t);
+  let heldTicks = 0;
+  onTick(() => { assert.equal(b.getControlState("sneak"), true); heldTicks++; });
+  assert.equal(await g._leaveVehicle(), false);
+  assert.equal(now(), 11000); assert.equal(heldTicks, 20);
+  assert.equal(b.vehicle, boat);
+  assert.equal(b.getControlState("sneak"), false);
+  assert.deepEqual(packets.filter(p => p.name === "entity_action").map(p => [p.bytes, p.at]),
+    [["28070000", 10000], ["28070100", 11000]]);
+  assert.ok(packets.filter(p => p.name === "player_input" && !p.packet.inputs.shift).every(p => p.at === 11000));
+});
+
+test("cancelled Paper dismount sends no legacy release or input for the replacement job", async t => {
+  const { g, b, packets, onTick } = vehiclePackets(t);
+  const rescue = { name: "respirar" };
+  onTick(() => { g.current = rescue; });
+  assert.equal(await g._leaveVehicle(), false);
+  assert.equal(g.current, rescue);
+  assert.ok(packets.some(p => p.bytes === "28070000"));
+  assert.ok(!packets.some(p => p.bytes === "28070100"));
+  assert.ok(packets.every(p => p.at === 10000), "the cancelled wait must not release the new action's controls");
+  assert.equal(b.getControlState("sneak"), true);
+});
+
+test("unrecognized mounting holds Paper shift for a second before retrying the interaction", async t => {
+  const { g, b, boat, packets } = vehiclePackets(t);
+  b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+  let mounts = 0;
+  g._approachBoat = async () => true;
+  b.mount = () => {
+    assert.equal(b.getControlState("sneak"), false);
+    mounts++; b.entity.position.x += 2; // No nearby boat to infer after the four-second mount wait.
+  };
+  assert.equal(await g._mountBoat(boat), false);
+  assert.equal(mounts, 2);
+  const commands = packets.filter(p => p.name === "entity_action");
+  assert.deepEqual(commands.map(p => p.bytes), ["28070000", "28070100", "28070000", "28070100"]);
+  for (let i = 0; i < commands.length; i += 2) assert.equal(commands[i + 1].at - commands[i].at, 1000);
+  assert.equal(b.getControlState("sneak"), false);
+});
+
+test("unrecognized mount cancellation never releases sneak into an oxygen rescue", async t => {
+  const { g, b, boat, packets, onTick } = vehiclePackets(t);
+  b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+  g._approachBoat = async () => true;
+  b.mount = () => { b.entity.position.x += 2; };
+  const rescue = { name: "respirar" };
+  onTick(() => { if (b.getControlState("sneak")) g.current = rescue; });
+  assert.equal(await g._mountBoat(boat), false);
+  assert.equal(g.current, rescue);
+  assert.deepEqual(packets.filter(p => p.name === "entity_action").map(p => p.bytes), ["28070000"]);
+});
+
+test("legacy dismount command compatibility is limited to the affected Minecraft versions", async t => {
+  for (const version of ["1.21.3", "1.21.5", "1.21.6"]) await t.test(version, async t => {
+    const { g, b, packets, onPacket } = vehiclePackets(t, version);
+    onPacket((name, p) => {
+      if (name === "player_input" && p.inputs.shift) b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+    });
+    assert.equal(await g._leaveVehicle(), true);
+    const commands = packets.filter(p => p.name === "entity_action");
+    assert.equal(commands.length, version === "1.21.6" ? 0 : 2);
+    assert.equal(b.getControlState("sneak"), false);
+  });
+});
+
+test("a boat stranded on the first shore blocks new boat trips for ten minutes", async t => {
+  const { g, b, state } = lostBoatSailing(t, 1, false);
+  b.blockAt = p => ({ position: p.floored(), name: "stone", boundingBox: "block" });
+  assert.equal(await g._rowTo(mp(40, 64, 2)), false);
+  assert.equal(state().serverMounted, false);
+  assert.equal(b.nyraBoatBlockedUntil, 610000, "ten minutes from hitting shore, before the dismount/recovery waits");
+});
+
+test("the stranded-boat block survives the short retry cooldown and expires after ten minutes", async t => {
+  const { g, b, items } = vehicleGame(t);
+  let now = 10000, attempts = 0;
+  t.mock.method(Date, "now", () => now);
+  items.push({ name: "oak_boat", count: 1 });
+  b.nyraBoatBlockedUntil = now + 600000; b.nyraBoatRetryAfter = now + 90000;
+  g._waterAhead = () => true; g._waterRatio = () => 1;
+  g._rowTo = async p => { attempts++; b.entity.position = p; return true; };
+  b.pathfinder.goto = async goal => { b.entity.position = mp(goal.x, 64, goal.z); };
+  for (now of [110000, 609999]) {
+    b.entity.position = mp(1, 64, 2);
+    assert.equal(await g._travel(mp(70, 64, 2)), true);
+    assert.equal(attempts, 0);
+  }
+  now = 610000; b.entity.position = mp(1, 64, 2);
+  assert.equal(await g._travel(mp(70, 64, 2)), true);
+  assert.equal(attempts, 1);
 });
