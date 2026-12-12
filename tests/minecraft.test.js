@@ -1,7 +1,8 @@
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
 import assert from "node:assert/strict";
-import { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, parsePlan, MinecraftGame, nextReconnectDelay } from "../lib/minecraft.js";
+const mining = await import(process.env.MINECRAFT_TEST_MODULE || "../lib/minecraft.js");
+const { available, nextAuto, nightStarted, successRate, isGameTip, nextTool, isNight, housePlan, FURNITURE, chooseMaterial, GOAL_GIVE_UP, nextArmor, SMELT, pickFor, fuelOf, lessonFromTip, parsePlan, MinecraftGame, nextReconnectDelay } = mining;
 import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
@@ -524,7 +525,6 @@ test("Minecraft stop still disconnects the bot when viewer shutdown fails", asyn
 });
 
 // Mining tests use an in-memory world: no Minecraft connection or live files.
-const mining = await import("../lib/minecraft.js");
 class Vec3 {
   constructor(x, y, z) { Object.assign(this, { x, y, z }); }
   offset(x, y, z) { return new Vec3(this.x + x, this.y + y, this.z + z); }
@@ -978,4 +978,287 @@ test("step records newly opened ore for vein mining and never uses an insufficie
   world.put(mp(2), "diamond_ore", { 3: true });
   assert.equal(await g._step(1, 0, 0, { stats }), false);
   assert.equal(world.blockAt(mp(2)).name, "diamond_ore");
+});
+
+test("underground uses raw skylight at the head, unaffected by nighttime or torches", () => {
+  assert.equal(typeof mining.underground, "function");
+  const bot = { entity: { position: mp(0, 70) }, time: { timeOfDay: 14000 }, blockAt: p => {
+    assert.equal(Math.floor(p.y), 71); return { skyLight: 0, light: 15 };
+  } };
+  assert.equal(mining.underground(bot), true);
+  bot.blockAt = () => ({ skyLight: 15, light: 0 });
+  assert.equal(mining.underground(bot), false);
+  bot.blockAt = () => null;
+  assert.equal(mining.underground(bot), false, "unloaded chunks must not suppress shelter");
+  assert.equal(mining.underground({}), false);
+});
+
+test("underground night permits profundo and minar and never selects refugio, even near a bed", () => {
+  const bot = nightBot({ names: ["stone_pickaxe"], worn: {} });
+  bot.entity.position = mp(0, 64);
+  bot.blockAt = () => ({ skyLight: 0 });
+  bot.nyraMemory.bed = [1, 64, 1];
+  assert.equal(mining.ACTIONS.refugio.can(bot), false);
+  assert.equal(mining.ACTIONS.profundo.can(bot), true);
+  assert.equal(mining.ACTIONS.minar.can(bot), true);
+  assert.equal(nextAuto(bot, [], { actions: {}, plan: { items: [{ text: "minar", actions: ["profundo"] }] } }), "profundo");
+  bot.blockAt = () => ({ skyLight: 15 });
+  assert.equal(mining.ACTIONS.refugio.can(bot), true);
+  assert.equal(mining.ACTIONS.profundo.can(bot), false);
+  assert.equal(nextAuto(bot, []), "refugio");
+});
+
+test("profundo started underground at night never walks to the old surface entrance", async () => {
+  const { g, world, steps } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+  g.bot.time = { timeOfDay: 14000 };
+  const read = world.blockAt;
+  g.bot.blockAt = p => ({ ...read(p), skyLight: 0 });
+  const destinations = [];
+  g._goto = async p => { destinations.push(p.y); g.bot.entity.position = p; return true; };
+  await g._profundo();
+  assert.ok(steps.length > 0);
+  assert.ok(destinations.every(y => y <= 16), JSON.stringify(destinations));
+});
+
+test("unstuck does not lift nighttime miners out of underground cover", async () => {
+  const { g } = miningGame(undefined, "profundo");
+  g.bot.time = { timeOfDay: 14000 };
+  g.bot.blockAt = () => ({ boundingBox: "block", skyLight: 0 });
+  g._climbOut = async () => assert.fail("must not climb to the surface");
+  await g._unstuck();
+});
+
+test("furnace selection prefers matching input then a free slot and never mixes output", () => {
+  assert.equal(typeof mining.selectFurnace, "function");
+  const busy = { pos: mp(1), input: { name: "raw_gold", count: 4 } };
+  const free = { pos: mp(2), input: null, output: null };
+  const same = { pos: mp(3), input: { name: "raw_iron", count: 4 } };
+  assert.equal(mining.selectFurnace([busy, free, same], "raw_iron"), same);
+  assert.equal(mining.selectFurnace([busy, free], "beef"), free);
+  assert.equal(mining.selectFurnace([busy], "beef"), undefined);
+  assert.equal(mining.selectFurnace([{ ...free, output: { name: "iron_ingot", count: 3 } }], "beef"), undefined);
+  assert.equal(mining.selectFurnace([{ ...same, input: { name: "raw_iron", count: 64 } }], "raw_iron"), undefined);
+});
+
+test("pending furnace registration is pure, deduplicated, validated and selected by time and distance", () => {
+  assert.equal(typeof mining.registerFurnace, "function");
+  assert.equal(typeof mining.readyFurnaces, "function");
+  const first = { pos: { x: 1, y: 16, z: 0 }, input: "raw_iron", out: "iron_ingot", n: 2, at: 1000 };
+  const old = [null, {}, { ...first, pos: { x: "bad", y: 1, z: 2 } }];
+  const one = mining.registerFurnace(old, first);
+  assert.deepEqual(one, [first]); assert.equal(old.length, 3);
+  const second = { pos: { x: 2, y: 16, z: 0 }, input: "beef", out: "cooked_beef", n: 4, at: 1000 };
+  const both = mining.registerFurnace(one, second);
+  assert.deepEqual(mining.registerFurnace(both, { ...first, n: 5 }).map(f => f.n), [4, 5]);
+  assert.deepEqual(mining.readyFurnaces(both, mp(0), 20999), []);
+  assert.deepEqual(mining.readyFurnaces(both, mp(0), 21000), [first]);
+  assert.deepEqual(mining.readyFurnaces(both, mp(0), 41000), both);
+  assert.deepEqual(mining.readyFurnaces(both, mp(100), 41000), []);
+  assert.deepEqual(mining.readyFurnaces({ stale: true }, mp(0), 41000), []);
+});
+
+// Furnace windows model the real input/fuel/output slots; no live server or delays.
+function furnaceGame(stacks = [["raw_iron", 4], ["beef", 4], ["coal", 2]], count = 1) {
+  const { g, world, inventory } = miningGame(undefined, "fundir");
+  inventory.push(...stacks.map(([name, count], i) => ({ name, count, type: 20 + i })));
+  g.bot.inventory.items = () => inventory.filter(i => i.count > 0);
+  g.bot.inventory.slots = [];
+  g.bot.time = { timeOfDay: 6000 };
+  g.bot.nyraMemory = g.memory;
+  g.bot.nearestEntity = () => null;
+  g.bot.registry.blocksByName.furnace = { id: 50 };
+  g.bot.registry.blocksByName.crafting_table = { id: 51 };
+  const windows = new Map();
+  function add(p) {
+    world.put(p, "furnace");
+    const slot = { input: null, fuel: null, output: null, closed: false };
+    const insert = (key, type, n) => {
+      const item = inventory.find(i => i.type === type && i.count >= n);
+      assert.ok(item, "only transfers inventory actually held");
+      if (slot[key]) { assert.equal(slot[key].name, item.name); slot[key].count += n; }
+      else slot[key] = { name: item.name, count: n };
+      item.count -= n;
+    };
+    windows.set(p.toString(), { slot, inputItem: () => slot.input, fuelItem: () => slot.fuel, outputItem: () => slot.output,
+      putInput: async (type, _meta, n) => insert("input", type, n),
+      putFuel: async (type, _meta, n) => insert("fuel", type, n),
+      takeOutput: async () => { const out = slot.output; assert.ok(out); inventory.push({ ...out }); slot.output = null; return out; },
+      close: async () => { slot.closed = true; } });
+  }
+  for (let i = 0; i < count; i++) add(mp(i + 1));
+  g.bot.findBlock = ({ matching, maxDistance = 32 }) => [...world.cells.values()].find(b => g.bot.registry.blocksByName[b.name]?.id === matching && b.position.distanceTo(g.bot.entity.position) <= maxDistance) || null;
+  g.bot.openFurnace = async block => { assert.equal(block.name, "furnace"); return windows.get(block.position.toString()); };
+  g._goto = async p => { g.bot.entity.position = p.offset(-1, 0, 0); return true; };
+  g._table = async () => ({ name: "crafting_table" });
+  g._craft = async name => {
+    assert.equal(name, "furnace");
+    const cobble = inventory.find(i => i.name === "cobblestone" && i.count >= 8);
+    if (!cobble) return false;
+    cobble.count -= 8; inventory.push({ name: "furnace", type: 50, count: 1 }); return true;
+  };
+  g.bot.placeBlock = async (ref, face) => {
+    const item = inventory.find(i => i.name === "furnace" && i.count > 0); assert.ok(item);
+    item.count--; add(ref.position.offset(face.x, face.y, face.z));
+  };
+  // A clear supported placement beside the first furnace.
+  world.put(mp(count + 1), "air"); world.put(mp(count + 1, 15), "stone");
+  return { g, world, inventory, windows, add };
+}
+
+test("fundir loads metal and food in parallel, crafts a neighbour, saves and returns without waiting", async t => {
+  const { g, windows, inventory } = furnaceGame([["raw_iron", 4], ["beef", 4], ["coal", 2], ["cobblestone", 8]]);
+  let saves = 0;
+  g._save = () => saves++;
+  t.mock.method(globalThis, "setTimeout", () => assert.fail("loading a furnace must not wait for smelting"));
+  assert.equal((await g._fundir()).ok, true);
+  assert.equal(windows.size, 2);
+  assert.deepEqual([...windows.values()].map(f => f.slot.input?.name).sort(), ["beef", "raw_iron"]);
+  assert.ok([...windows.values()].every(f => f.slot.closed));
+  assert.deepEqual(g.memory.furnaces.map(f => [f.input, f.out, f.n]).sort(), [["beef", "cooked_beef", 4], ["raw_iron", "iron_ingot", 4]]);
+  assert.ok(saves >= 2);
+  assert.equal(inventory.find(i => i.name === "cobblestone").count, 0);
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false, "items in furnace slots are not inventory work");
+});
+
+test("fundir never crafts over the three-furnace limit and stops offering blocked loads", async () => {
+  const { g, windows, inventory } = furnaceGame([["raw_iron", 4], ["coal", 4], ["cobblestone", 32]], 3);
+  // All three slots are occupied by another recipe.
+  for (const f of windows.values()) f.slot.input = { name: "raw_gold", count: 4 };
+  g._craft = async () => assert.fail("already three furnaces");
+  assert.equal((await g._fundir()).ok, false);
+  assert.equal(windows.size, 3);
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false);
+  assert.equal(inventory.find(i => i.name === "cobblestone").count, 32);
+});
+
+test("ready furnace collection precedes plans but yields to shelter and nearby combat", () => {
+  const { g } = furnaceGame();
+  g.memory.furnaces = [{ pos: { x: 1, y: 16, z: 0 }, input: "raw_iron", out: "iron_ingot", n: 4, at: Date.now() - 40001 }];
+  const memory = { ...g.memory, plan: { items: [{ text: "Explorar", actions: ["explorar"] }] } };
+  assert.equal(nextAuto(g.bot, [], memory), "recoger_horno");
+  g.bot.time.timeOfDay = 14000;
+  g.bot.blockAt = () => ({ skyLight: 15 });
+  assert.equal(nextAuto(g.bot, [], memory), "refugio");
+  g.bot.time.timeOfDay = 6000;
+  g.bot.nearestEntity = f => { const mob = { name: "zombie", position: mp(1) }; return f(mob) ? mob : null; };
+  assert.notEqual(nextAuto(g.bot, [], memory), "recoger_horno");
+});
+
+test("recoger_horno collects output, clears missing or empty furnaces and reschedules unfinished work", async () => {
+  assert.equal(typeof MinecraftGame.prototype._recoger_horno, "function");
+  const { g, windows, world } = furnaceGame([], 3);
+  const entries = [1, 2, 3].map(x => ({ pos: { x, y: 16, z: 0 }, input: "raw_iron", out: "iron_ingot", n: 4, at: Date.now() - 50000 }));
+  g.memory.furnaces = entries;
+  g.current = { name: "recoger_horno" };
+  windows.get(mp(1).toString()).slot.output = { name: "iron_ingot", count: 4 };
+  world.put(mp(2), "air");
+  windows.get(mp(3).toString()).slot.input = { name: "raw_iron", count: 2 };
+  assert.equal((await g._recoger_horno()).ok, true);
+  assert.equal(g.bot.inventory.items().find(i => i.name === "iron_ingot").count, 4);
+  assert.equal(g.memory.furnaces.length, 1);
+  assert.equal(g.memory.furnaces[0].pos.x, 3);
+  assert.equal(g.memory.furnaces[0].n, 2);
+  assert.ok(g.memory.furnaces[0].at > entries[0].at);
+  windows.get(mp(3).toString()).slot.input = null;
+  g.memory.furnaces[0].at -= 21000;
+  await g._recoger_horno();
+  assert.deepEqual(g.memory.furnaces, []);
+});
+
+test("pending furnaces survive save and reload while invalid legacy entries are discarded", () => {
+  const file = join(mkdtempSync(join(tmpdir(), "mc-furnaces-")), "mem.json");
+  const g = new MinecraftGame({ memoryFile: file });
+  g.memory.furnaces = [null, { pos: {} }, { pos: { x: 1, y: 16, z: 0 }, input: "beef", out: "cooked_beef", n: 4, at: 1 }];
+  g._save();
+  const loaded = new MinecraftGame({ memoryFile: file });
+  assert.deepEqual(loaded.memory.furnaces, [{ pos: { x: 1, y: 16, z: 0 }, input: "beef", out: "cooked_beef", n: 4, at: 1 }]);
+});
+
+test("furnace navigation approaches a solid furnace without targeting its occupied block", async () => {
+  const { g } = furnaceGame();
+  g.bot.entity.position = mp(10);
+  g._libs.pf.goals.GoalNear = class { constructor(x, y, z, range) { Object.assign(this, { x, y, z, range }); } };
+  const goals = [];
+  g.bot.pathfinder.goto = async goal => { goals.push(goal); g.bot.entity.position = mp(2); };
+  g._goto = async () => assert.fail("GoalBlock would target the solid furnace");
+  assert.equal(typeof g._approachFurnace, "function");
+  assert.equal(await g._approachFurnace(mp(1)), true);
+  assert.equal(goals.length, 1);
+  assert.equal(goals[0].range, 2);
+});
+
+test("fundir reserves fuel for food when a large metal batch could consume it all", async () => {
+  const { g, windows } = furnaceGame([["raw_iron", 32], ["beef", 4], ["coal", 2], ["cobblestone", 8]]);
+  await g._fundir();
+  const food = [...windows.values()].find(f => f.slot.input?.name === "beef");
+  assert.ok(food?.slot.input.count > 0, "both recipes must cook in parallel");
+  assert.ok([...windows.values()].some(f => f.slot.input?.name === "raw_iron"));
+});
+
+test("fundir uses two existing free furnaces without crafting", async () => {
+  const { g, windows } = furnaceGame([["raw_iron", 4], ["beef", 4], ["coal", 2]], 2);
+  g._craft = async () => assert.fail("two furnaces already available");
+  await g._fundir();
+  assert.equal(g.memory.furnaces.length, 2);
+  assert.ok([...windows.values()].every(f => f.slot.input));
+});
+
+test("recoger_horno keeps unloaded chunks and failed windows pending with a retry delay", async () => {
+  for (const reason of ["unloaded", "open", "output"]) {
+    const { g, windows } = furnaceGame([]);
+    const entry = { pos: { x: 1, y: 16, z: 0 }, input: "raw_iron", out: "iron_ingot", n: 4, at: Date.now() - 50000 };
+    g.memory.furnaces = [entry]; g.current = { name: "recoger_horno" };
+    if (reason === "unloaded") g.bot.blockAt = () => null;
+    if (reason === "open") g.bot.openFurnace = async () => { throw Error("window unavailable"); };
+    if (reason === "output") {
+      const f = windows.get(mp(1).toString()); f.slot.output = { name: "iron_ingot", count: 4 };
+      f.takeOutput = async () => { throw Error("inventory full"); };
+    }
+    await g._recoger_horno();
+    assert.equal(g.memory.furnaces.length, 1, reason);
+    assert.ok(g.memory.furnaces[0].at > entry.at, reason);
+    assert.deepEqual(mining.readyFurnaces(g.memory.furnaces, g.bot.entity.position), [], reason);
+  }
+});
+
+test("fundir persists a transferred input even when interrupted immediately afterwards", async () => {
+  const { g, windows } = furnaceGame([["raw_iron", 4], ["coal", 1]]);
+  const f = windows.get(mp(1).toString()), transfer = f.putInput;
+  f.putInput = async (...args) => { await transfer(...args); g.current.cancelled = true; g.current = null; };
+  await g._fundir();
+  assert.equal(g.memory.furnaces[0].n, 4);
+  assert.equal(f.slot.closed, true);
+});
+
+test("fundir keeps the combustible lesson when burning its last wood", async () => {
+  const { g } = furnaceGame([["raw_iron", 4], ["oak_planks", 3]]);
+  assert.equal((await g._fundir()).ok, true);
+  assert.ok(g.memory.lessons.combustible);
+});
+
+test("spawn and night listeners leave underground mining alone and shelter a low surface", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  let skyLight = 0;
+  const bot = Object.assign(new EventEmitter(), nightBot({ names: [], worn: {} }), {
+    entity: { position: mp(0, 30) }, blockAt: () => ({ skyLight }),
+    loadPlugin() {}, quit() { this.emit("end"); },
+  });
+  t.mock.method(mineflayer, "createBot", () => bot);
+  const timers = [], actions = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { const timer = { fn, ms, unref() {} }; timers.push(timer); return timer; });
+  const g = new MinecraftGame({ viewerPort: 0, log: { log() {}, warn() {} } });
+  t.mock.method(g, "_run", name => actions.push(name));
+  await g.start();
+  t.after(() => g.stop());
+  for (const light of [0, 15]) {
+    skyLight = light;
+    g.current = { name: "minar" }; g._timeOfDay = 12999;
+    bot.time.timeOfDay = 14000; bot.emit("time");
+    if (!light) { assert.deepEqual(actions, []); assert.equal(g.current.name, "minar"); }
+    else assert.deepEqual(actions, ["refugio"], "surface protection must work below height fifty");
+    actions.length = 0; g.current = { name: "minar" };
+    bot.listeners("spawn").at(-1)();
+    timers.at(-1).fn();
+    assert.deepEqual(actions, light ? ["refugio"] : []);
+  }
 });
