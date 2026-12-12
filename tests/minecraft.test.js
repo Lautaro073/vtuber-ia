@@ -353,7 +353,7 @@ test("good gear with low HP still selects refugio at night and descansar by day"
 });
 
 test("night blocks profundo even when requested by the plan or goal", () => {
-  const bot = nightBot({ names: ["iron_sword", "stone_pickaxe", "bread", "coal", "coal"] }); // con carbón para antorchas: profundo no baja a oscuras
+  const bot = nightBot({ names: ["iron_sword", "stone_pickaxe", "bread", "coal", "coal", "stick", "stick"] }); // con materiales para antorchas: profundo no baja desde superficie de noche
   assert.ok(!available(bot).includes("profundo"));
   const plan = { items: [{ text: "Buscar hierro", cat: "principal", actions: ["profundo"], fails: 0 }] };
   assert.notEqual(nextAuto(bot, [], { actions: {}, plan }), "profundo");
@@ -576,6 +576,7 @@ class Vec3 {
   constructor(x, y, z) { Object.assign(this, { x, y, z }); }
   offset(x, y, z) { return new Vec3(this.x + x, this.y + y, this.z + z); }
   floored() { return new Vec3(Math.floor(this.x), Math.floor(this.y), Math.floor(this.z)); }
+  clone() { return new Vec3(this.x, this.y, this.z); }
   equals(p) { return this.x === p.x && this.y === p.y && this.z === p.z; }
   distanceTo(p) { return Math.hypot(this.x - p.x, this.y - p.y, this.z - p.z); }
   toString() { return [this.x, this.y, this.z].join(","); }
@@ -591,6 +592,7 @@ function miningWorld() {
 function miningGame(world = miningWorld(), name = "minar") {
   const g = new MinecraftGame({ log: { log() {}, warn() {} } });
   const inventory = [{ name: "stone_pickaxe", type: 2, count: 1, maxDurability: 1000, durabilityUsed: 0 }];
+  if (name === "profundo") inventory.push({ name: "torch", count: 16 });
   g.bot = { health: 20, food: 20, entity: { position: mp(0) }, world: {},
     inventory: { items: () => inventory },
     registry: { itemsByName: { stone_pickaxe: { id: 2 }, iron_pickaxe: { id: 3 } },
@@ -928,6 +930,7 @@ test("torch placement falls back to a wall when the floor placement fails", asyn
 
 test("profundo crafts before descending and replenishes immediately after collecting coal", async () => {
   const { g, inventory, world } = branchMiningGame(({ g }, steps) => { if (steps.length === 1) g.bot.food = 6; });
+  inventory.find(i => i.name === "torch").count = 0;
   inventory.push({ name: "coal", count: 4 }, { name: "stick", count: 8 });
   const calls = torchCrafter(g, inventory);
   g.bot.placeBlock = async () => {};
@@ -937,6 +940,7 @@ test("profundo crafts before descending and replenishes immediately after collec
 
   const late = branchMiningGame(({ g }, steps) => { if (steps.length === 1) g.bot.food = 6; });
   late.inventory.push({ name: "stick", count: 4 });
+  late.g._pickup = async () => { if (late.inventory.some(i => i.name === "coal")) late.inventory.find(i => i.name === "torch").count = 0; return ""; };
   const lateCalls = torchCrafter(late.g, late.inventory);
   late.world.put(mp(0), "air"); late.world.put(mp(0, 16, 1), "coal_ore", { 2: true });
   late.g.bot.placeBlock = async () => {};
@@ -1041,7 +1045,7 @@ test("underground uses raw skylight at the head, unaffected by nighttime or torc
 });
 
 test("underground night permits profundo and minar and never selects refugio, even near a bed", () => {
-  const bot = nightBot({ names: ["stone_pickaxe", "coal", "coal"], worn: {} });
+  const bot = nightBot({ names: ["stone_pickaxe", "coal", "coal", "stick", "stick"], worn: {} });
   bot.entity.position = mp(0, 64);
   bot.blockAt = () => ({ skyLight: 0 });
   bot.nyraMemory.bed = [1, 64, 1];
@@ -2019,6 +2023,288 @@ test("a failed shelter roof is not reported as a protected night", async t => {
 test("profundo needs light: no torches and no coal keeps it off even by day", () => {
   const dark = nightBot({ names: ["stone_pickaxe"], worn: {}, time: 6000 });
   assert.ok(!available(dark).includes("profundo"));
-  const lit = nightBot({ names: ["stone_pickaxe", "coal", "coal"], worn: {}, time: 6000 });
+  const lit = nightBot({ names: ["stone_pickaxe", "coal", "coal", "stick", "stick"], worn: {}, time: 6000 });
   assert.ok(available(lit).includes("profundo"));
+});
+
+test("profundo counts craftable light, requiring both carbon and sticks", () => {
+  for (const [torches, coal, sticks, allowed] of [[7, 0, 9, false], [0, 2, 0, false], [0, 2, 1, false], [0, 2, 2, true], [4, 1, 1, true], [8, 0, 0, true]]) {
+    const b = nightBot({ names: ["stone_pickaxe"], time: 6000 });
+    const items = [{ name: "stone_pickaxe", count: 1 }, { name: "torch", count: torches }, { name: "coal", count: coal }, { name: "stick", count: sticks }];
+    b.inventory.items = () => items;
+    assert.equal(mining.ACTIONS.profundo.can(b), allowed, JSON.stringify({ torches, coal, sticks }));
+  }
+});
+
+test("profundo refuses a direct call or a failed torch craft before walking to old stairs", async () => {
+  for (const carbon of [0, 2]) {
+    const { g, inventory } = miningGame(undefined, "profundo");
+    inventory.find(i => i.name === "torch").count = 0;
+    inventory.push({ name: "coal", count: carbon }, { name: "stick", count: 2 });
+    g.memory.mine = { top: [0, 52, 0], trail: [[0, 52, 0]], bottom: [0, 23, 0] };
+    g._craft = async () => false;
+    g._goto = g._step = async () => assert.fail("no descent without eight real torches");
+    const result = await g._profundo();
+    assert.equal(result.ok, false); assert.match(result.text, /antorchas|luz/);
+    assert.equal(g.bot.entity.position.y, 16);
+  }
+});
+
+test("a deep-mining plan prepares charcoal or safely exposed coal instead of descending unlit", () => {
+  const { g, world, inventory } = furnaceGame([["oak_log", 4], ["oak_planks", 2]]);
+  const memory = g.memory;
+  inventory.push({ name: "stone_sword", count: 1 });
+  memory.plan = { items: [{ text: "Buscar hierro", cat: "principal", actions: ["profundo"] }] };
+  assert.equal(nextAuto(g.bot, [], memory), "fundir");
+  inventory.splice(1);
+  const coal = mp(1); world.put(coal, "coal_ore", { 2: true }); world.put(coal.offset(0, 1, 0), "air");
+  world.blockAt(coal.offset(0, 1, 0)).skyLight = 15;
+  assert.equal(nextAuto(g.bot, [], memory), "minar");
+  world.blockAt(coal.offset(0, 1, 0)).skyLight = 0;
+  assert.equal(nextAuto(g.bot, [], memory), "explorar", "dark coal is not a preparation route");
+});
+
+test("fundir makes charcoal with planks or spare logs without double spending its input", async () => {
+  for (const [wood, stacks] of [["oak_log", [["oak_log", 4], ["oak_planks", 2]]], ["birch_log", [["birch_log", 3]]], ["mangrove_log", [["mangrove_log", 2], ["stick", 2]]]]) {
+    const { g, windows } = furnaceGame(stacks);
+    g.memory.lessons.combustible = true;
+    assert.equal(mining.ACTIONS.fundir.can(g.bot), true, wood);
+    assert.equal((await g._fundir()).ok, true, wood);
+    assert.equal(g.memory.furnaces[0].input, wood);
+    assert.equal(g.memory.furnaces[0].out, "charcoal");
+    assert.ok([...windows.values()][0].slot.input.count > 0);
+  }
+  const { g } = furnaceGame([["oak_log", 1]]);
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false, "one log cannot be fuel and input");
+});
+
+test("underground combat retreats below twelve HP or against two nearby reachable hostiles", () => {
+  const { g, items } = followupGame();
+  items.push({ name: "stone_sword", count: 1 });
+  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  const zombie = { id: 1, name: "zombie", position: mp(2, 64, 2), isValid: true };
+  const skeleton = { id: 2, name: "skeleton", position: mp(4, 64, 2), isValid: true };
+  g.bot.entities = { 1: zombie };
+  g.bot.health = 12; assert.equal(g._shouldFlee(zombie), false);
+  g.bot.health = 11; assert.equal(g._shouldFlee(zombie), true);
+  g.bot.health = 20; g.bot.entities[2] = skeleton;
+  assert.equal(g._shouldFlee(zombie), true);
+  skeleton.position = mp(4, 78, 2); assert.equal(g._shouldFlee(zombie), false);
+  skeleton.position = mp(30, 64, 2); assert.equal(g._shouldFlee(zombie), false);
+});
+
+test("mine escape retraces the active staircase upwards instead of running into the cave", async () => {
+  const { g } = followupGame(); g.current.name = "escapar";
+  g.bot.entity.position = mp(4, 43, 0);
+  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  g._trail = [mp(0, 46, 0), mp(1, 45, 0), mp(2, 44, 0)];
+  g._libs.pf.goals.GoalInvert = class { constructor() { assert.fail("must use staircase"); } };
+  g._libs.pf.goals.GoalFollow = class {};
+  g._retrace = async trail => { assert.deepEqual(trail.map(p => p.y), [46, 45, 44]); g.bot.entity.position = trail[0]; return true; };
+  const result = await g._escapar({ name: "zombie" });
+  assert.equal(result.ok, true); assert.equal(g.bot.entity.position.y, 46);
+});
+
+test("a deep-mining plan crafts sticks and torches before enabling descent", async () => {
+  const { g, items } = followupGame();
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 }, { name: "coal", count: 2 }, { name: "oak_planks", count: 2 });
+  g.memory.plan = { items: [{ text: "Hierro", actions: ["profundo"] }] };
+  assert.equal(nextAuto(g.bot, [], g.memory), "antorchas");
+  g.current.name = "antorchas";
+  g._craft = async name => {
+    if (name === "stick") { items.find(i => i.name === "oak_planks").count -= 2; items.push({ name: "stick", count: 4 }); }
+    else { assert.equal(name, "torch"); items.find(i => i.name === "stick").count--; items.find(i => i.name === "coal").count--; const torch = items.find(i => i.name === "torch"); if (torch) torch.count += 4; else items.push({ name: "torch", count: 4 }); }
+    return true;
+  };
+  assert.equal((await g._antorchas()).ok, true);
+  assert.equal(items.find(i => i.name === "torch").count, 8);
+  assert.equal(mining.ACTIONS.profundo.can(g.bot), true);
+});
+
+test("cave breadcrumbs preserve the entry and remove loops", () => {
+  const { g } = followupGame();
+  g.bot.blockAt = p => ({ name: "air", skyLight: p.x === 0 ? 15 : 0 });
+  for (const p of [mp(0, 60), mp(1, 59), mp(2, 58), mp(1, 59), mp(3, 58)]) {
+    g.bot.entity.position = p; g._recordCaveTrail(g.bot);
+  }
+  assert.deepEqual(g.bot.nyraCaveTrail.map(p => [p.x, p.y, p.z]), [[0, 60, 0], [1, 59, 0], [3, 58, 0]]);
+});
+
+test("explorar exits an enclosed cave using the entrance, or climbs when no entrance is known", async () => {
+  for (const known of [true, false]) {
+    const { g } = followupGame(); g.current.name = "explorar";
+    g._libs.pf.goals.GoalXZ = class {};
+    g.bot.entity.position = mp(3, 57, 143);
+    g.bot.blockAt = () => ({ name: "air", skyLight: g.bot.entity.position.y >= 67 ? 15 : 0 });
+    g.bot.pathfinder.goto = async () => { throw Error("noPath"); };
+    g.bot.nyraCaveTrail = known ? [mp(0, 67, 140), mp(2, 60, 142), mp(3, 57, 143)] : [];
+    const route = [];
+    g._retrace = async trail => { route.push(...trail); g.bot.entity.position = trail[0]; return true; };
+    g._climbUp = async y => { assert.ok(y >= 68); g.bot.entity.position = mp(4, y, 143); return true; };
+    const result = await g._explorar();
+    assert.equal(result.ok, true); assert.ok(g.bot.entity.position.y >= 67);
+    assert.equal(route.length > 0, known);
+  }
+});
+
+test("cazar ignores distant and pathless prey and tries another nearby animal", async () => {
+  const { g } = followupGame(); g.current.name = "cazar";
+  const mobs = [
+    { id: 1, name: "sheep", position: mp(30, 64, 2), isValid: true },
+    { id: 2, name: "cow", position: mp(8, 64, 2), isValid: true },
+    { id: 3, name: "pig", position: mp(12, 64, 2), isValid: true },
+  ];
+  g.bot.nearestEntity = f => mobs.find(f) || null;
+  g.bot.pathfinder.getPathFromTo = function* (mv, _start, goal) {
+    assert.equal(mv.canDig, false);
+    return { result: { status: goal.x === 8 ? "noPath" : "success" } };
+  };
+  g.bot.pathfinder.setGoal = goal => { if (goal) g.bot.entity.position = mp(goal.x - 1, goal.y, goal.z); };
+  g.bot.attack = mob => { assert.equal(mob.id, 3); mob.isValid = false; };
+  g._equipArmor = async () => {};
+  assert.equal((await g._cazar()).ok, true);
+  assert.equal(mobs[0].isValid, true); assert.equal(mobs[1].isValid, true);
+  mobs[2].isValid = true; mobs[2].position = mp(31, 64, 2);
+  g.bot.nyraEscaped = new Set([2]);
+  assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
+});
+
+test("hunting abandons a chase after six seconds without recent progress, even after an initial approach", async t => {
+  const { g } = followupGame(); g.current.name = "cazar";
+  const mob = { id: 7, name: "cow", height: 1.4, position: mp(14, 64, 2), isValid: true };
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; if (now >= 2000) mob.position = mp(9, 64, 2); queueMicrotask(fn); return {}; });
+  g._equipArmor = async () => {};
+  g.bot.attack = () => assert.fail("out of range");
+  await g._fight(mob);
+  assert.ok(now >= 7800 && now <= 8500, `stopped at ${now}`);
+});
+
+test("dusk sends a poorly equipped bot home early even from beyond the night bed radius", async () => {
+  const { g } = followupGame();
+  g.bot.time.timeOfDay = 11499; g.memory.bed = [206, 64, 2];
+  const memory = { plan: { items: [{ text: "Explorar", actions: ["explorar"] }] } };
+  assert.equal(nextAuto(g.bot, [], memory), "explorar");
+  g.bot.time.timeOfDay = 11500;
+  assert.equal(nextAuto(g.bot, [], memory), "refugio");
+  g.current.name = "refugio";
+  const trips = [];
+  g._goto = async (p, ms) => { trips.push(ms); g.bot.entity.position = p; return true; };
+  assert.equal((await g._refugio()).ok, true);
+  assert.equal(g.bot.entity.position.x, 206); assert.equal(trips.length, 1);
+  assert.ok(trips[0] >= 60000);
+  assert.equal(nextAuto(g.bot, [], memory), "explorar");
+  const equipped = nightBot({ time: 11500 }); equipped.nyraMemory.bed = [205, 64, 0];
+  assert.ok(!available(equipped).includes("refugio"));
+});
+
+test("coal preparation mines only exposed lit coal and never follows a vein into darkness or digs down", async t => {
+  const { g, world, inventory } = miningGame();
+  g.bot.time = { timeOfDay: 6000 }; g.bot.nyraMemory = g.memory;
+  g.memory.plan = { items: [{ text: "Conseguir carbón antes de bajar", actions: ["profundo"] }] };
+  inventory.push({ name: "stone_sword", count: 1 });
+  for (const x of [1, 2]) { world.put(mp(x), "coal_ore", { 2: true }); world.put(mp(x, 17), "air"); }
+  world.blockAt(mp(1, 17)).light = 12; // illuminated cave, with no skylight
+  g._step = async () => assert.fail("light preparation cannot dig a descending staircase");
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  assert.equal((await g._minar()).ok, true);
+  assert.equal(world.blockAt(mp(1)).name, "air");
+  assert.equal(world.blockAt(mp(2)).name, "coal_ore");
+  assert.equal(inventory.find(i => i.name === "coal").count, 1);
+});
+
+test("profundo stops digging and returns up known stairs as soon as two hostiles appear", async () => {
+  const { g, steps } = branchMiningGame(({ g }) => {
+    const p = g.bot.entity.position;
+    g.bot.entities = { 1: { name: "zombie", isValid: true, position: p.offset(1, 0, 0) }, 2: { name: "skeleton", isValid: true, position: p.offset(2, 0, 0) } };
+  });
+  const at = g.bot.blockAt;
+  g.bot.blockAt = p => ({ ...at(p), skyLight: 0 });
+  await g._profundo();
+  assert.equal(steps.length, 1); assert.equal(g.bot.entity.position.y, 20);
+});
+
+test("combat rechecks underground health after a hit and escapes before a second attack", async t => {
+  const { g, items } = followupGame(); g.current.name = "pelear";
+  items.push({ name: "stone_sword", count: 1 });
+  g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+  const zombie = { name: "zombie", isValid: true, height: 1.8, position: mp(2, 64, 2) };
+  let hits = 0, fled = 0;
+  g._equipArmor = async () => {};
+  g.bot.attack = () => { hits++; g.bot.health = 11; };
+  g._escapar = async () => { fled++; };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  await g._fight(zombie);
+  assert.equal(hits, 1); assert.equal(fled, 1);
+});
+
+test("unknown cave exit climbs past a guessed surface height until skylight is reached", async t => {
+  const { g, world } = miningGame(undefined, "explorar");
+  g.bot.entity.position = mp(0, 57);
+  const at = world.blockAt;
+  g.bot.blockAt = p => ({ ...at(p), skyLight: p.y >= 70 ? 15 : 0 });
+  let target;
+  g.bot.lookAt = async p => { target = mp(Math.floor(p.x), Math.round(p.y - 1.6), Math.floor(p.z)); };
+  g.bot.setControlState = (key, on) => { if (key === "forward" && on) g.bot.entity.position = target; };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  assert.equal(await g._exitCave(), true);
+  assert.ok(g.bot.entity.position.y >= 69);
+});
+
+test("dusk and move listeners interrupt exploration early and record the cave entrance", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const bot = Object.assign(new EventEmitter(), nightBot({ names: [], worn: {}, time: 11499 }), {
+    entity: { position: mp(0, 64) }, blockAt: () => ({ skyLight: 15 }),
+    loadPlugin() {}, quit() { this.emit("end"); },
+  });
+  bot.nyraMemory.bed = [205, 64, 0];
+  t.mock.method(mineflayer, "createBot", () => bot);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  const g = new MinecraftGame({ viewerPort: 0, log: { log() {}, warn() {} } });
+  const actions = []; t.mock.method(g, "_run", name => actions.push(name));
+  await g.start(); t.after(() => g.stop());
+  g.memory.bed = [205, 64, 0];
+  g.current = { name: "explorar" };
+  bot.emit("move");
+  bot.entity.position = mp(1, 63); bot.blockAt = () => ({ skyLight: 0 }); bot.emit("move");
+  assert.deepEqual(bot.nyraCaveTrail.map(p => p.y), [64, 63]);
+  bot.time.timeOfDay = 11500; bot.emit("time");
+  assert.deepEqual(actions, ["refugio"]);
+});
+
+test("charcoal is prepared before metal and an explicit charcoal plan can replenish it with torches already stocked", async () => {
+  const { g } = furnaceGame([["raw_iron", 8], ["oak_log", 4], ["oak_planks", 4]], 2);
+  assert.equal((await g._fundir()).ok, true);
+  assert.equal(g.memory.furnaces[0].out, "charcoal", "lighting fuel must not be consumed by iron first");
+  const planned = furnaceGame([["oak_log", 3], ["oak_planks", 2], ["torch", 16]]);
+  planned.g.memory.plan = { items: [{ text: "Carbón vegetal", actions: ["fundir"], until: { item: "charcoal", count: 4 } }] };
+  assert.equal(mining.ACTIONS.fundir.can(planned.g.bot), true);
+  assert.equal((await planned.g._fundir()).ok, true);
+  assert.equal(planned.g.memory.furnaces[0].out, "charcoal");
+});
+
+test("failed cave retracing climbs as a fallback and cancellation leaves air rescue controls alone", async () => {
+  for (const cancel of [false, true]) {
+    const { g } = followupGame(); g.current.name = "explorar";
+    g.bot.blockAt = () => ({ name: "air", skyLight: 0 });
+    g.bot.nyraCaveTrail = [mp(0, 65), mp(1, 64)];
+    let climbed = false;
+    g._retrace = async () => { if (cancel) g.current = { name: "respirar" }; return false; };
+    g._climbUp = async () => { climbed = true; g.bot.blockAt = () => ({ skyLight: 15 }); return true; };
+    assert.equal(await g._exitCave(), !cancel);
+    assert.equal(climbed, !cancel);
+  }
+});
+
+test("an interrupted hunt does not clear the goal of a new air rescue", async t => {
+  const { g, items } = followupGame(); g.current.name = "cazar";
+  items.push({ name: "stone_sword", count: 1 });
+  g._equipArmor = async () => {};
+  const mob = { name: "cow", isValid: true, position: mp(8, 64, 2) };
+  const goal = { rescue: true }; let activeGoal;
+  g.bot.pathfinder.setGoal = next => { activeGoal = next; };
+  t.mock.method(globalThis, "setTimeout", fn => { g.current = { name: "respirar" }; activeGoal = goal; queueMicrotask(fn); return {}; });
+  await g._fight(mob);
+  assert.equal(activeGoal, goal);
 });
