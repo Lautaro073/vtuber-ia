@@ -9,6 +9,282 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("tool rebuilding withdraws stone reserves before crafting, including an unknown chest snapshot", async () => {
+  for (const kind of ["pickaxe", "sword", "axe", "shovel"]) for (const known of [true, false]) {
+    const { g, items, put } = followupGame(); g.current.name = "herramientas";
+    g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+    const tool = `stone_${kind}`;
+    items.push({ name: "cobblestone", count: 16 }, { name: "oak_planks", count: 16 });
+    for (const other of ["pickaxe", "sword", "axe", "shovel"].slice(0, ["pickaxe", "sword", "axe", "shovel"].indexOf(kind)))
+      items.push({ name: `stone_${other}`, count: 1 });
+    const stock = Array.from({ length: 6 }, (_, slot) => ({ name: tool, type: 17, slot, count: 1, maxDurability: 131, durabilityUsed: 0 }));
+    if (known) g.memory.chest = { items: stock.map(i => ({ ...i })) };
+    let closed = false;
+    g.bot.openContainer = async () => ({ inventoryStart: 27, inventoryEnd: 63, containerItems: () => stock,
+      close: async () => { closed = true; } });
+    g.bot.transfer = async options => {
+      assert.equal(options.sourceStart, 0); assert.equal(options.count, 1);
+      stock[0].count--; items.push({ ...stock[0], count: 1, slot: 9 });
+    };
+    g._craft = g._planks = async () => assert.fail("withdraw the reserve before consuming any materials");
+    const result = await g._herramientas();
+    assert.equal(result.ok, true, `${kind}, known=${known}`);
+    assert.ok(items.some(i => i.name === tool)); assert.equal(stock.reduce((n, i) => n + i.count, 0), 5); assert.equal(closed, true);
+    assert.doesNotMatch(result.text, /fabricaste/i);
+  }
+});
+
+test("mining prefers a sound replacement pick while keeping a worn pick usable for escape", () => {
+  const { g, items } = followupGame();
+  const worn = { name: "iron_pickaxe", type: 3, count: 1, maxDurability: 250, durabilityUsed: 213 };
+  const spare = { ...worn, durabilityUsed: 0 };
+  items.push(worn, spare);
+  assert.equal(pickFor(g.bot, { harvestTools: { 3: true } }), spare);
+  assert.equal(pickFor(g.bot, { harvestTools: { 3: true } }, true), spare);
+  items.pop(); assert.equal(pickFor(g.bot, { harvestTools: { 3: true } }), worn);
+});
+
+test("profundo warns and returns below fifteen percent pick durability without losing its ore", async () => {
+  for (const [max, used] of [[250, 213], [1561, 1327], [1000, 851]]) {
+    const { g, inventory, steps } = branchMiningGame(({ inventory }) => { inventory[0].durabilityUsed = used; });
+    inventory[0].maxDurability = max; inventory.push({ name: "raw_iron", count: 17 });
+    const events = []; g._event = text => events.push(text);
+    await g._profundo();
+    assert.equal(steps.length, 1, `${max}: no additional digging below 15%`);
+    assert.equal(g.bot.entity.position.y, 20); assert.equal(inventory.find(i => i.name === "raw_iron").count, 17);
+    assert.ok(events.some(e => /pico/i.test(e) && /durabilidad|romper/i.test(e)), events.join("\n"));
+  }
+});
+
+test("a living bot's milestone regression does not claim death or lost inventory", () => {
+  const { g, items, events } = followupGame();
+  g.memory.goals = [{ action: "dragon", step: "diamante", fails: 0 }];
+  items.push({ name: "iron_sword", count: 1 }, { name: "raw_iron", count: 17 });
+  g._event = text => events.push(text); g._replan = () => {};
+  g._trackGoal("profundo", { ok: true });
+  assert.equal(g.memory.goals[0].step, "piedra");
+  assert.doesNotMatch(events.join("\n"), /perdiste lo que tenías|te moriste/i);
+});
+
+test("a pick breaking during stair clearing is reported as breakage while the ore remains carried", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, items, put, at, events } = followupGame(); g.current.name = "profundo";
+  g.bot.entity.position = mp(65.5, 18, 180.5);
+  const target = mp(64, 18, 180);
+  put(target.offset(0, -1, 0), "stone"); put(target, "stone"); at(target).harvestTools = { 3: true };
+  items.push({ name: "iron_pickaxe", type: 3, slot: 36, count: 1, maxDurability: 250, durabilityUsed: 249 }, { name: "raw_iron", count: 17 });
+  g.bot.dig = async block => { items.shift(); put(block.position, "air"); };
+  g._event = text => events.push(text);
+  assert.equal(await g._clearMineStep(target, Infinity), true);
+  assert.ok(events.some(e => /se rompió.*pico de hierro/i.test(e)), events.join("\n"));
+  assert.equal(items[0].name, "raw_iron"); assert.equal(items[0].count, 17);
+});
+
+function mineRouteGame() {
+  const f = followupGame(), { g, put, items } = f, b = g.bot;
+  g.current.name = "profundo"; b.entity.position = mp(65.5, 18, 180.5);
+  for (let x = 55; x <= 72; x++) for (const y of [17, 21]) put(mp(x, y, 180), "stone");
+  const at = b.blockAt; b.blockAt = p => ({ ...at(p), skyLight: 0, light: 0 });
+  b.nearestEntity = filter => Object.values(b.entities).filter(filter).sort((a, c) => a.position.distanceTo(b.entity.position) - c.position.distanceTo(b.entity.position))[0] || null;
+  items.push({ name: "iron_sword", count: 1 }, { name: "torch", count: 16 });
+  b.setControlState = () => {};
+  g._walkTo = async p => { b.entity.position = p.offset(0.5, 0, 0.5); return true; };
+  return f;
+}
+
+test("tunnel traversal fights at four blocks and resumes its waypoint in either direction", async t => {
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  for (const forward of [false, true]) for (const when of ["before", "walking", "pathfinder"]) {
+    const { g, items, events } = mineRouteGame(), b = g.bot, job = g.current;
+    const mob = { id: 2, name: "zombie", height: 1.8, isValid: true, position: b.entity.position.offset(4, 0, 0) };
+    if (when === "before") b.entities[2] = mob;
+    let attacked = 0, walking = false;
+    b.setControlState = (key, value) => {
+      if (key === "forward") { walking = value; if (value && when === "walking" && !attacked) b.entities[2] = mob; }
+    };
+    b.clearControlStates = () => { walking = false; };
+    b.attack = target => { assert.equal(target, mob); assert.equal(walking, false); attacked++; mob.isValid = false; };
+    b.lookAt = async p => { if (p.distanceTo(mob.position.offset(0, 1.08, 0)) < 0.1) mob.position = b.entity.position.offset(2, 0, 0); };
+    // The actual fight approaches first; the fake server acknowledges its combat goal.
+    b.pathfinder.setGoal = goal => { if (goal && mob.isValid) mob.position = b.entity.position.offset(2, 0, 0); };
+    const walk = g._walkTo;
+    g._walkTo = async p => {
+      if (when === "pathfinder" && !attacked) { b.entities[2] = mob; await new Promise(r => setTimeout(r, 50)); }
+      return walk(p);
+    };
+    const result = await g._retrace([mp(64, 18, 180)], forward);
+    assert.equal(attacked, 1, `${forward}: ${when}`); assert.equal(result, true);
+    assert.equal(g.current, job); assert.equal(job.cancelled, undefined);
+    assert.deepEqual(b.entity.position.floored(), mp(64, 18, 180));
+    assert.ok(events.some(e => /recorrido.*zombie.*pelear/.test(e)), events.join("\n"));
+    assert.ok(items.find(i => i.name === "torch").count < 16, "lights the dark cave crossing");
+  }
+});
+
+test("the return route eats enough to regenerate before its first movement", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, items } = mineRouteGame(), b = g.bot;
+  b.health = 12; b.food = 11; b.registry.foodsByName.bread = {};
+  items.push({ name: "bread", count: 3 });
+  let meals = 0;
+  b.consume = async () => { meals++; b.food = Math.min(20, b.food + 5); };
+  b.setControlState = (key, value) => { if (key === "forward" && value) assert.ok(b.food >= 18, "eat before walking"); };
+  assert.equal(await g._retrace([mp(64, 18, 180)]), true);
+  assert.equal(meals, 2);
+});
+
+test("low-health tunnel defense flees without recursively fighting or resuming descent", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, events } = mineRouteGame(), b = g.bot; b.health = 6;
+  b.entities[2] = { id: 2, name: "skeleton", height: 1.8, isValid: true, position: b.entity.position.offset(3, 0, 0) };
+  let exits = 0;
+  g._exitCave = async emergency => {
+    assert.equal(emergency, true); assert.equal(++exits, 1);
+    assert.equal(await g._retrace([mp(66, 18, 180)]), true, "escape may retrace without nested combat");
+    return true;
+  };
+  g._fight = async () => assert.fail("low health must flee");
+  assert.equal(await g._retrace([mp(64, 18, 180)], true), false);
+  assert.equal(exits, 1); assert.equal(g.current.mineRetreat, true);
+  assert.ok(events.some(e => /recorrido.*skeleton.*escapar/.test(e)));
+});
+
+test("route lighting yields to oxygen rescue during equip and does not consume exit time on bright steps", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const bright of [false, true]) {
+    const { g, items } = mineRouteGame(), b = g.bot;
+    if (bright) { const at = b.blockAt; b.blockAt = p => ({ ...at(p), light: 8 }); }
+    b.equip = async i => { if (i.name === "torch") g.current = { name: "respirar" }; };
+    b.placeBlock = async () => assert.fail("do not place after cancellation or on an already lit step");
+    assert.equal(await g._retrace([mp(64, 18, 180)]), bright);
+    assert.equal(items.find(i => i.name === "torch").count, 16);
+  }
+});
+
+test("a skeleton hit during a pathfinder step defends and resumes the original route job", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const { g, events } = mineRouteGame();
+  const b = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
+  g.bot = null; g._scheduleAuto = () => {};
+  t.mock.method(mineflayer, "createBot", () => b);
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return { unref() {} }; });
+  await g.start(); t.after(() => g.stop());
+  const job = g.current = { name: "retirar" };
+  const mob = { id: 2, name: "skeleton", height: 1.8, isValid: true, position: b.entity.position.offset(10, 0, 0) };
+  let shots = 0, attacked = 0;
+  b.attack = target => { assert.equal(target, mob); attacked++; mob.isValid = false; };
+  b.pathfinder.setGoal = goal => { if (goal && mob.isValid) mob.position = b.entity.position.offset(2, 0, 0); };
+  g._run = async () => assert.fail("a route hit must not replace the original job");
+  g._walkTo = async p => {
+    if (!shots++) { b.entities[2] = mob; b.emit("entityHurt", b.entity); await new Promise(r => setTimeout(r, 50)); }
+    else b.entity.position = p.offset(0.5, 0, 0.5);
+    return true;
+  };
+  assert.equal(await g._retrace([mp(64, 18, 180)]), true);
+  assert.equal(attacked, 1); assert.equal(g.current, job); assert.equal(job.cancelled, undefined);
+  assert.equal(g._lastHitBy, "skeleton");
+  assert.ok(events.some(e => /recorrido.*skeleton.*pelear/.test(e)));
+});
+
+test("the stranded no-pick exception still crafts far from home instead of attempting the reserve", async () => {
+  const { g, items } = followupGame(); g.current.name = "herramientas";
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] };
+  g.memory.chest = { items: [{ name: "stone_pickaxe", count: 6 }] };
+  g.bot.entity.position = mp(50, 18, 0); g.bot.registry.blocksByName.crafting_table = { id: 1 };
+  items.push({ name: "cobblestone", count: 16 }, { name: "stick", count: 2 });
+  g._retirar = async () => assert.fail("a stranded bot must first regain a pick");
+  g._planks = async () => {}; g._table = async () => ({ name: "crafting_table" });
+  g._craft = async name => { assert.equal(name, "stone_pickaxe"); items.push({ name, count: 1 }); return true; };
+  assert.equal((await g._herramientas()).ok, true);
+  assert.ok(items.some(i => i.name === "stone_pickaxe"));
+});
+
+test("durability is checked per pick at the fifteen percent boundary, and a fresh backup permits mining", async () => {
+  for (const [used, spare, wantSteps] of [[850, false, 1], [851, false, 0], [851, true, 1]]) {
+    const { g, inventory, steps } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+    inventory[0].durabilityUsed = used;
+    if (spare) inventory.push({ ...inventory[0], durabilityUsed: 0 });
+    await g._profundo();
+    assert.equal(steps.length, wantSteps, `used=${used}, spare=${spare}`);
+  }
+  const { g, inventory, steps } = branchMiningGame();
+  inventory[0].durabilityUsed = 900;
+  inventory.push({ ...inventory[0] }); // combined 200 uses must not hide two individually worn picks
+  assert.equal((await g._profundo()).ok, false); assert.equal(steps.length, 0);
+  const f = followupGame();
+  f.items.push({ name: "diamond_pickaxe", count: 1, maxDurability: 1561, durabilityUsed: 1327 }, { name: "torch", count: 16 });
+  assert.equal(mining.ACTIONS.profundo.can(f.g.bot), false, "do not immediately descend again with the same worn pick");
+});
+
+test("route defense yields to a new oxygen job without clearing its controls or restoring the old task", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g } = mineRouteGame(), b = g.bot, original = g.current;
+  b.entities[2] = { id: 2, name: "zombie", isValid: true, position: b.entity.position.offset(3, 0, 0) };
+  let rescuing = false;
+  const rescue = { name: "respirar" };
+  b.clearControlStates = () => assert.equal(rescuing, false, "do not stop emergency swimming");
+  g._fight = async () => { original.cancelled = true; g.current = rescue; rescuing = true; };
+  assert.equal(await g._retrace([mp(64, 18, 180)]), false);
+  assert.equal(g.current, rescue); assert.equal(g._mineRoute, undefined);
+});
+
+test("route lighting is spaced along dark stairs and does not block an unlit emergency exit", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const stock of [0, 16]) {
+    const { g, items, events } = mineRouteGame(), b = g.bot;
+    items.find(i => i.name === "torch").count = stock;
+    const route = Array.from({ length: 8 }, (_, i) => mp(64 - i, 18, 180));
+    assert.equal(await g._retrace(route, true), true);
+    const placed = events.filter(e => /recorrido: iluminó/.test(e));
+    assert.equal(placed.length, stock ? 2 : 0);
+    assert.equal(items.find(i => i.name === "torch").count, stock ? 14 : 0);
+  }
+});
+
+test("a torch behind a wall does not suppress lighting an actually dark mine crossing", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, items, put } = mineRouteGame();
+  put(mp(65, 18, 181), "stone"); put(mp(65, 19, 181), "stone");
+  put(mp(65, 18, 182), "torch");
+  assert.equal(await g._retrace([mp(64, 18, 180)]), true);
+  assert.equal(items.find(i => i.name === "torch").count, 15);
+});
+
+test("a hostile arriving while reopening a remembered step is fought before clearing resumes", async t => {
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  const { g, put, at, items } = mineRouteGame(), b = g.bot, target = mp(64, 18, 180);
+  const mob = { id: 2, name: "zombie", height: 1.8, isValid: true, position: b.entity.position.offset(2, 0, 0) };
+  items.push({ name: "iron_pickaxe", type: 3, count: 1 });
+  for (const y of [0, 1]) { put(target.offset(0, y, 0), "stone"); at(target.offset(0, y, 0)).harvestTools = { 3: true }; }
+  let hits = 0, digs = 0;
+  b.attack = () => { hits++; mob.isValid = false; };
+  const dig = b.dig;
+  b.dig = async block => {
+    if (++digs === 1) b.entities[2] = mob;
+    else assert.equal(hits, 1, "fight before exposing the next cell");
+    await dig(block);
+  };
+  assert.equal(await g._retrace([target], true), true);
+  assert.equal(hits, 1); assert.equal(digs, 2);
+});
+
+test("a rejected route path restores movement settings and propagates its error without background rejection", async t => {
+  const timer = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", fn => timer(fn, 0));
+  const { g } = mineRouteGame();
+  g._walkTo = async () => { throw Error("route walk failed"); };
+  await assert.rejects(g._retrace([mp(64, 18, 180)]), /route walk failed/);
+  assert.equal(g.bot.pathfinder.movements.canDig, true);
+  assert.equal(g.bot.pathfinder.movements.allow1by1towers, true);
+  assert.equal(g._mineRoute, undefined);
+});
+
 test("plugin movement replacements are protected before installation and remain idempotent", async t => {
   const { default: mineflayer } = await import("mineflayer");
   const { default: pf } = await import("mineflayer-pathfinder");
