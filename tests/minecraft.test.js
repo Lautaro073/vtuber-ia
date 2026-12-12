@@ -1787,7 +1787,11 @@ test("boat sailing steers, dismounts and recovers the boat without leaking liste
   b.moveVehicle = (left, forward) => events.push(`steer:${left},${forward}`);
   b.dismount = () => { events.push("dismount"); b.vehicle = null; b.entity.position = boat.position.clone(); };
   b.attack = async () => { events.push("recover"); boat.isValid = false; };
-  client.write = () => {};
+  client.write = (name, packet) => {
+    if (name === "player_input" && packet.inputs.shift) {
+      events.push("dismount"); b.vehicle = null; b.entity.position = boat.position.clone();
+    }
+  };
   let now = 10000;
   t.mock.method(Date, "now", () => now);
   const nativeTimeout = globalThis.setTimeout;
@@ -2813,4 +2817,231 @@ test("dry-ground stale-air filtering never suppresses a submerged head at fracti
   g.bot.oxygenLevel = 3; g.bot.entity.isInWater = true;
   assert.equal(mining.ACTIONS.respirar.can(g.bot), true);
   assert.notEqual(mining.airEscapeDecision(g.bot).kind, "safe");
+});
+
+function vehicleGame(t) {
+  const fixture = followupGame(), b = fixture.g.bot, events = new EventEmitter();
+  b.entity.id = 7;
+  b._client = new EventEmitter(); b._client.write = () => {};
+  b.on = events.on.bind(events); b.emit = events.emit.bind(events);
+  b.getControlState = () => false; b.setControlState = () => {};
+  fixture.g._installVehicleGuard(b);
+  t.after(() => events.emit("end"));
+  return { ...fixture, events, b };
+}
+
+test("passengers arriving before boat spawn restore both vehicle references", t => {
+  const { g, b, events } = vehicleGame(t);
+  b._client.emit("set_passengers", { entityId: 42, passengers: [7] });
+  events.emit("spawn");
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 63.5, 2), passengers: [], isValid: true };
+  b.entities[42] = boat; events.emit("entitySpawn", boat);
+  assert.equal(b.vehicle, boat); assert.equal(b.entity.vehicle, boat);
+  assert.equal(g._recoverVehicle(), boat);
+  b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+  assert.equal(b.vehicle, null); assert.equal(b.entity.vehicle, null);
+  assert.equal(g._recoverVehicle(true), null, "a confirmed dismount must not infer the nearby boat again");
+});
+
+test("a stationary pathfinder recovers an unreported boat within one block and sends shift to leave", async t => {
+  const { g, b, events } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 63.5, 2), passengers: [], isValid: true };
+  b.entities[42] = boat;
+  let now = 10000; t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  b.pathfinder.isMoving = () => true;
+  const packets = [];
+  b._client.write = (name, packet) => {
+    packets.push([name, packet]);
+    if (packet.inputs?.shift) b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+  };
+  events.emit("spawn"); events.emit("physicsTick");
+  now += 1600; events.emit("physicsTick");
+  await g._vehicleEscapeTask;
+  assert.ok(packets.some(([name, p]) => name === "player_input" && p.inputs.shift === true));
+  assert.ok(packets.some(([name, p]) => name === "player_input" && Object.keys(p.inputs).length === 0));
+  assert.equal(b.vehicle, null);
+});
+
+test("boat inference rejects distant boats, other passengers and a bot that is moving", t => {
+  const { g, b, events } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(2.1, 64, 2), passengers: [], isValid: true };
+  b.entities[42] = boat;
+  assert.equal(g._recoverVehicle(true), null);
+  boat.position = mp(1, 63.5, 2); boat.passengers = [{ id: 8 }];
+  assert.equal(g._recoverVehicle(true), null);
+  boat.passengers = []; b.pathfinder.isMoving = () => true;
+  events.emit("physicsTick"); b.entity.position = mp(1.5, 64, 2); events.emit("physicsTick");
+  assert.equal(b.vehicle, undefined);
+});
+
+test("rowTo reuses an already mounted boat even during retry cooldown", async t => {
+  const { g, b } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 63.5, 2), passengers: [b.entity], isValid: true };
+  b.entities[42] = boat;
+  b._client.emit("set_passengers", { entityId: 42, passengers: [7] });
+  b.nyraBoatRetryAfter = Date.now() + 90000;
+  g._boat = async () => assert.fail("must reuse the actual mount");
+  let mounted = 0;
+  g._mountBoat = async e => { assert.equal(e, boat); mounted++; g.current = { name: "respirar" }; return false; };
+  assert.equal(await g._rowTo(mp(50, 64, 2)), false);
+  assert.equal(mounted, 1);
+});
+
+test("failed dismount stays mounted and aborts walking; cancellation sends no later input", async t => {
+  const { g, b } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 63.5, 2), passengers: [], isValid: true };
+  b.vehicle = boat;
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  b.pathfinder.goto = async () => assert.fail("must not walk while still mounted");
+  assert.equal(await g._walkTo(mp(5, 64, 2)), false);
+  assert.equal(b.vehicle, boat);
+  let packets = 0;
+  b._client.write = () => { packets++; g.current = { name: "respirar" }; };
+  assert.equal(await g._leaveVehicle(), false);
+  assert.equal(packets, 1);
+});
+
+test("two failed hunts persist a food-search priority ahead of the iron plan, then success resets it", async () => {
+  const { g } = followupGame(); g.current.name = "cazar"; g.bot.food = 0; g.bot.health = 10;
+  g.memory.plan = { items: [{ text: "Hierro", actions: ["profundo", "minar"] }] };
+  const cow = { id: 10, name: "cow", position: mp(10, 64, 2), isValid: true };
+  g.bot.entities = { 10: cow }; g.bot.nearestEntity = f => f(cow) ? cow : null;
+  g._huntPath = () => false;
+  assert.equal((await g._cazar()).ok, false);
+  assert.equal((await g._cazar()).ok, false);
+  assert.equal(g.memory.huntFailures, 2);
+  cow.id = 11;
+  assert.equal(nextAuto(g.bot, ["cazar"], g.memory), "explorar");
+  g._huntPath = () => true; g._fight = async e => { e.isValid = false; };
+  assert.equal((await g._cazar()).ok, true);
+  assert.equal(g.memory.huntFailures, 0);
+});
+
+test("hungry selection allows the second hunt immediately instead of mining or breeding", () => {
+  const { g } = followupGame(); g.bot.food = 0; g.bot.health = 10; g.memory.huntFailures = 1;
+  const cow = { id: 10, name: "cow", position: mp(10, 64, 2), isValid: true };
+  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  assert.equal(nextAuto(g.bot, ["cazar"], g.memory), "cazar");
+});
+
+test("hungry exploration approaches visible animals under 64 blocks without digging or bridging", async () => {
+  const { g } = followupGame(); g.current.name = "explorar";
+  g.bot.food = 0; g.memory.huntFailures = 2;
+  g.bot.entities = {
+    1: { id: 1, name: "pig", position: mp(20, 64, 2), isValid: true },
+    2: { id: 2, name: "cow", position: mp(45, 67, 2), isValid: true },
+    3: { id: 3, name: "sheep", position: mp(65, 64, 2), isValid: true },
+  };
+  g.memory.escaped = { 1: Date.now() };
+  const movements = g.bot.pathfinder.movements;
+  g.bot.pathfinder.goto = async goal => {
+    assert.equal(goal.x, 45); assert.equal(goal.y, 67);
+    assert.equal(g.bot.pathfinder.movements.canDig, false);
+    assert.equal(g.bot.pathfinder.movements.allow1by1towers, false);
+    assert.equal(g.bot.pathfinder.movements.exclusionAreasPlace.at(-1)(), Infinity);
+    g.bot.entity.position = mp(38, 67, 2);
+  };
+  assert.equal((await g._explorar()).ok, true);
+  assert.equal(g.bot.pathfinder.movements, movements);
+  assert.equal(movements.canDig, true);
+});
+
+test("failed directed food routes are remembered and cancelled routes never touch the new job", async () => {
+  const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 0; g.memory.huntFailures = 2;
+  const cow = { id: 2, name: "cow", position: mp(45, 64, 2), isValid: true };
+  g.bot.entities = { 2: cow };
+  g.bot.pathfinder.goto = async () => { throw Error("noPath"); };
+  assert.equal((await g._explorar()).ok, false);
+  assert.ok(g.memory.foodSearchFailed[2] > Date.now() - 1000);
+  g.memory.foodSearchFailed = {};
+  const rescue = { name: "respirar" };
+  g.bot.pathfinder.goto = async () => { g.current = rescue; };
+  assert.equal(await g._explorar(), null);
+  assert.equal(g.current, rescue);
+  assert.deepEqual(g.memory.foodSearchFailed, {});
+});
+
+test("after failed hunts NYRA plants seeds by home, then resumes searching while wheat grows", async () => {
+  const { g, items, put, at } = followupGame(); g.bot.food = 0; g.bot.health = 10;
+  g.memory.huntFailures = 2; g.memory.house = { x: 20, y: 64, z: 0, done: true };
+  items.push({ name: "wooden_hoe", count: 1 }, { name: "wheat_seeds", count: 4 });
+  put(mp(29, 63, 2), "water"); put(mp(28, 63, 2), "dirt");
+  g.bot.registry.blocksByName.water = { id: 9 };
+  g.bot.findBlock = ({ point }) => { assert.equal(point.x, 20); return at(mp(29, 63, 2)); };
+  assert.equal(nextAuto(g.bot, ["cazar"], g.memory), "granja");
+  assert.equal((await g._granja()).ok, true);
+  assert.equal(at(mp(28, 64, 2)).name, "wheat");
+  assert.equal(nextAuto(g.bot, ["cazar", "granja"], g.memory), "explorar");
+});
+
+test("vehicle recovery still runs without physics ticks and its heartbeat ends on disconnect", async t => {
+  let heartbeat, cleared;
+  const timer = { unref() {} };
+  t.mock.method(globalThis, "setInterval", fn => { heartbeat = fn; return timer; });
+  t.mock.method(globalThis, "clearInterval", value => { cleared = value; });
+  const { g, b, events } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 63.5, 2), passengers: [], isValid: true };
+  b.entities[42] = boat; b.pathfinder.isMoving = () => true;
+  let now = 10000; t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const inputs = [];
+  b._client.write = (name, packet) => {
+    inputs.push(packet.inputs);
+    if (packet.inputs?.shift) b._client.emit("set_passengers", { entityId: 42, passengers: [] });
+  };
+  heartbeat(); now += 1600; heartbeat(); await g._vehicleEscapeTask;
+  assert.equal(b.vehicle, null); assert.ok(inputs.some(p => p.shift));
+  events.emit("end"); assert.equal(cleared, timer);
+});
+
+test("mount waits four seconds then recovers a server mount whose passengers were missed", async t => {
+  const { g, b, events } = vehicleGame(t);
+  const boat = { id: 42, name: "oak_boat", position: mp(1, 63.5, 2), passengers: [], isValid: true };
+  b.entities[42] = boat;
+  let now = 10000, mounts = 0, physicsMounts = 0;
+  events.on("mount", () => { physicsMounts++; });
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  b.mount = () => { mounts++; };
+  assert.equal(await g._mountBoat(boat), true);
+  assert.equal(now, 14000); assert.equal(mounts, 1);
+  assert.equal(b.vehicle, boat); assert.equal(b.entity.vehicle, boat);
+  assert.equal(physicsMounts, 1, "notify Mineflayer physics to stop simulating a walking player");
+});
+
+test("directed food travel uses reachable segments within the configured pathfinder radius", async () => {
+  const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 0; g.memory.huntFailures = 2;
+  g.bot.pathfinder.searchRadius = 32;
+  g.bot.entities = { 1: { id: 1, name: "cow", position: mp(60, 64, 2), isValid: true } };
+  g._libs.pf.goals.GoalNear = class { constructor(x, y, z, range) { Object.assign(this, { x, y, z, range }); } };
+  g.bot.pathfinder.goto = async goal => {
+    assert.ok(Math.abs(goal.x - g.bot.entity.position.x) - goal.range <= 20);
+    g.bot.entity.position = mp(21, 64, 2);
+  };
+  assert.equal((await g._explorar()).ok, true, "twenty blocks toward the animals is useful progress");
+  assert.equal(g.memory.huntFailures, 2, "keep searching until within hunting range");
+  assert.equal(g.memory.foodSearchFailed?.[1], undefined, "progress is not a failed route");
+});
+
+test("a failed food route switches to another visible animal and respects the 64-block boundary", async () => {
+  const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 0; g.memory.huntFailures = 2;
+  g.bot.entities = {
+    1: { id: 1, name: "cow", position: mp(40, 64, 2), isValid: true },
+    2: { id: 2, name: "pig", position: mp(50, 64, 2), isValid: true },
+    3: { id: 3, name: "sheep", position: mp(65, 64, 2), isValid: true },
+  };
+  const goals = [];
+  g.bot.pathfinder.goto = async goal => { goals.push(goal.x); throw Error("noPath"); };
+  assert.equal((await g._explorar()).ok, false);
+  assert.equal((await g._explorar()).ok, false);
+  assert.deepEqual(goals, [40, 50]);
+});
+
+test("critical hunger cooks available food before making charcoal for the iron plan", async () => {
+  const { g, windows } = furnaceGame([["raw_iron", 4], ["chicken", 1], ["oak_log", 8], ["oak_planks", 8], ["coal", 1]]);
+  g.bot.food = 0; g.bot.health = 10;
+  assert.equal(nextAuto(g.bot, [], g.memory), "fundir");
+  assert.equal((await g._fundir()).ok, true);
+  assert.equal([...windows.values()][0].slot.input.name, "chicken");
 });
