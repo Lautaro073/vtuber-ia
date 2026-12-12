@@ -353,7 +353,7 @@ test("good gear with low HP still selects refugio at night and descansar by day"
 });
 
 test("night blocks profundo even when requested by the plan or goal", () => {
-  const bot = nightBot();
+  const bot = nightBot({ names: ["iron_sword", "stone_pickaxe", "bread", "coal", "coal"] }); // con carbón para antorchas: profundo no baja a oscuras
   assert.ok(!available(bot).includes("profundo"));
   const plan = { items: [{ text: "Buscar hierro", cat: "principal", actions: ["profundo"], fails: 0 }] };
   assert.notEqual(nextAuto(bot, [], { actions: {}, plan }), "profundo");
@@ -1041,7 +1041,7 @@ test("underground uses raw skylight at the head, unaffected by nighttime or torc
 });
 
 test("underground night permits profundo and minar and never selects refugio, even near a bed", () => {
-  const bot = nightBot({ names: ["stone_pickaxe"], worn: {} });
+  const bot = nightBot({ names: ["stone_pickaxe", "coal", "coal"], worn: {} });
   bot.entity.position = mp(0, 64);
   bot.blockAt = () => ({ skyLight: 0 });
   bot.nyraMemory.bed = [1, 64, 1];
@@ -1574,7 +1574,7 @@ test("farming obtains seeds from grass before planting and leaves the house foot
 test("minar stops offering surplus stone without exposed ores and coal plans choose depth or caves", () => {
   const { g, inventory, world } = miningGame();
   g.bot.nyraMemory = g.memory;
-  inventory.push({ name: "cobblestone", count: 74 });
+  inventory.push({ name: "cobblestone", count: 74 }, { name: "torch", count: 16 });
   world.put(mp(2), "coal_ore", { 2: true }); // buried: not visible
   assert.equal(mining.ACTIONS.minar.can(g.bot), false);
   const memory = { actions: {}, plan: { items: [{ text: "Buscar carbón", cat: "principal", actions: ["minar"] }] } };
@@ -2014,4 +2014,11 @@ test("a failed shelter roof is not reported as a protected night", async t => {
   assert.equal(at(mp(1, 63, 2)).name, "air");
   assert.equal(g._shelteredJob, undefined);
   assert.equal(nextAuto(g.bot, ["refugio"], g.memory), "refugio");
+});
+
+test("profundo needs light: no torches and no coal keeps it off even by day", () => {
+  const dark = nightBot({ names: ["stone_pickaxe"], worn: {}, time: 6000 });
+  assert.ok(!available(dark).includes("profundo"));
+  const lit = nightBot({ names: ["stone_pickaxe", "coal", "coal"], worn: {}, time: 6000 });
+  assert.ok(available(lit).includes("profundo"));
 });
