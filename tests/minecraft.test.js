@@ -1476,7 +1476,7 @@ test("low global oxygen and foreign breath events never interrupt a bot with its
       emitter.emit("breath"); emitter.emit("physicsTick"); await Promise.resolve();
     }
     assert.equal(mining.ACTIONS.respirar.can(b), false);
-    assert.equal(mining.airEscapeDecision(b).kind, "safe");
+    assert.equal(mining.airEscapeDecision(b).kind, ownAir === 300 ? "safe" : "breathe");
     assert.equal(rescues, 0); assert.equal(g.current, oldJob);
     assert.equal(oldJob.cancelled, undefined); assert.deepEqual(controls, []);
   }
@@ -2367,7 +2367,7 @@ function followupGame() {
     dig: async b => { events.push(`dig:${b.name}`); put(b.position, "air"); },
     lookAt: async () => {}, clearControlStates() {},
     pathfinder: { movements: { canDig: true, allow1by1towers: true }, setGoal() {},
-      goto: async goal => { g.bot.entity.position = mp(goal.x, goal.y, goal.z); } },
+      goto: async goal => { g.bot.entity.position = mp(goal.x, goal.y ?? g.bot.entity.position.y, goal.z); } },
   };
   g._libs = { pf: { goals: { GoalBlock: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } },
     GoalNear: class { constructor(x, y, z) { Object.assign(this, { x, y, z }); } },
@@ -2754,10 +2754,12 @@ test("open-water rescue immediately swims up toward the nearest dry shore withou
   const looked = []; b.lookAt = async p => { looked.push(p); };
   let now = 0, ticks = 0; t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "setTimeout", (fn, ms) => {
-    assert.ok(ms <= 200); assert.equal(controls.get("jump"), true);
+    assert.ok(ms <= 400); assert.equal(controls.get("jump"), true);
     assert.equal(controls.get("forward"), true, "swim toward shore, not only a vertical BFS waypoint");
-    assert.notEqual(controls.get("sneak"), true); assert.notEqual(controls.get("sprint"), true);
+    assert.notEqual(controls.get("sneak"), true);
+    if (ms <= 200) assert.notEqual(controls.get("sprint"), true);
     now += ms; ticks++; b.entity.position = b.entity.position.offset(0.1, 0.4, 0);
+    if (b.entity.position.y >= 64) b.entity.metadata[1] = 270;
     queueMicrotask(fn); return {};
   });
   assert.equal((await g._respirar()).ok, true);
@@ -3544,8 +3546,10 @@ test("air guard detects submerged vegetation when isInWater flickers off", async
 test("a repeated safe air rescue at the same position moves to a dry landing", async t => {
   const { g, put } = followupGame(), b = g.bot;
   g.current.name = "respirar"; b.entity.isInWater = false; b.oxygenLevel = 5;
+  put(mp(1, 63, 2), "stone");
   b.setControlState = () => {};
   assert.equal((await g._respirar()).ok, true);
+  put(mp(1, 63, 2), "air");
   b.entity.isInWater = true; b.oxygenLevel = 5;
   put(mp(5, 63, 2), "stone"); put(mp(3, 63, 2), "stone"); put(mp(3, 65, 2), "water");
   const wet = b.blockAt(mp(3, 63, 2)), dry = b.blockAt(mp(5, 63, 2));
@@ -3605,13 +3609,15 @@ test("critical hunger cooks withdrawn chicken before depositing it or hunting ag
 });
 
 test("a repeated safe air rescue without reachable land remains unsuccessful and bounded", async t => {
-  const { g } = followupGame(), b = g.bot;
+  const { g, put } = followupGame(), b = g.bot;
   let now = 1000, searches = 0;
   t.mock.method(Date, "now", () => now);
   t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
   b.entity.isInWater = false; b.oxygenLevel = 5; b.setControlState = () => {};
   g.current.name = "respirar";
+  put(mp(1, 63, 2), "stone");
   assert.equal((await g._respirar()).ok, true);
+  put(mp(1, 63, 2), "air");
   b.entity.isInWater = true;
   b.findBlock = () => { searches++; return null; };
   assert.equal((await g._respirar()).ok, false);
@@ -4471,4 +4477,173 @@ test("wading movements permit shallow steps but forbid a shortcut through adjace
   assert.ok(wetSteps.some(p => p.x === 5 && p.y === 63 && p.z === 2), JSON.stringify(wetSteps));
   assert.equal(wetSteps.some(p => p.x === 4 && p.z === 3), false);
   assert.equal(mv.getNeighbors, neighbors, "restore the existing house guard after wading");
+});
+
+test("swimming pose with dry standing eyes still needs air when feet and body are submerged", () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.position = mp(70, 38.8, 189); b.entity.metadata = { 1: 150 }; b.oxygenLevel = 20;
+  put(mp(70, 38, 189), "water"); put(mp(70, 39, 189), "water");
+  assert.equal(mining.ACTIONS.respirar.can(b), true);
+  assert.notEqual(mining.airEscapeDecision(b).kind, "safe");
+});
+
+test("respirar never reports recovered air at a dry-looking head without oxygen recovery or dry land", async t => {
+  for (const recovered of [false, true]) {
+    const { g } = followupGame(), b = g.bot;
+    g.current.name = "respirar"; b.entity.metadata = { 1: 150 }; b.oxygenLevel = 20;
+    b.setControlState = () => {};
+    let now = 1000, waits = 0;
+    t.mock.method(Date, "now", () => now);
+    t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+      now += ms; waits++;
+      if (recovered && waits === 3) b.entity.metadata[1] = 270;
+      queueMicrotask(fn); return {};
+    });
+    assert.equal((await g._respirar()).ok, recovered);
+    assert.ok(waits >= 3, "dry-looking eyes at 10/20 cannot declare success");
+    assert.equal(!!b.nyraAirSafe, recovered);
+    assert.equal(b.nyraAirRecovery, !recovered);
+    if (!recovered) assert.ok(now >= 21000 && now <= 21100);
+    t.mock.restoreAll();
+  }
+});
+
+test("air guard rearms after a finished rescue while own air keeps falling with dry-looking eyes", async () => {
+  const { g, put } = followupGame(), b = g.bot, emitter = new EventEmitter();
+  b.on = emitter.on.bind(emitter); b.setControlState = () => {};
+  b.entity.position = mp(70, 38.8, 189); b.entity.metadata = { 1: 150 }; b.oxygenLevel = 20;
+  put(mp(70, 38, 189), "water"); put(mp(70, 39, 189), "water");
+  let rescues = 0;
+  g._run = async () => { rescues++; g.current = null; };
+  g._installAirGuard(b); emitter.emit("physicsTick"); await g._airTask;
+  assert.equal(rescues, 1);
+  put(mp(70, 39, 189), "air"); b.entity.metadata[1] = 135;
+  const returning = g.current = { name: "ir_casa" };
+  emitter.emit("physicsTick"); await g._airTask;
+  assert.equal(rescues, 2); assert.equal(returning.cancelled, true);
+  b.entity.metadata[1] = 270; g.current = { name: "ir_casa" };
+  emitter.emit("physicsTick"); await g._airTask;
+  assert.equal(rescues, 2); assert.equal(b.nyraAirRecovery, false);
+});
+
+test("surface travel keeps the original depth floor through segments and the final exact goal", async () => {
+  const { g } = followupGame(), b = g.bot;
+  b.entity.position = mp(96, 66, 191);
+  g.memory.house = { x: 0, y: 66, z: 0 };
+  const allowed = { x: 80, y: 62, z: 191, toBreak: [] };
+  const mv = b.pathfinder.movements;
+  Object.assign(mv, { exclusionAreasBreak: [], exclusionAreasPlace: [], blocksCantBreak: new Set(),
+    getNeighbors: () => [allowed, { x: 77, y: 45, z: 189 }, { x: 74, y: 61, z: 189 },
+      { x: 0, y: 66, z: 1, toBreak: [mp(0, 67, 1)] }] });
+  mining.protectHouseMovements(mv, b, g.memory);
+  const houseGuard = mv.getNeighbors, goals = [];
+  b.pathfinder.goto = async goal => {
+    goals.push(goal);
+    assert.deepEqual(mv.getNeighbors({}), [allowed], "reject caves and retain the house veto");
+    b.entity.position = mp(goal.x, goal.y ?? 68, goal.z);
+  };
+  assert.equal(await g._goto(mp(51, 66, 191), 1000), true);
+  assert.ok(goals.length >= 3); assert.equal(goals.at(-1).y, 66);
+  assert.equal(mv.getNeighbors, houseGuard);
+});
+
+test("intentional underground goals and trips starting in caves keep their vertical routes", async () => {
+  for (const fromCave of [false, true]) {
+    const { g, put } = followupGame(), b = g.bot;
+    if (fromCave) {
+      put(mp(1, 65, 2), "air"); b.blockAt(mp(1, 65, 2)).skyLight = 0;
+      put(mp(1, 68, 2), "stone");
+    }
+    const nodes = [{ x: 2, y: 43, z: 2 }], mv = b.pathfinder.movements;
+    mv.getNeighbors = () => nodes;
+    b.pathfinder.goto = async () => { assert.deepEqual(mv.getNeighbors({}), nodes); };
+    assert.equal(await g._walkTo(mp(3, fromCave ? 64 : 35, 2), 1000), true);
+  }
+});
+
+test("low-air travel rejects wet neighbor nodes and never starts a route while submerged", async () => {
+  for (const oxygen of [14, 18]) {
+    const { g, put } = followupGame(), b = g.bot, mv = b.pathfinder.movements;
+    b.entity.metadata = { 1: oxygen * 15 }; b.oxygenLevel = 20;
+    const dry = { x: 2, y: 64, z: 2 }, wet = { x: 3, y: 64, z: 2 };
+    put(mp(3, 64, 2), "water"); mv.getNeighbors = () => [dry, wet];
+    const original = mv.getNeighbors;
+    b.pathfinder.goto = async () => { assert.deepEqual(mv.getNeighbors({}), oxygen < 18 ? [dry] : [dry, wet]); };
+    assert.equal(await g._walkTo(mp(4, 64, 2), 1000), true);
+    assert.equal(mv.getNeighbors, original);
+  }
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.metadata = { 1: 210 }; put(mp(1, 65, 2), "water");
+  b.pathfinder.goto = async () => assert.fail("recover air before travel, including the short final leg");
+  assert.equal(await g._goto(mp(5, 64, 2), 1000), false);
+  assert.equal(b.nyraAirRecovery, true);
+});
+
+test("failed surface routes fall back to short dry steps without descending into cave landings", async () => {
+  const { g, put, events } = followupGame(), b = g.bot;
+  for (let x = -8; x <= 50; x++) for (let z = -8; z <= 12; z++) put(mp(x, 65, z), "stone");
+  b.entity.position = mp(1, 66, 2);
+  const goals = [];
+  b.pathfinder.goto = async goal => {
+    if (goal.y == null) throw new Error("no surface path to distant goal");
+    assert.ok(goal.y >= 62); assert.ok(b.entity.position.distanceTo(goal) <= 9);
+    goals.push(goal); b.entity.position = mp(goal.x, goal.y, goal.z);
+  };
+  assert.equal(await g._goto(mp(46, 66, 2), 1000), true);
+  assert.ok(goals.length > 4);
+  assert.ok(events.some(s => /superficie/.test(s)));
+});
+
+test("surface route failure stays bounded without loaded dry land and restores movements on cancellation", async () => {
+  const { g } = followupGame(), b = g.bot, mv = b.pathfinder.movements;
+  const original = mv.getNeighbors = () => [{ x: 2, y: 40, z: 2 }];
+  let attempts = 0;
+  b.pathfinder.goto = async () => { attempts++; throw new Error("no path"); };
+  assert.equal(await g._goto(mp(46, 64, 2), 1000), false);
+  assert.ok(attempts <= 3); assert.equal(mv.getNeighbors, original);
+  const rescue = { name: "respirar" }; let cleared = 0;
+  b.pathfinder.setGoal = () => { cleared++; };
+  b.pathfinder.goto = async () => { g.current = rescue; };
+  assert.equal(await g._walkTo(mp(3, 64, 2), 1000), false);
+  assert.equal(g.current, rescue); assert.equal(cleared, 0); assert.equal(mv.getNeighbors, original);
+});
+
+test("surface fallback does not start the last leg after travel yields to a new rescue", async () => {
+  const { g } = followupGame();
+  const rescue = { name: "respirar" };
+  g._travel = async () => { g.current = rescue; return true; };
+  g.bot.pathfinder.goto = async () => assert.fail("the old trip must leave the new action alone");
+  assert.equal(await g._goto(mp(10, 64, 2), 1000), false);
+  assert.equal(g.current, rescue);
+});
+
+test("returning through the house door preserves the surface floor from before the approach", async () => {
+  const { g, put } = followupGame(), b = g.bot;
+  g.memory.house = { x: 0, y: 66, z: 0 };
+  b.entity.position = mp(-25, 66, 2); put(mp(0, 66, 2), "oak_door", { open: false });
+  const nodes = [{ x: -2, y: 62, z: 2 }, { x: -2, y: 60, z: 2 }];
+  b.pathfinder.movements.getNeighbors = () => nodes;
+  g._travel = async (pos, minY) => {
+    assert.equal(minY, 62);
+    b.entity.position = mp(-5, 62, 2); return true;
+  };
+  b.pathfinder.goto = async goal => {
+    assert.deepEqual(b.pathfinder.movements.getNeighbors({}), [nodes[0]]);
+    b.entity.position = mp(goal.x, goal.y, goal.z);
+  };
+  assert.equal(await g._crossHouse(true, 62), true);
+});
+
+test("surface steps bypass roofed cave landings and keep to loaded open dry ground", async () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.position = mp(1, 66, 2);
+  put(mp(7, 65, 2), "stone");
+  put(mp(7, 67, 2), "air"); b.blockAt(mp(7, 67, 2)).skyLight = 0;
+  put(mp(7, 70, 2), "stone"); // tempting dry landing inside a cave
+  put(mp(5, 65, 6), "stone"); // open diagonal detour
+  b.pathfinder.goto = async goal => {
+    assert.deepEqual([goal.x, goal.y, goal.z], [5, 66, 6]);
+    b.entity.position = mp(goal.x, goal.y, goal.z);
+  };
+  assert.equal(await g._surfaceStep(mp(40, 66, 2), 62), true);
 });
