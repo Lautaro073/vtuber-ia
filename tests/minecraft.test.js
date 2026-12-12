@@ -7,6 +7,237 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+function completeShelterHouse({ g, put }) {
+  const h = g.memory.house;
+  for (const [x, y, z] of [...housePlan().walls, ...housePlan().roof,
+    ...Array.from({ length: 25 }, (_, i) => [i % 5, -1, Math.floor(i / 5)])])
+    put(mp(h.x + x, h.y + y, h.z + z), "dirt");
+  for (const y of [0, 1]) put(mp(h.x, h.y + y, h.z + 2), "oak_door", { open: false });
+}
+
+test("a sheltered bot reacts to a zombie hit instead of only eating and roofing", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const { g, items } = followupGame();
+  const bot = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
+  g.bot = null;
+  t.mock.method(mineflayer, "createBot", () => bot);
+  await g.start(); t.after(() => g.stop());
+  const mob = { name: "zombie", isValid: true, position: mp(3, 64, 2) };
+  bot.nearestEntity = filter => filter(mob) ? mob : null;
+  items.push({ name: "stone_sword", count: 1 });
+  g._roof = async () => assert.fail("a roof cannot stop an intruder");
+  const actions = []; g._run = (name, target) => { actions.push([name, target]); g.current = { name }; };
+  for (const event of ["entityHurt", "time", "health"]) for (const [health, expected] of [[10, "pelear"], [6, "escapar"]]) {
+    bot.health = health; g.current = { name: "refugio" }; g._shelteredJob = g.current;
+    actions.length = 0; bot.emit(event, bot.entity);
+    assert.deepEqual(actions.at(-1), [expected, mob]);
+  }
+  g.current = { name: "respirar" }; actions.length = 0;
+  for (const event of ["entityHurt", "time", "health"]) bot.emit(event, bot.entity);
+  assert.deepEqual(actions, [], "combat must not replace oxygen recovery");
+});
+
+test("sleeping at home or in a bed defends against a hostile at exactly four blocks", async t => {
+  t.mock.method(globalThis, "setTimeout", () => { throw Error("must defend before waiting"); });
+  for (const method of ["_dormirEnCasa", "_dormirEnCama"]) for (const [health, expected] of [[10, "pelear"], [6, "escapar"]]) {
+    const fixture = followupGame(), { g, put, items } = fixture;
+    g.current.name = "refugio"; g.bot.time.timeOfDay = 14000; g.bot.health = health;
+    g.memory.house = { x: 0, y: 64, z: 0, done: true }; completeShelterHouse(fixture);
+    g.memory.bed = [2, 64, 1]; put(mp(2, 64, 1), "red_bed");
+    const mob = { name: "zombie", isValid: true, position: mp(5, 64, 2) };
+    g.bot.nearestEntity = f => f(mob) ? mob : null;
+    items.push({ name: "stone_sword", count: 1 });
+    g._goto = async () => true; g.bot.findBlock = () => g.bot.blockAt(mp(2, 64, 1));
+    g.bot.sleep = async () => assert.fail("must defend before trying to sleep");
+    const actions = []; g._run = (name, target) => { actions.push([name, target]); g.current = { name }; };
+    assert.equal(await g[method](), null);
+    assert.deepEqual(actions, [[expected, mob]]);
+  }
+});
+
+test("a zombie arriving during the night interrupts the wait without reporting dawn", async t => {
+  let arrive;
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    assert.ok(ms <= 1000, "defense must check before the next fatal hit");
+    arrive(); queueMicrotask(fn); return {};
+  });
+  for (const method of ["_dormirEnCasa", "_dormirEnCama"]) {
+    const fixture = followupGame(), { g, put, items } = fixture;
+    g.current.name = "refugio"; g.bot.time.timeOfDay = 14000; g.bot.health = 10;
+    g.memory.house = { x: 0, y: 64, z: 0, done: true }; completeShelterHouse(fixture);
+    g.memory.bed = [2, 64, 1]; put(mp(2, 64, 1), "red_bed"); items.push({ name: "stone_sword", count: 1 });
+    let mob = null, waits = 0;
+    g.bot.nearestEntity = f => mob && f(mob) ? mob : null;
+    g._goto = async () => true; g.bot.findBlock = () => g.bot.blockAt(mp(2, 64, 1));
+    g.bot.sleep = async () => {}; // no salto de noche: hay otros jugadores en el servidor
+    arrive = () => {
+      if (++waits > 2) assert.fail("night wait ignored the intruder");
+      mob = { name: "zombie", isValid: true, position: mp(3, 64, 2) };
+    };
+    const actions = []; g._run = name => { actions.push(name); g.current = { name }; };
+    assert.equal(await g[method](), null); assert.deepEqual(actions, ["pelear"]);
+  }
+});
+
+test("lost house blocks are remembered and repaired before sleeping, including old unlogged holes", async () => {
+  for (const recorded of [true, false]) {
+    const fixture = followupGame(), { g, put, at, items } = fixture;
+    g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+    g.memory.house = { x: 0, y: 64, z: 0, done: true, material: "dirt", repairFailAt: Date.now() };
+    completeShelterHouse(fixture); items.push({ name: "dirt", count: 12 });
+    const holes = [mp(0, 65, 1), mp(0, 64, 1), mp(2, 67, 2), mp(2, 63, 2)];
+    for (const p of holes) {
+      const old = at(p); put(p, "air"); if (recorded) g._houseBlockUpdate(old, at(p));
+    }
+    if (recorded) assert.equal(g.memory.house.lostBlocks.length, 4);
+    g._goto = async () => true;
+    const bed = mp(2, 64, 1); put(bed, "red_bed"); g.bot.findBlock = () => at(bed);
+    g.bot.sleep = async () => {
+      for (const p of holes) assert.equal(at(p).boundingBox, "block", `hole at ${p}`);
+      assert.match(at(bed).name, /_bed$/); assert.equal(at(mp(0, 64, 2)).name, "oak_door");
+      g.bot.time.timeOfDay = 1000;
+    };
+    assert.equal((await g._dormirEnCasa())?.ok, true);
+    assert.deepEqual(g.memory.house.lostBlocks || [], []);
+  }
+});
+
+test("a house with an unrepairable or unloaded shell cannot be treated as safe", async t => {
+  t.mock.method(globalThis, "setTimeout", () => { throw Error("must reject the unsafe house before waiting"); });
+  for (const reason of ["no materials", "unloaded", "rejected placement"]) {
+    const fixture = followupGame(), { g, put, at, items } = fixture;
+    g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+    g.memory.house = { x: 0, y: 64, z: 0, done: true, material: "dirt" }; completeShelterHouse(fixture);
+    const hole = mp(4, 64, 2); put(hole, "air");
+    if (reason !== "no materials") items.push({ name: "dirt", count: 8 });
+    if (reason === "unloaded") g.bot.blockAt = p => p.floored().equals(hole) ? null : at(p);
+    if (reason === "rejected placement") g._placeAt = async () => false;
+    g._goto = async () => true; g.bot.sleep = async () => assert.fail("unsafe house");
+    assert.equal(await g._dormirEnCasa(), null, reason); assert.notEqual(g._shelteredJob, g.current);
+  }
+});
+
+test("remembered beds inside the house also repair the shell before sleeping", async () => {
+  const fixture = followupGame(), { g, put, at, items } = fixture;
+  g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g.memory.house = { x: 0, y: 64, z: 0, done: true, material: "dirt" }; completeShelterHouse(fixture);
+  g.memory.bed = [2, 64, 1]; put(mp(2, 64, 1), "red_bed");
+  const hole = mp(0, 64, 1); put(hole, "air"); items.push({ name: "dirt", count: 3 });
+  g.bot.sleep = async () => { assert.equal(at(hole).name, "dirt"); g.bot.time.timeOfDay = 1000; };
+  assert.equal((await g._dormirEnCama())?.ok, true);
+});
+
+test("retrace centers on a descending stair and waits for falling before continuing", async t => {
+  const { g } = followupGame(); g.current.name = "profundo"; g.bot.entity.position = mp(50.5, 68, 177.5);
+  let forward = false, stoppedAboveStep = false;
+  g.bot.setControlState = (key, value) => { if (key === "forward") forward = value; };
+  g.bot.clearControlStates = () => { forward = false; };
+  g._walkTo = async () => assert.fail("the clear stair needs no pathfinder");
+  t.mock.method(globalThis, "setTimeout", fn => {
+    if (forward) g.bot.entity.position = g.bot.entity.position.offset(-0.2, 0, 0);
+    else { stoppedAboveStep = true; g.bot.entity.position = mp(49.5, 67, 177.5); }
+    queueMicrotask(fn); return {};
+  });
+  assert.equal(await g._retrace([mp(49, 67, 177)], true), true);
+  assert.equal(stoppedAboveStep, true); assert.equal(forward, false);
+});
+
+test("a stuck remembered step retries walking without digging and reports the failed waypoint", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const reachable of [true, false]) {
+    const { g, events } = followupGame(); g.current.name = "profundo";
+    g.bot.setControlState = () => {};
+    const target = mp(0, 63, 2), mv = g.bot.pathfinder.movements;
+    g._walkTo = async p => {
+      assert.equal(mv.canDig, false); assert.equal(mv.allow1by1towers, false);
+      if (reachable) g.bot.entity.position = p; return reachable;
+    };
+    assert.equal(await g._retrace([target], true), reachable);
+    assert.equal(mv.canDig, true); assert.equal(mv.allow1by1towers, true);
+    if (!reachable) assert.ok(events.some(e => e.includes("recorrido") && e.includes("63")));
+  }
+});
+
+test("profundo joins its existing stairs after interruption without first returning to the top", async () => {
+  for (const start of [mp(0, 20), mp(0, 18)]) {
+    const { g } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+    g.bot.entity.position = start;
+    const walked = [], goto = g._goto;
+    g._goto = async p => { walked.push(p.y); return goto(p); };
+    const retrace = g._retrace;
+    g._retrace = async (trail, forward) => { if (forward) walked.push(...trail.map(p => p.y)); return retrace(trail, forward); };
+    await g._profundo();
+    assert.ok(walked.length > 0); assert.ok(walked.every(y => y <= start.y), JSON.stringify(walked));
+    assert.equal(g.memory.mine.top[1], 20); assert.equal(g.bot.entity.position.y, 20, "returns normally when work finishes");
+  }
+});
+
+test("a failed stair walk backs off without forgetting the mine, while a safety interruption does not penalize it", async t => {
+  for (const safetyStop of [false, true]) {
+    const { g } = branchMiningGame();
+    const mine = g.memory.mine;
+    g.bot.nyraMemory = g.memory;
+    g.bot.entity.position = mp(0, 20);
+    const retrace = g._retrace;
+    g._retrace = async (trail, forward) => {
+      if (forward) { if (safetyStop) g.bot.food = 6; return false; }
+      return retrace(trail, forward);
+    };
+    await g._profundo();
+    assert.equal(g.memory.mine, mine, "transient movement failure must preserve the stairs");
+    if (safetyStop) assert.equal(mine.retryAfter, undefined);
+    else {
+      assert.ok(mine.retryAfter > Date.now());
+      assert.equal(mining.ACTIONS.profundo.can(g.bot), false);
+      g._goto = async () => assert.fail("no walking during the retry delay");
+      assert.equal((await g._profundo()).ok, false);
+      const after = mine.retryAfter + 1;
+      t.mock.method(Date, "now", () => after);
+      assert.equal(mining.ACTIONS.profundo.can(g.bot), true);
+    }
+  }
+});
+
+test("combat wakes a sleeping bot before acting and yields if waking is interrupted", async () => {
+  for (const interrupted of [false, true]) {
+    const { g, items } = followupGame(), order = [];
+    items.push({ name: "stone_sword", count: 1 }); g.bot.isSleeping = true;
+    g.bot.wake = async () => {
+      order.push("wake"); g.bot.isSleeping = false;
+      if (interrupted) { g._cancel(); g.current = { name: "respirar" }; }
+    };
+    g._pelear = async () => { assert.equal(g.bot.isSleeping, false); order.push("fight"); return { ok: true }; };
+    g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+    await g._run("pelear", { name: "zombie", position: mp(2, 64, 2) });
+    assert.deepEqual(order, interrupted ? ["wake"] : ["wake", "fight"]);
+    if (interrupted) assert.equal(g.current.name, "respirar");
+  }
+});
+
+test("an old night wait cannot wake or report success for a replacement refuge job", async t => {
+  const { g, put } = followupGame(); g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g.memory.bed = [2, 64, 1]; put(mp(2, 64, 1), "red_bed");
+  t.mock.method(globalThis, "setTimeout", () => { throw Error("old night wait must have stopped"); });
+  g.bot.sleep = async () => { g.bot.isSleeping = true; g.current = { name: "refugio" }; };
+  g.bot.wake = async () => assert.fail("cannot wake the replacement job");
+  assert.equal(await g._dormirEnCama(), null);
+  assert.equal(g.bot.isSleeping, true);
+});
+
+test("distant roof repairs approach a clear interior cell instead of walking into furniture", async () => {
+  const fixture = followupGame(), { g, put, at, items } = fixture;
+  g.current.name = "refugio";
+  g.memory.house = { x: 0, y: 64, z: 0, done: true, material: "dirt" }; completeShelterHouse(fixture);
+  for (const x of [1, 2, 3]) put(mp(x, 64, 3), ["crafting_table", "furnace", "chest"][x - 1]);
+  const hole = mp(4, 67, 4); put(hole, "air"); items.push({ name: "dirt", count: 3 });
+  g._walkTo = async p => {
+    if (at(p).boundingBox === "block") return false;
+    g.bot.entity.position = p; return true;
+  };
+  assert.equal(await g._secureHouse(), true);
+  assert.equal(at(hole).name, "dirt"); assert.equal(at(mp(3, 64, 3)).name, "chest");
+});
+
 test("home roof and entrance are not caves, but a mine below home still is", () => {
   const { g } = followupGame();
   g.memory.house = { x: 0, y: 64, z: 0 };
@@ -2134,7 +2365,7 @@ test("cancelled retracing cannot overwrite the air rescue controls", async () =>
   g.bot.setControlState = (name, value) => events.push(`${name}:${value}`);
   g.bot.clearControlStates = () => events.push("clear");
   g.bot.lookAt = async () => { g.current = { name: "respirar" }; events.push("rescue-started"); };
-  assert.equal(await g._retrace([mp(1, 64, 2)]), false);
+  assert.equal(await g._retrace([mp(0, 64, 2)]), false);
   assert.deepEqual(events, ["rescue-started"]);
 });
 
@@ -2190,6 +2421,7 @@ test("night refuge walks 51 blocks to the house, uses the door and closes it", a
   const { g, put, at } = followupGame();
   g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
   g.memory.house = { x: 53, y: 68, z: 176, done: true };
+  completeShelterHouse({ g, put });
   g.bot.entity.position = mp(2, 68, 176);
   const door = mp(53, 68, 178), bed = mp(55, 68, 177);
   put(door, "oak_door", { open: false }); put(bed, "red_bed");
