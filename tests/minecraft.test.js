@@ -9,6 +9,83 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("shelter dawn followup: healthy NYRA leaves at sunrise despite distant hidden hostiles and a stale isDay", async t => {
+  for (const time of [0, 600, 1000, 6000, 12500]) {
+    const { g, zombie } = coveredFollowupGame(), b = g.bot;
+    b.health = 20; b.time = { timeOfDay: time, isDay: false };
+    zombie.position = b.entity.position.offset(12, -3, 0);
+    t.mock.method(globalThis, "setTimeout", () => { throw Error("must leave during this day rather than wait another night"); });
+    assert.equal(await g._waitShelterNight(g.current), true, `time ${time}`);
+    t.mock.restoreAll();
+  }
+});
+
+test("shelter dawn followup: waits through night and a hidden hostile within eight blocks, then leaves", async t => {
+  const { g, zombie } = coveredFollowupGame(), b = g.bot;
+  b.health = 20; b.time = { timeOfDay: 23999, isDay: true };
+  zombie.position = b.entity.position.offset(7, 0, 0);
+  let waits = 0;
+  t.mock.method(globalThis, "setTimeout", fn => {
+    if (++waits === 1) b.time.timeOfDay = 0;
+    else if (waits === 2) zombie.position = b.entity.position.offset(8, 0, 0);
+    else throw Error("a hostile eight blocks away must not prolong the refuge");
+    queueMicrotask(fn); return {};
+  });
+  assert.equal(await g._waitShelterNight(g.current), true); assert.equal(waits, 2);
+});
+
+test("shelter dawn followup: an extended refuge climbs out on the first safe dawn", async t => {
+  const { g, zombie, events } = coveredFollowupGame(), b = g.bot;
+  b.health = 20; b.food = 17; b.time.timeOfDay = 14000;
+  const entrance = b.entity.position.floored().offset(0, 3, 0);
+  g.memory.shelterPit = { entrance: [entrance.x, entrance.y, entrance.z] };
+  b.waitForChunksToLoad = async () => {};
+  zombie.position = b.entity.position.offset(12, -3, 0);
+  const timers = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { const timer = { fn, ms, unref() {} }; timers.push(timer); return timer; });
+  t.mock.method(globalThis, "clearTimeout", () => {});
+  g._eat = g._equipArmor = g._scheduleAuto = g._checkFootProgress = async () => true;
+  g._climbOut = async top => { assert.equal(b.time.timeOfDay, 0); assert.ok(top.equals(entrance)); events.push("climbed"); };
+  const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
+  const run = g._run("refugio"); await flush();
+  timers.find(timer => timer.ms === 660000).fn(); await flush();
+  assert.ok(timers.some(timer => timer.ms === 30000)); assert.equal(g.current.name, "refugio");
+  try {
+    b.time.timeOfDay = 0;
+    timers.find(timer => timer.ms === 500).fn(); await flush();
+    assert.ok(events.includes("climbed"));
+    await run;
+    assert.equal(g.memory.actions.refugio.ok, 1); assert.equal(g.memory.shelterPit, undefined);
+  } finally {
+    if (g.current) { g.current.cancelled = true; timers.filter(timer => timer.ms === 500).at(-1).fn(); }
+    await run;
+  }
+});
+
+test("door approach followup: an inaccessible inner landing tries the outer landing before abandoning repair", async () => {
+  const { g, put, at, items, events } = followupGame(), b = g.bot;
+  const { default: pf } = await import("mineflayer-pathfinder"); g._libs.pf = pf;
+  g.memory.house = { x: 8, y: 68, z: -177 };
+  const door = mp(8, 68, -175); b.entity.position = mp(20.4, 70, -178.5);
+  for (const y of [-1, 0, 1, 2]) put(door.offset(0, y, 0), y === -1 ? "oak_planks" : "dirt");
+  put(mp(9, 67, -175), "cobblestone"); put(mp(7, 67, -175), "dirt"); put(mp(7, 68, -175), "dirt");
+  items.push({ name: "oak_door", count: 1 });
+  const approaches = [];
+  b.pathfinder.goto = async goal => {
+    assert.ok(goal instanceof pf.goals.GoalNear); assert.equal(goal.rangeSq, 1);
+    assert.equal(b.pathfinder.movements.canDig, false); assert.equal(b.pathfinder.movements.allow1by1towers, false);
+    assert.equal(at(door).name, "dirt", "walk before opening the doorway");
+    approaches.push([goal.x, goal.y, goal.z]);
+    if (goal.x === 9) throw Error("NoPath: the east wall separates NYRA from the inner landing");
+    b.entity.position = mp(7.5, 69, -174.5);
+  };
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.deepEqual(approaches, [[9, 68, -175], [7, 68, -175]]);
+  assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 2, 0)).name, "dirt");
+  assert.equal(events.filter(s => s === "dig:dirt").length, 2); assert.equal(at(mp(7, 68, -175)).name, "dirt");
+  assert.equal(b.pathfinder.movements.canDig, true); assert.equal(g._doorRepair, undefined);
+});
+
 test("door repair followup: both diagnostics reach the real repair, even after a distant failed approach", async () => {
   for (const distant of [false, true]) {
     const { g, put, at, items, events } = followupGame(), b = g.bot;
@@ -794,10 +871,10 @@ test("followup survival: direct gathering becomes safe food acquisition despite 
   await g._run("madera"); assert.deepEqual(actions, ["granja"]);
 });
 
-test("followup survival: shelter only releases after full daylight and every nearby hostile leaves", async t => {
+test("followup survival: shelter only releases during daylight after hostiles within eight blocks leave", async t => {
   const { g, zombie } = coveredFollowupGame(), b = g.bot, job = g.current;
   b.health = 20; b.time.timeOfDay = 1000;
-  zombie.position = mp(12, 67, 2); zombie.name = "creeper";
+  zombie.position = mp(7, 67, 2); zombie.name = "creeper";
   let waits = 0;
   t.mock.method(globalThis, "setTimeout", fn => {
     if (++waits === 1) b.time.timeOfDay = 2000;
