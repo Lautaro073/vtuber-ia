@@ -9,6 +9,231 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("door recovery: pathfinder errors retain their message and movement diagnostics", async () => {
+  const { g, events } = followupGame();
+  g.bot.pathfinder.movements.nyraHouseProtected = true;
+  g.bot.pathfinder.goto = async () => { throw Object.assign(Error("No path to the goal!"), { name: "NoPath" }); };
+  assert.equal(await g._travelPath(new g._libs.pf.goals.GoalNear(9, 68, -175), 1000, 67), false);
+  assert.ok(events.some(s => s.includes("NoPath: No path to the goal!") && s.includes("canDig=true")
+    && s.includes("minY=67") && s.includes("nyraHouseProtected=true")));
+});
+
+test("door recovery: the installed goto's empty noPath is not mistaken for arrival", async () => {
+  const { g, events } = followupGame(), b = g.bot, emitter = new EventEmitter();
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const goto = createRequire(import.meta.url)("mineflayer-pathfinder/lib/goto.js");
+  b.on = emitter.on.bind(emitter); b.removeListener = emitter.removeListener.bind(emitter);
+  b.pathfinder.setGoal = goal => { if (goal) emitter.emit("path_update", { status: "noPath", path: [] }); };
+  b.pathfinder.goto = goal => goto(b, goal);
+  assert.equal(await g._travelPath(new pf.goals.GoalNear(9, 68, -175, 1), 1000, null), false);
+  assert.ok(events.some(s => s.includes("noPath") && s.includes("vacía")));
+  assert.equal(emitter.eventNames().length, 0, "temporary diagnostics and goto listeners are released");
+});
+
+function doorRecoveryGame() {
+  const fixture = followupGame(), { g, put, items } = fixture;
+  g.memory.house = { x: 8, y: 68, z: -177, material: "dirt" };
+  const door = mp(8, 68, -175);
+  for (let x = 7; x <= 13; x++) for (let z = -178; z <= -172; z++) put(mp(x, 67, z), "dirt");
+  g.bot.entity.position = mp(7.5, 68, -174.5);
+  items.push({ name: "oak_door", count: 3 });
+  return { ...fixture, door };
+}
+
+test("door recovery: exits below the house before approaching with walking-only movements", async () => {
+  const { g, at, door, events } = doorRecoveryGame(), b = g.bot;
+  b.entity.position = mp(11.5, 61, -171.5);
+  b.pathfinder.movements.canDig = false; b.pathfinder.movements.allow1by1towers = false;
+  let climbed = false;
+  g._exitCave = async () => {
+    assert.equal(b.pathfinder.movements.canDig, true);
+    assert.equal(b.pathfinder.movements.allow1by1towers, true);
+    climbed = true; b.entity.position = mp(15, 68, -175); return true;
+  };
+  b.pathfinder.goto = async goal => {
+    assert.equal(climbed, true); assert.equal(b.pathfinder.movements.canDig, false);
+    b.entity.position = mp(goal.x, goal.y, goal.z);
+  };
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.equal(at(door).name, "oak_door"); assert.equal(climbed, true);
+  assert.ok(events.some(s => s.includes("superficie")));
+  assert.equal(b.pathfinder.movements.canDig, false); assert.equal(b.pathfinder.movements.allow1by1towers, false);
+});
+
+test("door recovery: failed ascent cannot route toward the door from the bottom or steal a rescue", async () => {
+  for (const cancelled of [false, true]) {
+    const { g, events } = doorRecoveryGame(), b = g.bot, rescue = { name: "respirar" };
+    b.entity.position = mp(11.5, 61, -171.5);
+    g._exitCave = async () => { if (cancelled) g.current = rescue; return false; };
+    g._climbUp = async () => false;
+    b.pathfinder.goto = async () => assert.fail("surface approach must wait for a confirmed ascent");
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+    assert.equal(events.some(s => s.startsWith("dig:")), false);
+    if (cancelled) assert.equal(g.current, rescue);
+  }
+});
+
+test("door recovery: a creeper interruption retreats and immediately retries the real door", async () => {
+  const { g, door, at, events } = doorRecoveryGame(), b = g.bot;
+  const creeper = { name: "creeper", isValid: true, position: b.entity.position.offset(2, 0, 0) };
+  b.nearestEntity = filter => filter(creeper) ? creeper : null;
+  let retreats = 0;
+  g._escapar = async mob => { assert.equal(mob, creeper); retreats++; creeper.isValid = false; };
+  g._fight = async () => assert.fail("do not fight a creeper beside the house");
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.equal(retreats, 1); assert.equal(at(door).name, "oak_door");
+  assert.ok(events.some(s => s.includes("reintenta")));
+  assert.equal(g._doorRepairTask, undefined);
+});
+
+test("door recovery: repeated hostiles are bounded and cancellation or low life stops the retry", async () => {
+  for (const mode of ["persistent", "cancelled", "low life"]) {
+    const { g, at, door } = doorRecoveryGame(), b = g.bot, rescue = { name: "respirar" };
+    const mob = { name: "zombie", isValid: true, position: b.entity.position.offset(2, 0, 0) };
+    b.nearestEntity = filter => filter(mob) ? mob : null;
+    g._shouldFlee = () => false;
+    let fights = 0;
+    g._fight = async () => { fights++; if (mode === "cancelled") g.current = rescue; if (mode === "low life") b.health = 8; };
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+    assert.ok(fights >= 1 && fights <= 2); assert.equal(at(door).name, "air");
+    if (mode === "cancelled") assert.equal(g.current, rescue);
+    assert.equal(g._doorRepairTask, undefined);
+  }
+});
+
+test("door recovery: caps the reachable pit under and beside the house before crossing", async () => {
+  const { g, put, at, items, door } = doorRecoveryGame(), b = g.bot;
+  b.entity.position = mp(10.5, 68, -174.5);
+  const holes = [mp(11, 67, -174), mp(11, 67, -172)];
+  for (const p of holes) put(p, "air");
+  items.push({ name: "cobblestone", count: 16 });
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.equal(at(door).name, "oak_door");
+  for (const p of holes) assert.equal(at(p).boundingBox, "block", `${p} must not let NYRA fall again`);
+  assert.equal(at(mp(8, 68, -175)).name, "oak_door", "caps never seal the doorway");
+});
+
+test("door recovery: pit caps preserve loaded solids, unknown chunks, fluids and the mine entrance", async () => {
+  const { g, put, at, items } = doorRecoveryGame(), b = g.bot;
+  b.entity.position = mp(10.5, 68, -174.5);
+  const mine = mp(11, 67, -172), water = mp(10, 67, -172), unknown = mp(9, 67, -172);
+  put(mine, "air"); put(water, "water"); put(unknown, "air");
+  g.memory.mine = { top: [11, 68, -172], trail: [[11, 67, -172]], bottom: [11, 63, -172] };
+  items.push({ name: "dirt", count: 16 });
+  b.blockAt = p => p.floored().equals(unknown) ? null : at(p);
+  const before = items[1].count;
+  await g._patchDoorPit(() => true);
+  assert.equal(at(mine).name, "air"); assert.equal(at(water).name, "water"); assert.equal(at(unknown).name, "air");
+  assert.equal(items[1].count, before);
+});
+
+test("door recovery: escapes laterally outside the protected footprint before climbing a roofed pit", async () => {
+  const { g, at, door } = doorRecoveryGame(), b = g.bot;
+  b.entity.position = mp(11.5, 63, -174.5);
+  g._exitCave = async () => false;
+  const legs = [];
+  b.pathfinder.goto = async goal => {
+    legs.push([goal.x, goal.y, goal.z]);
+    if (goal.y === 63) assert.equal(goal.x >= 8 && goal.x < 13 && goal.z >= -177 && goal.z < -172, false);
+    b.entity.position = mp(goal.x, goal.y, goal.z);
+  };
+  g._climbUp = async () => {
+    assert.ok(legs.length > 0, "the protected floor must not trap the staircase underneath it");
+    b.entity.position.y = 68; return true;
+  };
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.equal(at(door).name, "oak_door"); assert.ok(legs.some(a => a[1] === 63));
+});
+
+test("door recovery: cancellation while equipping a pit cap prevents any placement", async () => {
+  const { g, put, items, at } = doorRecoveryGame(), b = g.bot;
+  const hole = mp(7, 67, -175); put(hole, "air"); items.push({ name: "dirt", count: 4 });
+  const job = g.current; b.equip = async () => { g.current = { name: "respirar" }; };
+  await g._patchDoorPit(() => g.current === job);
+  assert.equal(at(hole).name, "air"); assert.equal(items[1].count, 4);
+});
+
+test("door recovery: a hit during placement defends and keeps an already placed real door", async () => {
+  const { g, at, door } = doorRecoveryGame(), b = g.bot, equip = b.equip;
+  const mob = { name: "zombie", position: b.entity.position.offset(2, 0, 0), isValid: true };
+  let arrived = false, fights = 0;
+  b.nearestEntity = filter => arrived && filter(mob) ? mob : null;
+  b.equip = async item => { await equip(item); if (item.name === "oak_door" && !arrived) arrived = true; };
+  g._shouldFlee = () => false;
+  g._fight = async () => { fights++; mob.isValid = false; };
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.equal(fights, 1); assert.equal(at(door).name, "oak_door");
+});
+
+test("door recovery: pending repair resumes immediately after a separately running combat job", async t => {
+  const { g, at, door } = doorRecoveryGame(), b = g.bot;
+  g._pendingHouseDoor = { bot: b, house: g.memory.house, door: { x: 8, y: 68, z: -175 } };
+  g._pelear = async () => ({ ok: true });
+  g._eat = g._equipArmor = g._checkFootProgress = async () => true;
+  g._event = g._scheduleAuto = () => {};
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  await g._run("pelear");
+  assert.equal(at(door).name, "oak_door"); assert.equal(g._pendingHouseDoor, undefined);
+});
+
+test("door recovery: automatic pending repair bypasses home cooldown after the hostile leaves", async t => {
+  const { g, at, door } = doorRecoveryGame(), b = g.bot;
+  g.current = null; b.nyraHomeRetryAfter = Date.now() + 300000;
+  g._pendingHouseDoor = { bot: b, house: g.memory.house, door: { x: 8, y: 68, z: -175 } };
+  let tick, next;
+  t.mock.method(globalThis, "setTimeout", fn => { tick = fn; return { unref() {} }; });
+  g._run = name => { next = name; };
+  g._scheduleAuto(1); tick(); assert.equal(next, "ir_casa");
+  g.current = { name: "ir_casa" };
+  assert.equal((await g._ir_casa()).ok, true); assert.equal(at(door).name, "oak_door");
+  assert.equal(g._pendingHouseDoor, undefined);
+});
+
+test("door recovery: automatic pending repair respects low health, air rescue and a changed house", async t => {
+  for (const mode of ["low health", "air", "changed house"]) {
+    const { g } = doorRecoveryGame(), b = g.bot;
+    g.current = null;
+    g._pendingHouseDoor = { bot: b, house: g.memory.house, door: { x: 8, y: 68, z: -175 } };
+    if (mode === "low health") b.health = 6;
+    if (mode === "air") { b.nyraAirRecovery = true; b.oxygenLevel = 0; b.blockAt = p => ({ name: "water", boundingBox: "empty", position: p.floored() }); }
+    if (mode === "changed house") g.memory.house = { x: 100, y: 68, z: 100 };
+    let tick, next;
+    t.mock.method(globalThis, "setTimeout", fn => { tick = fn; return { unref() {} }; });
+    g._run = name => { next = name; };
+    g._scheduleAuto(1); tick(); assert.notEqual(next, "ir_casa", mode);
+    t.mock.restoreAll();
+  }
+});
+
+test("door recovery: a lower door without the server's upper half is not a successful repair", async t => {
+  const { g, put, door, events } = doorRecoveryGame();
+  let now = 10000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  g.bot.placeBlock = async () => put(door, "oak_door", { half: "lower" });
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+  assert.ok(events.some(s => s.includes("no confirmó")));
+});
+
+test("door recovery: an actual hurt event keeps the repair job and records its attacker", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const { g } = doorRecoveryGame();
+  const b = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
+  g.bot = null; g._scheduleAuto = () => {};
+  t.mock.method(mineflayer, "createBot", () => b);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  await g.start(); t.after(() => g.stop());
+  const job = g.current = { name: "fundir" }, mob = { name: "creeper", isValid: true, position: b.entity.position.offset(2, 0, 0) };
+  b.nearestEntity = filter => filter(mob) ? mob : null;
+  const task = g._doorRepairTask = { bot: b, job, hit: null, fighting: false };
+  g._run = async () => assert.fail("the repair must retain its job to retry after defending");
+  b.emit("entityHurt", b.entity);
+  assert.equal(g.current, job); assert.equal(job.cancelled, undefined); assert.equal(task.hit, mob);
+  task.hit = null; task.fighting = true;
+  b.emit("entityHurt", b.entity);
+  assert.equal(task.hit, null, "defense must not recursively start another combat");
+});
+
 test("shelter dawn followup: healthy NYRA leaves at sunrise despite distant hidden hostiles and a stale isDay", async t => {
   for (const time of [0, 600, 1000, 6000, 12500]) {
     const { g, zombie } = coveredFollowupGame(), b = g.bot;
@@ -603,7 +828,10 @@ test("followup door: replaces an impassable door once, confirms crossing and kee
   let replaced = false;
   g.bot.setControlState = () => {};
   g.bot.pathfinder.goto = async goal => { if (goal.x < 0 && !replaced) return; g.bot.entity.position = mp(goal.x, goal.y, goal.z); };
-  g.bot.placeBlock = async () => { replaced = true; put(p, "oak_door", { open: false, facing: "west" }); };
+  g.bot.placeBlock = async () => {
+    replaced = true; put(p, "oak_door", { open: false, facing: "west", half: "lower" });
+    put(p.offset(0, 1, 0), "oak_door", { half: "upper" });
+  };
   assert.equal(await g._salirDeCasa(), true); assert.equal(replaced, true);
   assert.equal(events.filter(s => s === "dig:oak_door").length, 2);
   assert.equal(at(mp(0, 64, 1)).name, "oak_planks"); assert.equal(g._doorRepair, undefined);
@@ -4381,6 +4609,7 @@ function followupGame() {
     placeBlock: async (b, face) => {
       const i = g.bot.heldItem; i.count--;
       put(b.position.offset(face.x, face.y, face.z), { wheat_seeds: "wheat", carrot: "carrots", potato: "potatoes" }[i.name] || i.name, { age: 0 });
+      if (/_door$/.test(i.name)) put(b.position.offset(face.x, face.y + 1, face.z), i.name, { half: "upper" });
     },
     dig: async b => { events.push(`dig:${b.name}`); put(b.position, "air"); },
     lookAt: async () => {}, clearControlStates() {},
