@@ -9,6 +9,161 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("live cap3: air decisions prefer the water column overhead to lateral air", () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.position = mp(59.7, 42.2, 76.3); b.entity.metadata = { 1: 60 };
+  for (let y = 42; y <= 49; y++) put(mp(59, y, 76), "water");
+  const decision = mining.airEscapeDecision(b);
+  assert.equal(decision.kind, "surface");
+  assert.deepEqual(decision.target, mp(59, 44, 76));
+  assert.deepEqual(decision.air, mp(59, 50, 76));
+  put(mp(59, 44, 76), "stone");
+  assert.equal(mining.airEscapeDecision(b).kind, "dig", "open the overhead obstruction instead of chasing lateral air");
+});
+
+test("live cap3: dry standing eyes in swimming pose keep ascending", () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.entity.position = mp(59.7, 42.8, 76.3); b.entity.metadata = { 1: 60 };
+  put(mp(59, 42, 76), "water"); put(mp(59, 43, 76), "water");
+  assert.equal(mining.airEscapeDecision(b).kind, "rise");
+});
+
+test("live cap3: emergency swimming rejects a lower shore and keeps looking up beyond the initial phase", async t => {
+  const { g, put } = followupGame(), b = g.bot;
+  g.current.name = "respirar"; b.entity.position = mp(59.7, 42.2, 76.3); b.entity.metadata = { 1: 60 };
+  b.blockAt = p => ({ position: p.floored(), name: p.y < 60 ? "water" : "air", boundingBox: "empty" });
+  const shore = { position: mp(63, 35, 71), name: "stone", boundingBox: "block" };
+  const at = b.blockAt;
+  b.blockAt = p => p.floored().equals(shore.position) ? shore
+    : p.x >= 63 && p.z < 72 && p.y >= 36 ? { position: p.floored(), name: "air", boundingBox: "empty" } : at(p);
+  b.findBlock = ({ matching }) => {
+    assert.equal(matching({ position: null, name: "stone", boundingBox: "block" }), true,
+      "Mineflayer checks palette blocks without coordinates before scanning the section");
+    assert.equal(matching(shore), false); return null;
+  };
+  const controls = new Map(), looked = [];
+  b.setControlState = (n, v) => controls.set(n, v); b.clearControlStates = () => controls.clear();
+  b.lookAt = async p => { looked.push(p); assert.ok(p.y >= b.entity.position.y + 3, "sustained upward pitch"); };
+  b.pathfinder.goto = () => assert.fail("no pathfinding during oxygen rescue");
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    now += ms; assert.equal(controls.get("jump"), true);
+    if (now >= 4500) b.entity.metadata[1] = 300;
+    queueMicrotask(fn); return {};
+  });
+  assert.equal((await g._respirar()).ok, true);
+  assert.ok(now >= 4500); assert.ok(looked.length > 20);
+});
+
+test("live cap3: mining refuses to remove the last floor over a deep shaft", async () => {
+  const { g, world } = miningGame(undefined, "profundo"), floor = mp(0, 15);
+  world.put(mp(0), "air"); world.put(floor, "iron_ore", { 2: true });
+  for (let y = 1; y <= 14; y++) world.put(mp(0, y), "cave_air");
+  assert.equal(await g._harvest([floor], 1, target => pickFor(g.bot, target), ["profundo"]), 0);
+  assert.equal(world.blockAt(floor).name, "iron_ore");
+});
+
+test("live cap3: harvesting never navigates down to ore more than three blocks below", async () => {
+  const { g, world } = miningGame(undefined, "profundo"), ore = mp(2, 12);
+  world.put(ore, "iron_ore", { 2: true }); world.put(ore.offset(0, 1, 0), "air");
+  g.bot.pathfinder.goto = () => assert.fail("do not chase the vein into a pit");
+  assert.equal(await g._harvest([ore], 1, target => pickFor(g.bot, target), ["profundo"]), 0);
+});
+
+test("live cap3: a descending mining step checks the shaft before any excavation", async () => {
+  const { g, world } = miningGame(undefined, "profundo");
+  for (let y = 1; y <= 14; y++) world.put(mp(1, y), "cave_air");
+  let dug = 0; g.bot.dig = async () => { dug++; };
+  assert.equal(await g._step(1, -1, 0), false); assert.equal(dug, 0);
+});
+
+test("live cap3: mine route clearance rejects an open step without safe support", async () => {
+  const { g, world } = miningGame(undefined, "profundo");
+  for (let y = 1; y <= 17; y++) world.put(mp(1, y), "cave_air");
+  assert.equal(await g._clearMineStep(mp(1), Date.now() + 1000), false);
+});
+
+test("live cap3: every protected movement rejects deep drops and unsafe floor excavation", () => {
+  const { g, world } = miningGame(undefined, "profundo"), b = g.bot;
+  b.registry.blocksArray = [];
+  for (let y = 1; y <= 14; y++) world.put(mp(0, y), "cave_air");
+  const moves = [{ x: 1, y: 16, z: 0 }, { x: 1, y: 12, z: 0 },
+    { x: 0, y: 15, z: 0, toBreak: [mp(0, 15)] }];
+  const mv = { exclusionAreasBreak: [], exclusionAreasPlace: [], blocksCantBreak: new Set(), getNeighbors: () => moves };
+  mining.protectHouseMovements(mv, b, g.memory);
+  assert.deepEqual(mv.getNeighbors(mp(0)), [moves[0]]);
+});
+
+test("live cap3: disconnect diagnostics retain both structured kick and end reasons in the journal", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const bots = [], journal = [], warnings = [];
+  t.mock.method(mineflayer, "createBot", () => {
+    const b = Object.assign(new EventEmitter(), { loadPlugin() {}, quit() {},
+      entity: {}, inventory: new EventEmitter(), pathfinder: {} });
+    bots.push(b); return b;
+  });
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  const g = new MinecraftGame({ viewerPort: 0, log: { log() {}, warn: s => warnings.push(s) } });
+  g._journal = s => journal.push(s); t.after(() => g.stop());
+  await g.start();
+  bots[0].emit("kicked", { text: "Disconnected", extra: [{ text: "Timed out" }] }, true);
+  bots[0].emit("end", "socketClosed");
+  assert.ok(journal.some(s => /kicked.*Disconnected.*Timed out/.test(s)));
+  assert.ok(journal.some(s => /end.*socketClosed/.test(s)));
+  assert.ok(warnings.some(s => /Timed out.*socketClosed/.test(s)));
+  await g.start(); bots[1].emit("end", "connectionLost\nsecond line");
+  assert.ok(journal.some(s => /end.*connectionLost/.test(s)));
+  assert.ok(warnings.some(s => /connectionLost/.test(s)));
+  assert.ok(journal.every(s => !s.includes("\n")));
+});
+
+test("live cap3: mining support allows three-block drops and rejects deeper, wet or unknown landings", () => {
+  for (const [depth, name, expected] of [[1, "stone", true], [4, "stone", true], [5, "stone", false],
+    [2, "water", false], [2, "lava", false], [2, "magma_block", false], [2, null, false]]) {
+    const feet = mp(0), w = miningWorld();
+    for (let d = 1; d <= 5; d++) w.put(feet.offset(0, -d, 0), "cave_air");
+    if (name) w.put(feet.offset(0, -depth, 0), name);
+    const at = p => !name && p.y === feet.y - depth ? null : w.blockAt(p);
+    assert.equal(mining.safeMineSupport(at, feet), expected, `${depth}/${name}`);
+  }
+});
+
+test("live cap3: harvesting rechecks the floor after equipping the pick", async () => {
+  const { g, world } = miningGame(undefined, "profundo"), ore = mp(0, 15);
+  world.put(mp(0), "air"); world.put(ore, "iron_ore", { 2: true });
+  g.bot.equip = async () => { for (let y = 1; y <= 14; y++) world.put(mp(0, y), "cave_air"); };
+  assert.equal(await g._harvest([ore], 1, t => pickFor(g.bot, t), ["profundo"]), 0);
+  assert.equal(world.blockAt(ore).name, "iron_ore");
+});
+
+test("live cap3: mining confirms a placed landing before moving over it", async t => {
+  const { g, world, inventory } = miningGame(undefined, "profundo");
+  world.put(mp(1), "air"); world.put(mp(1, 17), "air"); world.put(mp(1, 15), "air");
+  inventory.push({ name: "cobblestone", count: 8 });
+  g.bot.placeBlock = async () => {}; // server never confirms the placement
+  g.bot.lookAt = async () => {};
+  g.bot.setControlState = () => assert.fail("must not step over the unconfirmed floor");
+  assert.equal(await g._step(1, 0, 0), false);
+});
+
+test("live cap3: emergency shore fallback cannot send a submerged bot downward", async () => {
+  const { g } = followupGame(), b = g.bot;
+  g.current.name = "respirar"; b.entity.position = mp(59.7, 42.2, 76.3); b.entity.metadata = { 1: 60 };
+  b.blockAt = p => ({ position: p.floored(), name: "water", boundingBox: "empty" });
+  const shore = { position: mp(63, 35, 71), name: "stone", boundingBox: "block" };
+  b.findBlock = ({ matching }) => { assert.equal(matching(shore), false); return shore; };
+  b.lookAt = () => assert.fail("a lower shore must never become a swim target");
+  await g._swimToShore(Date.now() + 1000);
+});
+
+test("live cap3: returning through the mine never steps into a newly opened shaft", async () => {
+  const { g } = followupGame(), b = g.bot;
+  g.current.name = "profundo";
+  b.setControlState = (name, state) => { if (name === "forward" && state) assert.fail("stop before the shaft"); };
+  assert.equal(await g._retrace([mp(2, 63, 2)]), false);
+});
+
 
 test("live followup: deep preparation replaces short-lived picks and crafts sticks from carried wood", async () => {
   const { g, inventory } = branchMiningGame();
@@ -958,7 +1113,7 @@ test("followup route: ascending clears the launch ceiling, including on the retu
   assert.equal(at(ceiling).name, "air");
 });
 
-test("followup route: two failed walks repair a missing stair support and retry in either direction", async t => {
+test("followup route: missing stair support is repaired before descent or after failed return walks", async t => {
   t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
   for (const forward of [false, true]) {
     const { g, put, at, items } = followupGame(); g.current.name = "profundo";
@@ -968,7 +1123,7 @@ test("followup route: two failed walks repair a missing stair support and retry 
     let attempts = 0; g.bot.setControlState = () => {};
     g._walkTo = async p => { attempts++; if (at(floor).boundingBox !== "block") return false; g.bot.entity.position = p; return true; };
     assert.equal(await g._retrace([target], forward), true);
-    assert.equal(at(floor).name, "cobblestone"); assert.ok(attempts >= 3);
+    assert.equal(at(floor).name, "cobblestone"); assert.ok(attempts >= (forward ? 1 : 3));
   }
 });
 
@@ -1035,7 +1190,8 @@ test("followup shelter: uses a safe pit underfoot without searching remote groun
 });
 
 test("followup route: fractional height is not an arrived stair and the next ascent still jumps", async t => {
-  const { g } = followupGame(), b = g.bot; g.current.name = "profundo";
+  const { g, put } = followupGame(), b = g.bot; g.current.name = "profundo";
+  put(mp(29, 66, 32), "stone"); put(mp(28, 67, 32), "stone");
   b.entity.position = mp(29.49, 67.92, 32.5);
   let jumping = false, settled = false;
   b.setControlState = (key, value) => { if (key === "jump") jumping = value; };
@@ -2785,7 +2941,8 @@ test("remembered beds inside the house also repair the shell before sleeping", a
 });
 
 test("retrace centers on a descending stair and waits for falling before continuing", async t => {
-  const { g } = followupGame(); g.current.name = "profundo"; g.bot.entity.position = mp(50.5, 68, 177.5);
+  const { g, put } = followupGame(); g.current.name = "profundo"; g.bot.entity.position = mp(50.5, 68, 177.5);
+  put(mp(49, 66, 177), "stone");
   let forward = false, stoppedAboveStep = false;
   g.bot.setControlState = (key, value) => { if (key === "forward") forward = value; };
   g.bot.clearControlStates = () => { forward = false; };
@@ -2802,9 +2959,10 @@ test("retrace centers on a descending stair and waits for falling before continu
 test("a stuck remembered step retries walking without digging and reports the failed waypoint", async t => {
   t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
   for (const reachable of [true, false]) {
-    const { g, events } = followupGame(); g.current.name = "profundo";
+    const { g, events, put } = followupGame(); g.current.name = "profundo";
     g.bot.setControlState = () => {};
     const target = mp(0, 63, 2), mv = g.bot.pathfinder.movements;
+    put(target.offset(0, -1, 0), "stone");
     g._walkTo = async p => {
       assert.equal(mv.canDig, false); assert.equal(mv.allow1by1towers, false);
       if (reachable) g.bot.entity.position = p; return reachable;
@@ -3766,6 +3924,14 @@ test("live dig guard preserves house shell during travel and unburying but permi
   let equipped; b.equip = async item => { equipped = item; };
   await b.dig({ ...block(mp(50, 68, 177)), name: "stone", harvestTools: { 2: true } });
   assert.equal(equipped, spare, "the live wrapper must not re-equip the worn pick chosen by pathfinder");
+  g.current = { name: "profundo" }; b.entity.position = mp(50.5, 68, 177.5);
+  const floor = mp(50, 67, 177);
+  b.blockAt = p => p.floored().equals(floor) ? block(floor) : { position: p.floored(), name: "cave_air", boundingBox: "empty" };
+  await assert.rejects(b.dig(block(floor)), /caída profunda/);
+  // Even if the floor was safe before equip, the live dig wrapper must check again afterwards.
+  b.blockAt = p => block(p.floored()); b.heldItem = null;
+  b.equip = async () => { b.blockAt = p => p.floored().equals(floor) ? block(floor) : { position: p.floored(), name: "cave_air", boundingBox: "empty" }; };
+  await assert.rejects(b.dig({ ...block(floor), harvestTools: { 2: true } }), /caída profunda/);
 });
 
 test("profundo never uses its vertical fallback on a newly protected house floor", async () => {
@@ -5540,7 +5706,8 @@ test("cancelled shore swimming cannot overwrite the air rescue controls", async 
 });
 
 test("cancelled retracing cannot overwrite the air rescue controls", async () => {
-  const { g, events } = followupGame();
+  const { g, events, put } = followupGame();
+  put(mp(0, 63, 2), "stone");
   g.bot.setControlState = (name, value) => events.push(`${name}:${value}`);
   g.bot.clearControlStates = () => events.push("clear");
   g.bot.lookAt = async () => { g.current = { name: "respirar" }; events.push("rescue-started"); };
