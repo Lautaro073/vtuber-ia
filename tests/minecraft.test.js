@@ -9,6 +9,121 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+
+test("live followup: deep preparation replaces short-lived picks and crafts sticks from carried wood", async () => {
+  const { g, inventory } = branchMiningGame();
+  Object.assign(inventory[0], { maxDurability: 131, durabilityUsed: 93 }); // 38 uses is no reserve
+  inventory.push({ name: "stone_pickaxe", count: 1, maxDurability: 131 },
+    { name: "cobblestone", count: 3 }, { name: "oak_log", count: 1 });
+  const crafted = [];
+  g._table = async () => ({});
+  g._planks = async () => { inventory.find(i => i.name === "oak_log").count--; inventory.push({ name: "oak_planks", count: 4 }); return true; };
+  g._craft = async name => {
+    crafted.push(name);
+    if (name === "stick") inventory.push({ name, count: 4 });
+    else { assert.equal(name, "stone_pickaxe"); inventory.push({ name, count: 1, maxDurability: 131 }); }
+    return true;
+  };
+  g._stockTorches = async () => { g.current = { name: "respirar" }; };
+  await g._profundo();
+  assert.deepEqual(crafted, ["stick", "stone_pickaxe"]);
+});
+
+test("live followup: a spent iron pick does not force retreat while a sound stone spare can mine", async () => {
+  const { g, inventory, steps } = branchMiningGame(({ g, inventory }, steps) => {
+    inventory[0].durabilityUsed = 213;
+    if (steps.length === 2) g.bot.food = 6;
+  });
+  Object.assign(inventory[0], { name: "iron_pickaxe", maxDurability: 250 });
+  inventory.push({ name: "stone_pickaxe", count: 1, type: 2, maxDurability: 131 });
+  await g._profundo();
+  assert.equal(steps.length, 2, "keep working with the spare until a real safety stop");
+});
+
+test("live followup: principal profundo outranks the exploration fallback of unavailable minar", () => {
+  const { g, items } = followupGame();
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 }, { name: "torch", count: 16 }, { name: "cobblestone", count: 32 });
+  g.memory.plan = { items: [
+    { cat: "principal", text: "Bajar a minar hierro en profundidad", actions: ["profundo", "minar", "fundir"] },
+    { cat: "secundario", text: "Explorar", actions: ["explorar"] },
+  ] };
+  assert.equal(available(g.bot).includes("profundo"), true);
+  assert.equal(available(g.bot).includes("minar"), false);
+  assert.equal(nextAuto(g.bot, Array(4).fill("explorar"), g.memory), "profundo");
+});
+
+test("live followup: exploration filters wet steps even with full oxygen and restores house movement rules", async () => {
+  const { g, put } = followupGame(), b = g.bot;
+  g.current.name = "explorar"; b.oxygenLevel = 20;
+  g._libs.pf.goals.GoalXZ = class { constructor(x, z) { Object.assign(this, { x, z }); } };
+  const dry = { x: 2, y: 64, z: 2 }, feetWet = { x: 3, y: 64, z: 2 }, headWet = { x: 4, y: 64, z: 2 };
+  put(mp(3, 64, 2), "water"); put(mp(4, 65, 2), "water");
+  const neighbors = () => [dry, feetWet, headWet]; b.pathfinder.movements.getNeighbors = neighbors;
+  b.pathfinder.goto = async () => {
+    assert.deepEqual(b.pathfinder.movements.getNeighbors({}), [dry]);
+    b.entity.position = b.entity.position.offset(10, 0, 0);
+  };
+  assert.equal((await g._explorar()).ok, true);
+  assert.equal(b.pathfinder.movements.getNeighbors, neighbors);
+});
+
+test("live followup: deep preparation transfers real chest slots before any crafting", async () => {
+  for (const short of [false, true]) {
+    const { g, items, put } = followupGame(); g.current.name = "profundo";
+    g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+    g.bot.entity.position = mp(-2, 64, 2);
+    items.push({ name: "stone_pickaxe", count: 1, slot: 9, type: 7, maxDurability: 131, durabilityUsed: short ? 93 : 0 });
+    const stock = Array.from({ length: 4 }, (_, slot) => ({ name: "stone_pickaxe", count: 1, slot, type: 7, maxDurability: 131 }));
+    g.memory.chest = { items: stock.map(i => ({ ...i })) };
+    let closed = false;
+    g._goto = async () => true;
+    g.bot.openContainer = async () => ({ inventoryStart: 27, inventoryEnd: 63, containerItems: () => stock.filter(i => i.count), close() { closed = true; } });
+    g.bot.transfer = async opts => {
+      assert.equal(opts.sourceEnd, opts.sourceStart + 1); assert.equal(opts.count, 1);
+      const item = stock.find(i => i.slot === opts.sourceStart); assert.equal(item.count, 1);
+      item.count--; items.push({ ...item, slot: items.length + 9, count: 1 });
+    };
+    g._table = g._craft = async () => assert.fail("use existing reserves first");
+    g._stockTorches = async () => { g.current = { name: "respirar" }; };
+    await g._profundo();
+    assert.equal(items.filter(i => i.maxDurability - (i.durabilityUsed || 0) >= 60).length, 2);
+    assert.equal(stock.reduce((n, i) => n + i.count, 0), short ? 2 : 3);
+    assert.equal(closed, true);
+  }
+});
+
+test("live followup: tunnel clearing equips a healthy spare before spending the last 38 escape uses", async () => {
+  const { g, items, put } = followupGame(); g.current.name = "profundo";
+  const worn = { name: "stone_pickaxe", count: 1, type: 2, maxDurability: 131, durabilityUsed: 93 };
+  const spare = { ...worn, durabilityUsed: 0 };
+  items.push(worn, spare);
+  const next = mp(2, 64, 2);
+  for (const y of [-1, 0, 1]) { put(next.offset(0, y, 0), "stone"); g.bot.blockAt(next.offset(0, y, 0)).harvestTools = { 2: true }; }
+  const dig = g.bot.dig;
+  g.bot.dig = async blk => { assert.equal(g.bot.heldItem, spare); spare.durabilityUsed++; await dig(blk); };
+  assert.equal(await g._clearMineStep(next, Date.now() + 10000), true);
+  assert.equal(worn.durabilityUsed, 93); assert.equal(spare.durabilityUsed, 2);
+});
+
+test("live followup: failed spare crafting stops before starting the mine route", async () => {
+  const { g, inventory, steps } = branchMiningGame();
+  Object.assign(inventory[0], { maxDurability: 131 });
+  inventory.push({ name: "cobblestone", count: 3 }, { name: "stick", count: 2 });
+  g._table = async () => ({}); g._craft = async () => false;
+  const result = await g._profundo();
+  assert.equal(result.ok, false); assert.match(result.text, /repuesto|dos picos/);
+  assert.equal(steps.length, 0);
+});
+
+test("live followup: stick preparation yields immediately to an oxygen rescue", async () => {
+  const { g, inventory, steps } = branchMiningGame();
+  inventory.push({ name: "cobblestone", count: 3 }, { name: "oak_planks", count: 2 });
+  g._table = async () => ({}); g._planks = async () => {};
+  g._craft = async name => { assert.equal(name, "stick"); g.current = { name: "respirar" }; return true; };
+  assert.equal(await g._profundo(), null);
+  assert.equal(steps.length, 0); assert.equal(g.current.name, "respirar");
+});
+
 test("door recovery: pathfinder errors retain their message and movement diagnostics", async () => {
   const { g, events } = followupGame();
   g.bot.pathfinder.movements.nyraHouseProtected = true;
@@ -1750,8 +1865,7 @@ test("followup: boat spawn after three seconds is reused without placing a secon
   b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
   for (let x = 2; x <= 4; x++) for (let z = 1; z <= 3; z++) put(mp(x, 63, z), "water");
   items.push({ name: "oak_boat", count: 1 }); let placements = 0, mounted = 0;
-  b.activateBlock = async () => { placements++; };
-  b.activateItem = () => {};
+  b.activateItem = () => { placements++; };
   t.mock.method(globalThis, "setTimeout", (fn, ms) => {
     queueMicrotask(() => { if (ms >= 5000) { b.entities[5] = boat; emitter.emit("entitySpawn", boat); } fn(); }); return {};
   });
@@ -4998,23 +5112,22 @@ function launchBoatGame() {
   return { ...f, b, emitter, water };
 }
 
-test("followup boat: clicks the visible upper water face, aims at the surface and recognizes birch_boat", async t => {
-  const { g, b, emitter, water } = launchBoatGame();
-  let faceClicked = false, aim, mounted = 0;
+test("followup boat: uses the item at the source surface without activateBlock resetting the aim", async t => {
+  const { g, b, emitter, water, events } = launchBoatGame();
+  let aim, mounted = 0, uses = 0;
   b.lookAt = async p => { aim = p; };
-  b.activateBlock = async (block, face, cursor) => {
-    assert.deepEqual(block.position, water); assert.deepEqual(face, mp(0, 1, 0)); assert.deepEqual(cursor, mp(0.5, 1, 0.5));
-    faceClicked = true;
-    aim = water.offset(0.5, 0.5, 0.5); // Mineflayer activateBlock looks at the block center internally.
-  };
+  b.activateBlock = async () => assert.fail("activateBlock resets aim to the center of the water block");
+  b.placeEntity = async () => assert.fail("4.39 waits for boat instead of birch_boat and sends incomplete use_item");
   b.activateItem = () => {
-    assert.equal(faceClicked, true); assert.deepEqual(aim, water.offset(0.5, 1, 0.5));
+    uses++;
+    assert.deepEqual(aim, mp(3.5, 63 + 8 / 9, 2.5));
     emitter.emit("entitySpawn", { name: "birch_boat", position: water.offset(0.5, 1, 0.5), isValid: true });
   };
   g._mountBoat = async () => { mounted++; g.current = { name: "respirar" }; return false; };
   t.mock.method(globalThis, "setTimeout", () => ({}));
   assert.equal(await g._rowTo(mp(60, 64, 2)), false);
-  assert.equal(mounted, 1); assert.equal(emitter.listenerCount("entitySpawn"), 0);
+  assert.equal(uses, 1); assert.equal(mounted, 1); assert.equal(emitter.listenerCount("entitySpawn"), 0);
+  assert.ok(events.some(s => /objetivo water.*3,63,2.*activateItem birch_boat/.test(s)));
 });
 
 test("followup boat: rejects distant, stale, covered, flowing or occluded water before consuming an item", async () => {
