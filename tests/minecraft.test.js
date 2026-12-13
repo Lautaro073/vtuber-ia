@@ -9,6 +9,205 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("door repair followup: both diagnostics reach the real repair, even after a distant failed approach", async () => {
+  for (const distant of [false, true]) {
+    const { g, put, at, items, events } = followupGame(), b = g.bot;
+    g.memory.house = { x: 8, y: 68, z: -177 };
+    const door = mp(8, 68, -175);
+    b.entity.position = distant ? mp(23, 74, -167) : mp(7.4, 68, -174.5);
+    for (const y of [-1, 0, 1, 2]) put(door.offset(0, y, 0), y === -1 ? "oak_planks" : "dirt");
+    items.push({ name: "oak_door", count: 1 });
+    const navigate = b.pathfinder.goto, place = b.placeBlock;
+    b.pathfinder.goto = async goal => {
+      if (distant && at(door).name === "dirt" && !(goal instanceof g._libs.pf.goals.GoalNear)) throw Error("blocked exact approach");
+      if (goal instanceof g._libs.pf.goals.GoalNear) {
+        assert.equal(b.pathfinder.movements.canDig, false);
+        assert.equal(b.pathfinder.movements.allow1by1towers, false);
+      }
+      await navigate(goal);
+    };
+    b.placeBlock = async (ref, face) => {
+      assert.ok(door.distanceTo(b.entity.position) <= 4.5);
+      await place(ref, face); put(door.offset(0, 1, 0), "oak_door", { half: "upper" });
+    };
+    assert.equal(await g._entrarACasa(), true, distant ? "distant repair approach" : "missing real door");
+    assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 2, 0)).name, "dirt");
+    assert.equal(events.filter(s => s === "dig:dirt").length, 2);
+    assert.ok(events.some(s => /puerta: reparación.*inicia/.test(s)));
+    assert.equal(b.pathfinder.movements.canDig, true); assert.equal(g._doorRepair, undefined);
+  }
+});
+
+test("door repair followup: every refusal explains why without opening the wall", async () => {
+  for (const reason of ["sin madera", "sin mesa", "no llega al hueco", "poca vida", "hostil", "sin piso", "sin chunk", "trabajo cancelado", "sin receta"] ) {
+    const { g, put, at, items, events } = followupGame(), b = g.bot, door = mp(0, 64, 2);
+    g.memory.house = { x: 0, y: 64, z: 0 };
+    for (const y of [-1, 0, 1]) put(door.offset(0, y, 0), "dirt");
+    b.registry.blocksByName.crafting_table = { id: 1 };
+    b.registry.itemsByName.oak_door = { id: 2 }; b.recipesFor = () => [];
+    if (!["sin madera", "sin mesa", "sin receta"].includes(reason)) items.push({ name: "oak_door", count: 1 });
+    if (reason === "sin mesa") { items.push({ name: "oak_planks", count: 10 }); g._table = async () => null; }
+    if (reason === "sin receta") { items.push({ name: "oak_planks", count: 8 }); b.findBlock = () => ({ name: "crafting_table" }); }
+    if (reason === "no llega al hueco") { b.entity.position = mp(-9, 64, 2); b.pathfinder.goto = async () => { throw Error("no path"); }; }
+    if (reason === "poca vida") b.health = 8;
+    if (reason === "hostil") {
+      b.entities[1] = { name: "zombie", isValid: true, position: mp(2, 64, 2) };
+      b.nearestEntity = filter => Object.values(b.entities).find(filter);
+    }
+    if (reason === "sin piso") put(door.offset(0, -1, 0), "air");
+    if (reason === "sin chunk") b.blockAt = p => p.equals(door) ? null : at(p);
+    if (reason === "trabajo cancelado") g.current.cancelled = true;
+    assert.equal(await g._repairHouseDoor({ x: 0, y: 64, z: 2 }), false, reason);
+    assert.ok(events.some(s => s.includes(reason)), `missing diagnosis: ${reason}: ${events.join("; ")}`);
+    assert.equal(events.some(s => s.startsWith("dig:")), false, reason);
+    assert.equal(g._doorRepair, undefined); assert.equal(b.pathfinder.movements.canDig, true);
+  }
+});
+
+test("door repair followup: a rescue during the repair approach retains control", async () => {
+  const { g, put, items, events } = followupGame(), b = g.bot;
+  g.memory.house = { x: 0, y: 64, z: 0 }; b.entity.position = mp(-9, 64, 2);
+  put(mp(0, 63, 2), "dirt"); put(mp(0, 64, 2), "dirt"); items.push({ name: "oak_door", count: 1 });
+  const rescue = { name: "respirar" };
+  b.pathfinder.goto = async () => { g.current = rescue; };
+  assert.equal(await g._repairHouseDoor({ x: 0, y: 64, z: 2 }), false);
+  assert.equal(g.current, rescue); assert.equal(events.some(s => s.startsWith("dig:")), false);
+  assert.ok(events.some(s => /trabajo cancelado/.test(s)));
+  assert.equal(b.pathfinder.movements.canDig, true);
+});
+
+test("door repair followup: a failed travel leg still repairs and retries the doorway once", async () => {
+  const { g, put, at, items } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  g.bot.entity.position = mp(-2, 64, 2);
+  for (const y of [63, 64, 65]) put(mp(0, y, 2), "dirt");
+  items.push({ name: "oak_door", count: 1 });
+  let legs = 0;
+  g._travel = async () => ++legs > 1;
+  assert.equal(await g._entrarACasa(), true);
+  assert.equal(at(mp(0, 64, 2)).name, "oak_door"); assert.equal(legs, 2);
+});
+
+function pendingRoofGame(t) {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const fixture = followupGame(), { g, put, items } = fixture, b = g.bot;
+  g.current.name = "refugio"; b.time.timeOfDay = 14000; b.waitForChunksToLoad = async () => {};
+  b.entity.position = mp(1.5, 64, 2.5);
+  for (let y = 54; y <= 63; y++) for (let x = 0; x <= 2; x++) for (let z = 1; z <= 3; z++) put(mp(x, y, z), "stone");
+  items.push({ name: "cobblestone", count: 20 });
+  const dig = b.dig;
+  b.dig = async block => { await dig(block); b.entity.position.y--; };
+  g._climbOut = async () => {};
+  g._waitShelterNight = async () => assert.fail("a failed cap must not start the sheltered wait");
+  return fixture;
+}
+
+test("shelter roof followup: reequips cobblestone and confirms a delayed roof after a refused face", async t => {
+  const { g, at, events } = pendingRoofGame(t), b = g.bot, place = b.placeBlock;
+  let attempts = 0, confirmation;
+  b.placeBlock = async (ref, face) => {
+    assert.equal(b.heldItem.name, "cobblestone"); attempts++;
+    if (attempts === 1) { b.heldItem = { name: "stone_pickaxe" }; throw Error("face refused"); }
+    confirmation = () => place(ref, face);
+  };
+  // Simulate the server's block update arriving after placeBlock resolves.
+  t.mock.restoreAll();
+  t.mock.method(globalThis, "setTimeout", fn => {
+    if (confirmation) { const confirm = confirmation; confirmation = null; void confirm(); }
+    queueMicrotask(fn); return {};
+  });
+  g._waitShelterNight = async () => { assert.equal(at(mp(1, 63, 2)).name, "cobblestone"); return true; };
+  assert.equal((await g._refugio()).ok, true);
+  assert.equal(events.filter(s => s === "dig:stone").length, 3); assert.equal(attempts, 2);
+});
+
+test("shelter roof followup: failed roof resumes at the same depth on the next job and after memory reload", async t => {
+  const { g, at, events } = pendingRoofGame(t), b = g.bot, place = b.placeBlock;
+  g._waitBlock = async (p, predicate) => predicate(b.blockAt(p));
+  b.placeBlock = async () => { throw Error("server refused"); };
+  assert.equal((await g._refugio()).ok, false); assert.equal(b.entity.position.y, 61);
+  assert.ok(g.memory.shelterPit, "remember the unsealed pit");
+  g.memory = JSON.parse(JSON.stringify(g.memory)); b.nyraMemory = g.memory; g.current = { name: "refugio" };
+  b.placeBlock = place;
+  g._dormirEnCasa = g._shelterGround = async () => assert.fail("finish this roof before traveling or digging another pit");
+  g._waitShelterNight = async () => true;
+  assert.equal((await g._refugio()).ok, true);
+  assert.equal(events.filter(s => s === "dig:stone").length, 3);
+  assert.equal(b.entity.position.y, 61); assert.equal(at(mp(1, 63, 2)).name, "cobblestone");
+  assert.equal(g.memory.shelterPit, undefined);
+});
+
+test("shelter roof followup: an existing open shaft is capped without digging even without saved pit memory", async t => {
+  const { g, put, at, events } = pendingRoofGame(t), b = g.bot;
+  b.entity.position.y = 61;
+  for (const y of [61, 62, 63]) put(mp(1, y, 2), "air");
+  g._waitShelterNight = async () => { assert.equal(at(mp(1, 63, 2)).name, "cobblestone"); return true; };
+  assert.equal((await g._refugio()).ok, true);
+  assert.equal(events.some(s => s.startsWith("dig:")), false);
+});
+
+test("shelter roof followup: stone pit requires a roof block before descending", async t => {
+  const { g, items, events } = pendingRoofGame(t);
+  items.length = 0; items.push({ name: "stone_pickaxe", count: 1 });
+  let gathered = 0; g._gatherShelterDirt = async () => { gathered++; };
+  assert.equal((await g._refugio()).ok, false);
+  assert.equal(gathered, 1); assert.equal(events.some(s => s.startsWith("dig:")), false);
+});
+
+test("shelter roof followup: brings collected roof stock back before digging and yields if the return is cancelled", async t => {
+  for (const cancel of [false, true]) {
+    const { g, items, events, at } = pendingRoofGame(t), b = g.bot, rescue = { name: "respirar" };
+    items.length = 0; items.push({ name: "stone_pickaxe", count: 1 });
+    g._gatherShelterDirt = async want => {
+      assert.equal(want, 1); items.push({ name: "dirt", count: 1 }); b.entity.position = mp(6.5, 64, 2.5);
+    };
+    if (cancel) g._goto = async () => { g.current = rescue; return false; };
+    g._waitShelterNight = async () => { assert.equal(at(mp(1, 63, 2)).name, "dirt"); return true; };
+    const result = await g._refugio();
+    if (cancel) { assert.equal(result, null); assert.equal(g.current, rescue); assert.equal(events.some(s => s.startsWith("dig:")), false); }
+    else { assert.equal(result.ok, true); assert.equal(events.filter(s => s === "dig:stone").length, 3); }
+    t.mock.restoreAll();
+  }
+});
+
+test("shelter roof followup: rescue during roof equip stops placement and keeps the pending cap", async t => {
+  const { g, events } = pendingRoofGame(t), rescue = { name: "respirar" };
+  g.bot.equip = async () => { g.current = rescue; };
+  g.bot.placeBlock = async () => assert.fail("rescue owns the controls");
+  assert.equal(await g._refugio(), null); assert.equal(g.current, rescue);
+  assert.equal(events.filter(s => s === "dig:stone").length, 3);
+  assert.ok(g.memory.shelterPit);
+});
+
+test("shelter roof followup: a pending pit never deepens when its roof stock disappears", async t => {
+  const { g, put, items, events } = pendingRoofGame(t), b = g.bot;
+  b.entity.position.y = 61; g.memory.shelterPit = { entrance: [1, 64, 2] };
+  put(mp(1, 63, 2), "air");
+  items.length = 0; items.push({ name: "cobblestone", count: 0 });
+  assert.equal((await g._refugio()).ok, false);
+  assert.equal(events.some(s => s.startsWith("dig:")), false);
+  assert.ok(events.some(s => /sin bloques/.test(s))); assert.ok(g.memory.shelterPit);
+});
+
+test("shelter roof followup: an abandoned pending pit is discarded without sealing it remotely", async t => {
+  const { g } = pendingRoofGame(t);
+  g.memory.shelterPit = { entrance: [20, 64, 20] };
+  g._capShelterRoof = async () => assert.fail("do not roof the abandoned coordinates");
+  const result = { ok: true }; g._dormirEnCasa = async () => result;
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  assert.equal(await g._refugio(), result); assert.equal(g.memory.shelterPit, undefined);
+});
+
+test("shelter roof followup: roof with no lateral support stays pending and reports its cause", async t => {
+  const { g, put, events } = pendingRoofGame(t), b = g.bot;
+  b.entity.position.y = 61; g.memory.shelterPit = { entrance: [1, 64, 2] };
+  put(mp(1, 63, 2), "air");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(mp(1 + x, 63, 2 + z), "air");
+  assert.equal((await g._refugio()).ok, false);
+  assert.ok(events.some(s => /sin apoyo lateral/.test(s)));
+  assert.equal(events.some(s => s.startsWith("dig:")), false); assert.ok(g.memory.shelterPit);
+});
+
 test("followup repair: dirt doorway crafts oak planks and a real door using or crafting a table", async () => {
   for (const carried of [true, false]) {
   const { g, put, at, items, events } = followupGame();
