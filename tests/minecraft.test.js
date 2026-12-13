@@ -210,14 +210,53 @@ test("followup shelter: already inside closes its real door before repairing and
   assert.equal((await g._dormirEnCasa()).ok, true);
 });
 
-test("followup shelter: a missing door must be sealed before an unfinished house counts as cover", async () => {
+test("followup shelter: a missing door requires a real replacement rather than a dirt seal", async () => {
   const f = followupGame(), { g, put, at, items } = f;
   g.memory.house = { x: 0, y: 64, z: 0, material: "dirt" }; completeShelterHouse(f);
   put(mp(0, 64, 2), "air"); put(mp(0, 65, 2), "air");
+  g._craftFurniture = async () => false;
   assert.equal(await g._secureHouse(), false);
   items.push({ name: "dirt", count: 4 });
+  g._craftFurniture = async () => false;
+  assert.equal(await g._secureHouse(), false);
+  assert.equal(at(mp(0, 64, 2)).name, "air"); assert.equal(at(mp(0, 65, 2)).name, "air");
+  items.push({ name: "oak_door", count: 1 });
+  const place = g.bot.placeBlock;
+  g.bot.placeBlock = async (block, face) => {
+    await place(block, face);
+    if (g.bot.heldItem.name === "oak_door") put(mp(0, 65, 2), "oak_door", { half: "upper" });
+  };
   assert.equal(await g._secureHouse(), true);
+  assert.equal(at(mp(0, 64, 2)).name, "oak_door"); assert.equal(at(mp(0, 65, 2)).name, "oak_door");
+});
+
+test("followup door: repairs a remembered dirt-filled entrance before attempting to cross", async () => {
+  const { g, put, at, items, events } = followupGame();
+  g.memory.house = { x: 7, y: 68, z: -177, door: [7, 68, -175] };
+  g.bot.entity.position = mp(8, 68, -175);
+  const p = mp(7, 68, -175);
+  for (const y of [-1, 0, 1]) put(p.offset(0, y, 0), "dirt");
+  g._craftFurniture = async name => { assert.equal(name, "door"); items.push({ name: "oak_door", count: 1 }); return true; };
+  g.bot.placeBlock = async () => {
+    assert.equal(g.bot.heldItem.name, "oak_door");
+    put(p, "oak_door", { open: false, half: "lower" }); put(p.offset(0, 1, 0), "oak_door", { half: "upper" });
+  };
+  assert.equal(await g._salirDeCasa(), true);
+  assert.equal(at(p).name, "oak_door"); assert.equal(at(p).getProperties().open, false);
+  assert.equal(events.filter(s => s === "dig:dirt").length, 2);
+});
+
+test("followup door: shell repair preserves both cells of a discovered off-plan entrance", async () => {
+  const f = followupGame(), { g, put, at, items } = f;
+  g.memory.house = { x: 0, y: 64, z: 0 }; completeShelterHouse(f);
+  for (const y of [64, 65]) { put(mp(0, y, 2), "air"); put(mp(0, y, 3), "oak_door", { half: y === 64 ? "lower" : "upper", open: false }); }
+  // A door's collision box is not a full solid cube in the real registry.
+  at(mp(0, 64, 3)).boundingBox = at(mp(0, 65, 3)).boundingBox = "empty";
+  items.push({ name: "dirt", count: 8 });
+  assert.equal(await g._secureHouse(), true);
+  assert.deepEqual(g.memory.house.door, [0, 64, 3]);
   assert.equal(at(mp(0, 64, 2)).name, "dirt"); assert.equal(at(mp(0, 65, 2)).name, "dirt");
+  assert.equal(at(mp(0, 64, 3)).name, "oak_door"); assert.equal(at(mp(0, 65, 3)).name, "oak_door");
 });
 
 test("followup route: local repair cannot place a stair inside the bot's body", async () => {
@@ -354,6 +393,140 @@ function coveredFollowupGame() {
   return { ...fixture, zombie };
 }
 
+test("followup survival: low health without food prioritizes a nearby ripe crop or lone adult", () => {
+  const { g, put } = followupGame(), b = g.bot;
+  b.health = 6; b.food = 16;
+  const cow = { id: 9, name: "cow", isValid: true, position: mp(8, 64, 2) };
+  b.entities[9] = cow; b.nearestEntity = f => Object.values(b.entities).find(f);
+  g.memory.plan = { items: [{ text: "madera", cat: "principal", actions: ["madera", "explorar"] }] };
+  g.memory.farm = { plots: [{ x: 5, y: 63, z: 2 }] }; put(mp(5, 64, 2), "carrots", { age: 7 });
+  assert.equal(nextAuto(b, ["granja"], g.memory), "granja");
+  put(mp(5, 64, 2), "air");
+  assert.equal(nextAuto(b, ["cazar", "cazar"], g.memory), "cazar");
+  cow.metadata = { 16: true };
+  assert.equal(nextAuto(b, [], g.memory), undefined, "no random exploration when no safe food is known");
+  cow.metadata = {}; cow.position = mp(22, 64, 2);
+  assert.equal(nextAuto(b, [], g.memory), undefined, "emergency hunting stays within sixteen blocks");
+  cow.position = mp(8, 64, 2); b.entities[10] = { name: "creeper", isValid: true, position: mp(9, 64, 2) };
+  assert.equal(nextAuto(b, [], g.memory), undefined, "a hostile prevents the food sortie");
+});
+
+test("followup survival: direct gathering becomes safe food acquisition despite shelter recovery", async t => {
+  const { g, zombie, put } = coveredFollowupGame(), b = g.bot;
+  zombie.isValid = false; b.food = 12; g._shelterRecovery = b;
+  g.memory.farm = { plots: [{ x: 5, y: 63, z: 2 }] }; put(mp(5, 64, 2), "carrots", { age: 7 });
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  const actions = [];
+  g._unstuck = async () => {}; g._granja = async () => { actions.push("granja"); return { ok: true }; };
+  g._madera = g._holdShelter = async () => assert.fail("safe food must break the starvation loop");
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  await g._run("madera"); assert.deepEqual(actions, ["granja"]);
+});
+
+test("followup survival: shelter only releases after full daylight and every nearby hostile leaves", async t => {
+  const { g, zombie } = coveredFollowupGame(), b = g.bot, job = g.current;
+  b.health = 20; b.time.timeOfDay = 1000;
+  zombie.position = mp(12, 67, 2); zombie.name = "creeper";
+  let waits = 0;
+  t.mock.method(globalThis, "setTimeout", fn => {
+    if (++waits === 1) b.time.timeOfDay = 2000;
+    else if (waits === 2) zombie.isValid = false;
+    else assert.fail("must release once safe");
+    queueMicrotask(fn); return {};
+  });
+  assert.equal(await g._waitShelterNight(job), true); assert.equal(waits, 2);
+});
+
+test("followup survival: a starving sheltered bot can leave for known safe food without waiting for impossible healing", async t => {
+  const { g, zombie, put } = coveredFollowupGame(), b = g.bot;
+  b.food = 12; b.time.timeOfDay = 2000; zombie.isValid = false;
+  g.memory.farm = { plots: [{ x: 5, y: 63, z: 2 }] }; put(mp(5, 64, 2), "carrots", { age: 7 });
+  t.mock.method(globalThis, "setTimeout", () => { assert.fail("food must precede waiting for regeneration"); });
+  g._eat = async () => {};
+  assert.equal(await g._waitShelterNight(g.current), true);
+  assert.equal((await g._holdShelter()).ok, false);
+  assert.equal(nextAuto(b, [], g.memory), "granja");
+});
+
+test("followup survival: unstuck preserves a sealed pit at dawn or with a hostile outside", async () => {
+  for (const reason of ["dawn", "hostile"]) {
+    const { g, zombie } = coveredFollowupGame(); g.current.name = "explorar";
+    g.bot.time.timeOfDay = reason === "dawn" ? 1000 : 6000;
+    zombie.isValid = reason === "hostile";
+    g._climbOut = async () => assert.fail("do not expose the pit");
+    assert.equal(await g._unstuck(), false, reason);
+  }
+});
+
+test("followup survival: escaping a zombie avoids a creeper along the route and restores movement costs on cancellation", async t => {
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const { g } = followupGame(), b = g.bot, mv = b.pathfinder.movements;
+  g.current.name = "escapar"; g._libs.pf = pf;
+  const zombie = { name: "zombie", isValid: true, position: mp(0, 64, 2) };
+  const creeper = { name: "creeper", isValid: true, position: mp(7, 64, 2) };
+  b.entities = { 1: zombie, 2: creeper };
+  const original = [() => 3]; mv.exclusionAreasStep = original;
+  const goals = []; b.pathfinder.setGoal = goal => { if (goal) goals.push(goal); };
+  t.mock.method(globalThis, "setTimeout", fn => {
+    assert.ok(mv.exclusionAreasStep.some(cost => cost({ position: mp(7, 64, 2) }) >= 100), "forbid stepping beside the creeper");
+    g.current = { name: "respirar" }; queueMicrotask(fn); return {};
+  });
+  await g._escapar(zombie);
+  assert.ok(goals[0] instanceof pf.goals.GoalCompositeAll);
+  assert.equal(goals[0].isEnd(mp(8, 64, 2)), false, "away from zombie but beside creeper is unsafe");
+  assert.equal(mv.exclusionAreasStep, original);
+});
+
+test("followup survival: partial healing followed by hunger still prioritizes food", async t => {
+  const { g, zombie, put } = coveredFollowupGame(), b = g.bot;
+  zombie.isValid = false; b.food = 18; g.current.name = "escapar";
+  g._eat = async () => { b.health = 10; b.food = 16; };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  await g._holdShelter();
+  g.memory.farm = { plots: [{ x: 5, y: 63, z: 2 }] }; put(mp(5, 64, 2), "carrots", { age: 7 });
+  assert.equal(nextAuto(b, ["granja"], g.memory), "granja");
+  b.health = 6;
+  const bread = { name: "bread", count: 0 }; b.registry.foodsByName.bread = {}; b.inventory.items = () => [bread];
+  assert.equal(nextAuto(b, ["granja"], g.memory), "granja", "an empty food stack cannot enable impossible healing");
+});
+
+test("followup survival: critical health can withdraw food from a nearby safe chest and collect cooked meals", () => {
+  const { g, put } = followupGame(), b = g.bot; b.health = 6; b.food = 12;
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] };
+  g.memory.chest = { pos: { x: 3, y: 64, z: 3 }, items: [{ name: "bread", count: 4 }] };
+  assert.equal(nextAuto(b, [], g.memory), "retirar");
+  g.memory.chest.items = [];
+  g.memory.furnaces = [{ pos: { x: 2, y: 64, z: 3 }, input: "beef", out: "cooked_beef", n: 1, at: Date.now() - 60000 }];
+  assert.equal(nextAuto(b, [], g.memory), "recoger_horno");
+});
+
+test("followup survival: an emergency harvest never starts a new farm or walks to a distant plot", async () => {
+  const { g, put, items } = followupGame(), b = g.bot; b.health = 6; b.food = 12;
+  g.memory.farm = { plots: [{ x: 5, y: 63, z: 2 }, { x: 30, y: 63, z: 2 }] };
+  put(mp(5, 64, 2), "carrots", { age: 7 }); put(mp(30, 64, 2), "carrots", { age: 7 });
+  b.findBlocks = () => assert.fail("do not gather grass or expand a farm while critically hurt");
+  g._approachFurnace = async p => { assert.ok(p.distanceTo(b.entity.position) <= 16); return true; };
+  const digs = []; b.dig = async block => { digs.push(block.position); put(block.position, "air"); };
+  assert.equal((await g._granja()).ok, true);
+  assert.deepEqual(digs, [mp(5, 64, 2)]);
+});
+
+test("followup survival: escape keeps its dynamic path and replans for a newly visible creeper", async t => {
+  const { default: pf } = await import("mineflayer-pathfinder");
+  const { g } = followupGame(), b = g.bot; g._libs.pf = pf; g.current.name = "escapar";
+  const zombie = { name: "zombie", isValid: true, position: mp(0, 64, 2) };
+  const creeper = { name: "creeper", isValid: true, position: mp(7, 64, 2) };
+  b.entities = { 1: zombie }; let waits = 0; const goals = [];
+  b.pathfinder.setGoal = goal => { if (goal) goals.push(goal); };
+  t.mock.method(globalThis, "setTimeout", fn => {
+    if (++waits === 2) b.entities[2] = creeper;
+    if (waits === 3) g.current = { name: "respirar" };
+    queueMicrotask(fn); return {};
+  });
+  await g._escapar(zombie);
+  assert.equal(goals.length, 2); assert.ok(goals[1] instanceof pf.goals.GoalCompositeAll);
+});
+
 test("followup safety: furnace success clears access failures and cancelled travel does not count", async () => {
   const { g, windows } = furnaceGame([]);
   g.current = { name: "recoger_horno" }; g.memory.furnaceAccessFailures = 1;
@@ -428,8 +601,8 @@ test("followup safety: incomplete recovery keeps cover on the next job even if t
 test("followup safety: shelter wait continues healing after dawn and yields to oxygen rescue", async t => {
   t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
   for (const cancelled of [false, true]) {
-    const { g } = coveredFollowupGame(), job = g.current, rescue = { name: "respirar" };
-    g.bot.time.timeOfDay = 1000;
+    const { g, zombie } = coveredFollowupGame(), job = g.current, rescue = { name: "respirar" };
+    g.bot.time.timeOfDay = 2000; zombie.isValid = false;
     let meals = 0;
     g._eat = async () => { meals++; if (cancelled) g.current = rescue; else g.bot.health = meals < 2 ? 10 : 16; };
     assert.equal(await g._waitShelterNight(job), !cancelled);
@@ -637,12 +810,14 @@ test("followup: planner treats farming and breeding as normal food work and repo
 });
 
 test("followup: boat spawn after three seconds is reused without placing a second boat", async t => {
-  const { g, items } = followupGame(), b = g.bot, emitter = new EventEmitter();
+  const { g, items, put } = followupGame(), b = g.bot, emitter = new EventEmitter();
   const boat = { id: 5, name: "oak_boat", position: mp(3, 63, 2), isValid: true };
   b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
   b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
+  for (let x = 2; x <= 4; x++) for (let z = 1; z <= 3; z++) put(mp(x, 63, z), "water");
   items.push({ name: "oak_boat", count: 1 }); let placements = 0, mounted = 0;
-  b.activateItem = () => { placements++; };
+  b.activateBlock = async () => { placements++; };
+  b.activateItem = () => {};
   t.mock.method(globalThis, "setTimeout", (fn, ms) => {
     queueMicrotask(() => { if (ms >= 5000) { b.entities[5] = boat; emitter.emit("entitySpawn", boat); } fn(); }); return {};
   });
@@ -1529,7 +1704,7 @@ test("lost house blocks are remembered and repaired before sleeping, including o
     g.bot.sleep = async () => {
       for (const p of holes) assert.equal(at(p).boundingBox, "block", `hole at ${p}`);
       assert.match(at(bed).name, /_bed$/); assert.equal(at(mp(0, 64, 2)).name, "oak_door");
-      g.bot.time.timeOfDay = 1000;
+      g.bot.time.timeOfDay = 2000;
     };
     assert.equal((await g._dormirEnCasa())?.ok, true);
     assert.deepEqual(g.memory.house.lostBlocks || [], []);
@@ -1557,7 +1732,7 @@ test("remembered beds inside the house also repair the shell before sleeping", a
   g.memory.house = { x: 0, y: 64, z: 0, done: true, material: "dirt" }; completeShelterHouse(fixture);
   g.memory.bed = [2, 64, 1]; put(mp(2, 64, 1), "red_bed");
   const hole = mp(0, 64, 1); put(hole, "air"); items.push({ name: "dirt", count: 3 });
-  g.bot.sleep = async () => { assert.equal(at(hole).name, "dirt"); g.bot.time.timeOfDay = 1000; };
+  g.bot.sleep = async () => { assert.equal(at(hole).name, "dirt"); g.bot.time.timeOfDay = 2000; };
   assert.equal((await g._dormirEnCama())?.ok, true);
 });
 
@@ -2163,14 +2338,14 @@ test("night-ready refugio sleeps in the remembered bed and wakes without using t
   const bed = { name: "red_bed", position: new BedPosition(...g.memory.bed) };
   g.bot = { ...nightBot(), nyraMemory: g.memory, waitForChunksToLoad: async () => {},
     blockAt: p => { assert.deepEqual(p, bed.position); return bed; },
-    sleep: async b => { assert.equal(b, bed); g.bot.isSleeping = true; g.bot.time.timeOfDay = 1000; },
+    sleep: async b => { assert.equal(b, bed); g.bot.isSleeping = true; g.bot.time.timeOfDay = 2000; },
     wake: async () => { g.bot.isSleeping = false; },
   };
   g._goto = async p => { g.bot.entity.position = p; return true; };
   g._dormirEnCasa = async () => assert.fail("Equipped bot should only try its bed");
   g.current = { name: "refugio" };
   assert.equal((await g._refugio()).ok, true);
-  assert.equal(g.bot.time.timeOfDay, 1000);
+  assert.equal(g.bot.time.timeOfDay, 2000);
   assert.equal(g.bot.isSleeping, false);
   assert.ok(!available(g.bot).includes("refugio"));
 });
@@ -3796,7 +3971,7 @@ test("boat sailing steers, dismounts and recovers the boat without leaking liste
   boat.position.set = (x, y, z) => Object.assign(boat.position, { x, y, z });
   items.push({ name: "oak_boat", count: 1 });
   b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
-  b.blockAt = p => ({ position: p.floored(), name: "water", boundingBox: "empty" });
+  b.blockAt = p => ({ position: p.floored(), name: p.y < 64 ? "water" : "air", boundingBox: "empty" });
   b.activateItem = () => emitter.emit("entitySpawn", boat);
   b.mount = e => { b.vehicle = e; };
   b.moveVehicle = (left, forward) => events.push(`steer:${left},${forward}`);
@@ -3865,10 +4040,11 @@ test("farming crafts bread with three wheat and a crafting table", async () => {
 
 
 test("boat spawn timeout removes its listener and returns control to walking", async t => {
-  const { g, items } = followupGame();
+  const { g, items, put } = followupGame();
   const emitter = new EventEmitter(), b = g.bot;
   b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
   b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
+  for (let x = 2; x <= 4; x++) for (let z = 1; z <= 3; z++) put(mp(x, 63, z), "water");
   items.push({ name: "oak_boat", count: 1 });
   b.activateItem = () => {};
   t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
@@ -3877,10 +4053,87 @@ test("boat spawn timeout removes its listener and returns control to walking", a
   assert.equal(g._toShore, false);
 });
 
+function launchBoatGame() {
+  const f = followupGame(), { g, put, at, items } = f, b = g.bot, emitter = new EventEmitter();
+  const water = mp(3, 63, 2);
+  for (let x = 0; x <= 5; x++) for (let z = 0; z <= 4; z++) put(mp(x, 63, z), "water", { level: 0 });
+  b.findBlock = () => at(water);
+  b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
+  items.push({ name: "birch_boat", count: 1 });
+  return { ...f, b, emitter, water };
+}
+
+test("followup boat: clicks the visible upper water face, aims at the surface and recognizes birch_boat", async t => {
+  const { g, b, emitter, water } = launchBoatGame();
+  let faceClicked = false, aim, mounted = 0;
+  b.lookAt = async p => { aim = p; };
+  b.activateBlock = async (block, face, cursor) => {
+    assert.deepEqual(block.position, water); assert.deepEqual(face, mp(0, 1, 0)); assert.deepEqual(cursor, mp(0.5, 1, 0.5));
+    faceClicked = true;
+    aim = water.offset(0.5, 0.5, 0.5); // Mineflayer activateBlock looks at the block center internally.
+  };
+  b.activateItem = () => {
+    assert.equal(faceClicked, true); assert.deepEqual(aim, water.offset(0.5, 1, 0.5));
+    emitter.emit("entitySpawn", { name: "birch_boat", position: water.offset(0.5, 1, 0.5), isValid: true });
+  };
+  g._mountBoat = async () => { mounted++; g.current = { name: "respirar" }; return false; };
+  t.mock.method(globalThis, "setTimeout", () => ({}));
+  assert.equal(await g._rowTo(mp(60, 64, 2)), false);
+  assert.equal(mounted, 1); assert.equal(emitter.listenerCount("entitySpawn"), 0);
+});
+
+test("followup boat: rejects distant, stale, covered, flowing or occluded water before consuming an item", async () => {
+  for (const reason of ["far below", "stale", "covered", "flowing", "occluded", "cancelled equip", "cancelled aim", "water changed"]) {
+    const { g, b, put, at, items, water } = launchBoatGame();
+    if (reason === "far below") { b.entity.position = mp(2, 119, 2); g._approachBoat = async () => true; }
+    if (reason === "stale") { b.findBlock = () => ({ name: "water", position: water }); put(water, "air"); }
+    if (reason === "covered") put(water.offset(0, 1, 0), "stone");
+    if (reason === "flowing") put(water, "water", { level: 4 });
+    if (reason === "occluded") put(mp(2, 64, 2), "stone");
+    const equip = b.equip;
+    b.equip = async item => { await equip(item); if (reason === "cancelled equip") g.current = { name: "respirar" }; };
+    b.lookAt = async () => {
+      if (reason === "cancelled aim") g.current = { name: "respirar" };
+      if (reason === "water changed") put(water, "dirt");
+    };
+    b.activateBlock = b.activateItem = () => assert.fail(`must not place on ${reason}`);
+    assert.equal(await g._rowTo(mp(60, 64, 2)), false, reason);
+    assert.equal(items[0].count, 1, reason);
+  }
+});
+
+test("followup door: crafts oak from available oak logs even with more mixed planks", async () => {
+  const { g, items } = followupGame();
+  g.bot.registry.blocksByName.crafting_table = { id: 1 }; g.bot.findBlock = () => ({ name: "crafting_table" });
+  items.push({ name: "birch_planks", count: 12 }, { name: "oak_log", count: 2 });
+  const made = []; g._craft = async name => {
+    made.push(name);
+    if (name === "oak_planks") { items[1].count--; const stack = items.find(i => i.name === name); if (stack) stack.count += 4; else items.push({ name, count: 4 }); }
+    return true;
+  };
+  assert.equal(await g._craftFurniture("door"), true);
+  assert.deepEqual(made, ["oak_planks", "oak_planks", "oak_door"]);
+});
+
+test("followup boat: spawn timeout distinguishes inventory retention from an item lost without an entity", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const consumed of [false, true]) {
+    const { g, b, items, events, emitter } = launchBoatGame();
+    b.activateBlock = async () => {};
+    b.activateItem = () => { if (consumed) items[0].count = 0; };
+    assert.equal(await g._rowTo(mp(60, 64, 2)), false);
+    const log = events.filter(s => /bote:/.test(s)).join("\n");
+    assert.match(log, consumed ? /sin entidad.*ítem.*(?:gastado|ausente)/ : /ítem.*inventario/);
+    assert.doesNotMatch(log, /conservado en el mundo/);
+    assert.equal(emitter.listenerCount("entitySpawn"), 0);
+  }
+});
+
 test("farming obtains seeds from grass before planting and leaves the house footprint alone", async () => {
   const { g, items, put, at } = followupGame();
   items.push({ name: "stone_hoe", count: 1 });
   g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  put(mp(0, 64, 2), "oak_door", { open: false });
   put(mp(2, 63, 2), "dirt");
   put(mp(-2, 63, 2), "dirt"); put(mp(-3, 63, 2), "water"); put(mp(-2, 64, 1), "short_grass");
   Object.assign(g.bot.registry.blocksByName, { short_grass: { id: 8 }, water: { id: 9 } });
@@ -4289,7 +4542,7 @@ test("an unequipped bot really walks to a bed 51 or 150 blocks away", async () =
     g.memory.bed = [bed.x, bed.y, bed.z];
     const trips = [];
     g._goto = async (p, ms) => { trips.push(ms); g.bot.entity.position = p; return true; };
-    g.bot.sleep = async () => { g.bot.time.timeOfDay = 1000; };
+    g.bot.sleep = async () => { g.bot.time.timeOfDay = 2000; };
     assert.equal((await g._dormirEnCama())?.ok, true);
     assert.equal(trips.length, 1); assert.ok(trips[0] >= 60000);
   }
@@ -4305,7 +4558,7 @@ test("night refuge walks 51 blocks to the house, uses the door and closes it", a
   put(door, "oak_door", { open: false }); put(bed, "red_bed");
   g.bot.pathfinder.goto = async goal => { g.bot.entity.position = mp(goal.x, goal.y ?? 68, goal.z); };
   g.bot.findBlock = () => at(bed);
-  g.bot.sleep = async () => { g.bot.time.timeOfDay = 1000; };
+  g.bot.sleep = async () => { g.bot.time.timeOfDay = 2000; };
   const trips = [], goto = g._goto.bind(g);
   g._goto = async (p, ms) => { trips.push(ms); return goto(p, ms); };
   assert.equal((await g._dormirEnCasa())?.ok, true);
@@ -4388,7 +4641,7 @@ test("unsafe water refuge moves to dry ground and gathers dirt before digging an
       b.entity.position = b.entity.position.offset(0, -1, 0);
   };
   const place = b.placeBlock;
-  b.placeBlock = async (block, face) => { await place(block, face); b.time.timeOfDay = 1000; };
+  b.placeBlock = async (block, face) => { await place(block, face); b.time.timeOfDay = 2000; };
   g._climbOut = async () => {};
   assert.equal((await g._refugio()).ok, true);
   assert.equal(events[0], "walk:8,64,2");
