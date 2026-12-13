@@ -9,6 +9,203 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("followup safety: failed home exit backs off, permits indoor work and retries after expiry", async t => {
+  const { g, items } = followupGame(); g.current.name = "explorar";
+  g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  let now = Date.now(), attempts = 0; t.mock.method(Date, "now", () => now);
+  g._crossHouse = async () => { attempts++; return false; };
+  assert.equal(await g._salirDeCasa(), false);
+  assert.equal(await g._salirDeCasa(), false);
+  assert.equal(attempts, 1);
+  assert.ok(g.memory.house.exitRetryAfter > now);
+  assert.equal(available(g.bot).includes("explorar"), false);
+  for (const food of [4, 10, 20]) {
+    g.bot.food = food;
+    assert.notEqual(nextAuto(g.bot, ["explorar"], g.memory), "explorar", `hunger ${food}`);
+  }
+  items.push({ name: "coal", count: 1 }, { name: "stick", count: 1 });
+  assert.equal(nextAuto(g.bot, [], g.memory), "antorchas");
+  now = g.memory.house.exitRetryAfter + 1;
+  g._crossHouse = async () => { attempts++; g.bot.entity.position = mp(-2, 64, 2); return true; };
+  assert.equal(await g._salirDeCasa(), true);
+  assert.equal(attempts, 2); assert.equal(g.memory.house.exitRetryAfter, undefined);
+});
+
+test("followup safety: failed unstuck exit ends the action before a second exit attempt", async t => {
+  const { g } = followupGame(); g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  let attempts = 0, actions = 0;
+  g._crossHouse = async () => { attempts++; return false; };
+  g._explorar = async () => { actions++; return { ok: true }; };
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  await g._run("explorar");
+  assert.equal(attempts, 1); assert.equal(actions, 0);
+  assert.equal(g.memory.actions.explorar.fail, 1);
+});
+
+test("followup safety: cancelled exit does not impose cooldown on its replacement job", async () => {
+  const { g } = followupGame(); g.memory.house = { x: 0, y: 64, z: 0 };
+  const rescue = { name: "respirar" };
+  g._crossHouse = async () => { g.current = rescue; return false; };
+  assert.equal(await g._salirDeCasa(), false);
+  assert.equal(g.memory.house.exitRetryAfter, undefined); assert.equal(g.current, rescue);
+});
+
+test("followup safety: nearby furnace uses a direct protected GoalNear without surface loops", async () => {
+  const { g } = followupGame(); g.current.name = "recoger_horno";
+  g.bot.entity.position = mp(28, 72, -180);
+  const pos = mp(8, 68, -174), mv = g.bot.pathfinder.movements;
+  const neighbors = mv.getNeighbors = () => [{ x: 9, y: 68, z: -174 }, { x: 9, y: 60, z: -174 }];
+  g._travel = async () => assert.fail("nearby furnace must not repeat surface waypoints");
+  g.bot.pathfinder.goto = async goal => {
+    assert.ok(goal instanceof g._libs.pf.goals.GoalNear);
+    assert.deepEqual([goal.x, goal.y, goal.z], [8, 68, -174]);
+    assert.deepEqual(mv.getNeighbors({}), [neighbors()[0]]);
+    g.bot.entity.position = pos.offset(1, 0, 0);
+  };
+  assert.equal(await g._approachFurnace(pos), true); assert.equal(mv.getNeighbors, neighbors);
+});
+
+test("followup safety: furnace access still crosses the house door and yields to rescue", async () => {
+  const { g } = followupGame(); g.current.name = "recoger_horno";
+  g.memory.house = { x: 20, y: 64, z: 0 };
+  const rescue = { name: "respirar" }; let entries = 0;
+  g._entrarACasa = async () => { entries++; g.current = rescue; return true; };
+  g.bot.pathfinder.goto = async () => assert.fail("old furnace job must stop at cancellation");
+  assert.equal(await g._approachFurnace(mp(22, 64, 2)), false);
+  assert.equal(entries, 1); assert.equal(g.current, rescue);
+});
+
+test("followup safety: two furnace action timeouts back off automatic and direct collection", async t => {
+  const { g } = followupGame(); g.current = null;
+  let now = Date.now(); t.mock.method(Date, "now", () => now);
+  const entry = { pos: { x: 8, y: 64, z: 2 }, input: "beef", out: "cooked_beef", n: 1, at: now - 60000 };
+  g.memory.furnaces = [entry];
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return { unref() {} }; });
+  g._unstuck = g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  const collect = g._recoger_horno; let attempts = 0;
+  g._recoger_horno = async () => { attempts++; return new Promise(() => {}); };
+  await g._run("recoger_horno");
+  assert.equal(mining.ACTIONS.recoger_horno.can(g.bot), true);
+  await g._run("recoger_horno");
+  assert.ok(g.memory.furnaceRetryAfter >= now + 5 * 60000);
+  assert.equal(mining.ACTIONS.recoger_horno.can(g.bot), false);
+  g.memory.foodPrep = true; g.bot.food = 10;
+  assert.equal(nextAuto(g.bot, [], g.memory), "explorar", "a cooled furnace must not freeze all food work");
+  g._recoger_horno = collect; g.bot.openFurnace = async () => assert.fail("cooling furnace must stay pending");
+  assert.equal((await g._recoger_horno()).ok, false);
+  assert.equal(g.memory.furnaces.length, 1);
+  now = g.memory.furnaceRetryAfter + 1;
+  assert.equal(mining.ACTIONS.recoger_horno.can(g.bot), true);
+  assert.equal(attempts, 2, "only the two timed-out jobs attempted collection");
+});
+
+test("followup safety: repeated failed furnace approaches back off without losing cooked output", async t => {
+  const { g } = followupGame(); g.current.name = "recoger_horno";
+  let now = Date.now(); t.mock.method(Date, "now", () => now);
+  g.memory.furnaces = [{ pos: { x: 8, y: 64, z: 2 }, input: "beef", out: "cooked_beef", n: 1, at: now - 60000 }];
+  g._approachFurnace = async () => false;
+  await g._recoger_horno(); now += 60000;
+  await g._recoger_horno();
+  assert.ok(g.memory.furnaceRetryAfter >= now + 5 * 60000);
+  assert.equal(g.memory.furnaces.length, 1);
+});
+
+function coveredFollowupGame() {
+  const fixture = followupGame(), { g, put } = fixture;
+  g.current.name = "refugio"; g.bot.health = 8;
+  const p = g.bot.entity.position;
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]])
+    for (const y of [0, 1]) put(p.offset(x, y, z), "dirt");
+  put(p.offset(0, 2, 0), "dirt");
+  const zombie = { name: "zombie", isValid: true, height: 1.8, position: p.offset(3, 0, 0) };
+  g.bot.entities[1] = zombie; g.bot.nearestEntity = filter => [zombie].find(filter);
+  return { ...fixture, zombie };
+}
+
+test("followup safety: furnace success clears access failures and cancelled travel does not count", async () => {
+  const { g, windows } = furnaceGame([]);
+  g.current = { name: "recoger_horno" }; g.memory.furnaceAccessFailures = 1;
+  g.memory.furnaces = [{ pos: { x: 1, y: 16, z: 0 }, input: "raw_iron", out: "iron_ingot", n: 1, at: Date.now() - 60000 }];
+  windows.get(mp(1).toString()).slot.output = { name: "iron_ingot", count: 1 };
+  assert.equal((await g._recoger_horno()).ok, true);
+  assert.equal(g.memory.furnaceAccessFailures, undefined);
+  g.memory.furnaces = [{ pos: { x: 1, y: 16, z: 0 }, input: "raw_iron", out: "iron_ingot", n: 1, at: Date.now() - 60000 }];
+  g._approachFurnace = async () => { g.current = { name: "respirar" }; return false; };
+  await g._recoger_horno(); assert.equal(g.memory.furnaceAccessFailures, undefined);
+});
+
+test("followup safety: stationary shelter defense hits through an opening but yields after aiming", async () => {
+  for (const cancelled of [false, true]) {
+    const { g, put, zombie, items } = coveredFollowupGame(), p = g.bot.entity.position.clone();
+    for (const y of [0, 1]) put(p.offset(1, y, 0), "air");
+    zombie.position = p.offset(2, 0, 0); items.push({ name: "stone_sword", count: 1 });
+    let hits = 0; g.bot.attack = target => { assert.equal(target, zombie); hits++; };
+    g.bot.pathfinder.setGoal = goal => assert.equal(goal, null);
+    g._eat = async () => {};
+    const rescue = { name: "respirar" };
+    g.bot.lookAt = async () => { if (cancelled) g.current = rescue; };
+    await g._guardShelter(zombie);
+    assert.equal(hits, cancelled ? 0 : 1); assert.deepEqual(g.bot.entity.position, p);
+    if (cancelled) assert.equal(g.current, rescue);
+  }
+});
+
+test("followup safety: a wounded bot does not resume outdoor work while a mob guards its cover", async t => {
+  const { g, zombie } = coveredFollowupGame();
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  let holds = 0;
+  g._holdShelter = async target => { assert.equal(target, zombie); holds++; return { ok: false }; };
+  g._unstuck = g._explorar = async () => assert.fail("must not open the shelter on the next automatic job");
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  await g._run("explorar"); assert.equal(holds, 1);
+});
+
+test("followup safety: critically wounded covered shelter does not switch to flight", () => {
+  const { g } = coveredFollowupGame(), job = g.current;
+  g._run = () => assert.fail("keep existing covered shelter job");
+  assert.equal(g._defendShelter(), false); assert.equal(g.current, job);
+});
+
+test("followup safety: covered escape eats until healed without opening the roof or chasing a mob", async t => {
+  const { g, zombie, at } = coveredFollowupGame(), p = g.bot.entity.position.clone();
+  g.current.name = "escapar";
+  g._exitCave = g._climbOut = async () => assert.fail("must stay covered");
+  g.bot.pathfinder.setGoal = goal => assert.equal(goal, null, "never pursue from cover");
+  g.bot.dig = async () => assert.fail("must preserve cover");
+  g.bot.attack = () => assert.fail("wall blocks the attack");
+  let meals = 0; g._eat = async () => { meals++; if (meals === 2) g.bot.health = 16; };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  assert.equal((await g._escapar(zombie)).ok, true);
+  assert.ok(meals >= 2); assert.deepEqual(g.bot.entity.position, p);
+  assert.equal(at(p.offset(0, 2, 0)).name, "dirt");
+});
+
+test("followup safety: incomplete recovery keeps cover on the next job even if the original mob leaves", async t => {
+  const { g, zombie } = coveredFollowupGame(); g.current.name = "escapar";
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return { unref() {} }; });
+  assert.equal((await g._escapar(zombie)).ok, false);
+  g.bot.health = 10; zombie.isValid = false;
+  let holds = 0; g._holdShelter = async () => { holds++; return { ok: false }; };
+  g._unstuck = g._explorar = async () => assert.fail("partial healing must not open the shelter");
+  // Keep the action timeout pending; the bounded hold above already exercised its waits.
+  t.mock.restoreAll(); t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  await g._run("explorar"); assert.equal(holds, 1);
+});
+
+test("followup safety: shelter wait continues healing after dawn and yields to oxygen rescue", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const cancelled of [false, true]) {
+    const { g } = coveredFollowupGame(), job = g.current, rescue = { name: "respirar" };
+    g.bot.time.timeOfDay = 1000;
+    let meals = 0;
+    g._eat = async () => { meals++; if (cancelled) g.current = rescue; else g.bot.health = meals < 2 ? 10 : 16; };
+    assert.equal(await g._waitShelterNight(job), !cancelled);
+    assert.ok(meals > 0); if (cancelled) assert.equal(g.current, rescue);
+  }
+});
+
 test("followup: kit replaces worn picks, carries two sound picks and retains seeds", () => {
   const worn = { name: "stone_pickaxe", count: 1, maxDurability: 131, durabilityUsed: 120 };
   const picks = Array.from({ length: 8 }, (_, slot) => ({ ...worn, slot, durabilityUsed: slot }));
@@ -1042,12 +1239,13 @@ test("a sheltered bot reacts to a zombie hit instead of only eating and roofing"
   assert.deepEqual(actions, [], "combat must not replace oxygen recovery");
 });
 
-test("sleeping at home or in a bed defends against a hostile at exactly four blocks", async t => {
+test("sleeping in an exposed home or bed defends against a hostile at exactly four blocks", async t => {
   t.mock.method(globalThis, "setTimeout", () => { throw Error("must defend before waiting"); });
   for (const method of ["_dormirEnCasa", "_dormirEnCama"]) for (const [health, expected] of [[10, "pelear"], [6, "escapar"]]) {
     const fixture = followupGame(), { g, put, items } = fixture;
     g.current.name = "refugio"; g.bot.time.timeOfDay = 14000; g.bot.health = health;
     g.memory.house = { x: 0, y: 64, z: 0, done: true }; completeShelterHouse(fixture);
+    put(mp(0, 64, 2), "oak_door", { open: true }); // Sin cobertura cerrada, sigue defendiéndose o escapando.
     g.memory.bed = [2, 64, 1]; put(mp(2, 64, 1), "red_bed");
     const mob = { name: "zombie", isValid: true, position: mp(5, 64, 2) };
     g.bot.nearestEntity = f => f(mob) ? mob : null;
