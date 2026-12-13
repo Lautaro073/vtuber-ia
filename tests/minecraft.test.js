@@ -9,6 +9,178 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("followup repair: dirt doorway crafts oak planks and a real door using or crafting a table", async () => {
+  for (const carried of [true, false]) {
+  const { g, put, at, items, events } = followupGame();
+  g.memory.house = { x: 8, y: 68, z: -177 };
+  g.bot.entity.position = mp(7.4, 68, -174.5);
+  const door = mp(8, 68, -175), tablePos = mp(7, 68, -173);
+  for (const y of [-1, 0, 1, 2]) put(door.offset(0, y, 0), y === -1 ? "oak_planks" : "dirt");
+  put(tablePos.offset(0, -1, 0), "dirt");
+  items.push({ name: "oak_log", count: 8 }, { name: "birch_log", count: 7 });
+  if (carried) items.push({ name: "crafting_table", count: 1 });
+  g.bot.registry.blocksByName.crafting_table = { id: 1 };
+  for (const name of ["oak_planks", "birch_planks"]) g.bot.registry.itemsByName[name] = {};
+  g.bot.findBlock = () => at(tablePos).name === "crafting_table" ? at(tablePos) : null;
+  const crafts = [];
+  g._craft = async name => {
+    crafts.push(name);
+    if (name === "oak_planks") {
+      const log = items.find(i => i.name === "oak_log"); assert.ok(log.count > 0); log.count--;
+      const planks = items.find(i => i.name === name);
+      if (planks) planks.count += 4; else items.push({ name, count: 4 });
+    } else if (name === "crafting_table") {
+      const planks = items.find(i => i.name === "oak_planks"); assert.ok(planks.count >= 4);
+      planks.count -= 4; items.push({ name, count: 1 });
+    } else {
+      assert.equal(name, "oak_door"); assert.equal(at(tablePos).name, "crafting_table");
+      assert.ok(items.find(i => i.name === "oak_planks").count >= 6);
+      items.find(i => i.name === "oak_planks").count -= 6; items.push({ name, count: 3 });
+    }
+    return true;
+  };
+  const place = g.bot.placeBlock;
+  g.bot.placeBlock = async (ref, face) => {
+    await place(ref, face);
+    if (g.bot.heldItem.name === "oak_door") put(door.offset(0, 1, 0), "oak_door", { half: "upper", open: false });
+  };
+  // Keep the real _table/_placeNear path, with one supported placement outside the protected shell.
+  assert.equal(await g._entrarACasa(), true);
+  assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 1, 0)).name, "oak_door");
+  assert.equal(at(door.offset(0, 2, 0)).name, "dirt", "leave the lintel intact");
+  assert.equal(events.filter(s => s === "dig:dirt").length, 2);
+  assert.ok(crafts.includes("oak_door")); assert.equal(g._doorRepair, undefined);
+  assert.equal(crafts.includes("crafting_table"), !carried);
+  }
+});
+
+test("followup repair: door preparation yields to air rescue before opening the wall", async () => {
+  const { g, put, items, events } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  for (const y of [63, 64, 65]) put(mp(0, y, 2), "dirt");
+  items.push({ name: "oak_log", count: 8 });
+  g.bot.registry.blocksByName.crafting_table = { id: 1 };
+  g._planks = async () => { g.current = { name: "respirar" }; };
+  g._table = async () => assert.fail("old repair cannot place a table");
+  assert.equal(await g._repairHouseDoor({ x: 0, y: 64, z: 2 }), false);
+  assert.equal(g.current.name, "respirar");
+  assert.equal(events.some(s => s.startsWith("dig:")), false);
+});
+
+test("followup repair: shelter action outlives its deadline until daylight and hostiles clear", async t => {
+  const { g, zombie } = coveredFollowupGame(); g.bot.health = 20; g.bot.time.timeOfDay = 14000;
+  const timers = []; let now = 10000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { const timer = { fn, ms, unref() {} }; timers.push(timer); return timer; });
+  const cleared = []; t.mock.method(globalThis, "clearTimeout", timer => cleared.push(timer));
+  g._eat = g._equipArmor = g._scheduleAuto = g._checkFootProgress = async () => true;
+  g._defendShelter = () => false;
+  g._refugio = async () => { g._shelteredJob = g.current; return await g._waitShelterNight(g.current) ? { ok: true } : null; };
+  let finished = false;
+  const run = g._run("refugio").then(() => { finished = true; });
+  const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
+  await flush();
+  const deadline = timers.find(timer => timer.ms === 660000); assert.ok(deadline);
+  now += 660000; deadline.fn(); await flush();
+  assert.equal(finished, false, "night must retain the refuge job beyond eleven minutes");
+  assert.equal(g.current.name, "refugio");
+  g.bot.time.timeOfDay = 2000;
+  const retry = timers.find(timer => timer.ms === 30000); assert.ok(retry);
+  now += 30000; retry.fn(); await flush();
+  assert.equal(finished, false, "daylight with a nearby zombie still needs cover");
+  zombie.isValid = false;
+  timers.find(timer => timer.ms === 500).fn(); await run;
+  assert.equal(g.memory.actions.refugio.ok, 1); assert.equal(g.memory.shelterFailedAt, undefined);
+  assert.ok(cleared.includes(timers.at(-1)), "finished shelter clears its deadline timer");
+});
+
+test("followup repair: a stalled shelter still times out once it is safe outside", async t => {
+  const { g } = followupGame(); const timers = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { timers.push({ fn, ms }); return { unref() {} }; });
+  g._refugio = async () => new Promise(() => {});
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  const run = g._run("refugio");
+  timers.find(timer => timer.ms === 660000).fn(); await run;
+  assert.equal(g.memory.actions.refugio.fail, 1);
+});
+
+test("followup repair: failed furnace load pauses direct and automatic retries until stock changes or five minutes pass", async t => {
+  const { g, inventory } = furnaceGame([["raw_iron", 4], ["coal", 2]]);
+  let now = 10000, opens = 0;
+  t.mock.method(Date, "now", () => now);
+  g.bot.openFurnace = async () => { opens++; throw Error("window unavailable"); };
+  assert.equal((await g._fundir()).ok, false); assert.ok(opens > 0);
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false);
+  const first = opens;
+  await g._fundir(); assert.equal(opens, first);
+  inventory.reverse(); assert.equal(mining.ACTIONS.fundir.can(g.bot), false, "slot organization is not new stock");
+  inventory.find(i => i.name === "coal").count++;
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), true);
+  await g._fundir(); assert.ok(opens > first); assert.equal(mining.ACTIONS.fundir.can(g.bot), false);
+  now += 299999; assert.equal(mining.ACTIONS.fundir.can(g.bot), false);
+  now++; assert.equal(mining.ACTIONS.fundir.can(g.bot), true);
+});
+
+test("followup repair: stone sword melee stops the digging chase and keeps hitting on cooldown", async t => {
+  const { g, items } = followupGame(), b = g.bot;
+  g.current.name = "pelear"; items.push({ name: "stone_sword", count: 1 });
+  const mob = { name: "zombie", isValid: true, height: 1.8, position: b.entity.position.offset(2.8, 0, 0) };
+  let now = 10000, goal, stops = 0; const hits = [];
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; b.heldItem = { name: "stone_pickaxe" }; queueMicrotask(fn); return {}; });
+  b.pathfinder.setGoal = next => { goal = next; };
+  b.stopDigging = () => { stops++; }; g._equipArmor = async () => {};
+  b.attack = () => {
+    assert.equal(goal, null, "pathfinder must stop digging and moving at melee range");
+    assert.equal(b.heldItem.name, "stone_sword"); hits.push(now);
+    if (hits.length === 6) mob.isValid = false;
+  };
+  await g._fight(mob);
+  assert.equal(hits.length, 6); assert.ok(hits[5] - hits[0] <= 3500); assert.ok(stops > 0);
+});
+
+test("followup repair: furnace pause records inventory after a failed input transfer and clears after success", async t => {
+  const { g, inventory, windows } = furnaceGame([["raw_iron", 4], ["coal", 2]]);
+  let now = 10000; t.mock.method(Date, "now", () => now);
+  const window = [...windows.values()][0], insert = window.putInput;
+  window.putInput = async () => { throw Error("input rejected after fuel transfer"); };
+  assert.equal((await g._fundir()).ok, false);
+  assert.equal(inventory.find(i => i.name === "coal").count, 1);
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false, "spent fuel must not immediately invalidate the pause");
+  g.memory.furnaceLoadFailure = JSON.parse(JSON.stringify(g.memory.furnaceLoadFailure));
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false, "pause survives memory serialization");
+  window.putInput = insert; now += 300000;
+  assert.equal((await g._fundir()).ok, true);
+  assert.equal(g.memory.furnaceLoadFailure, undefined);
+});
+
+test("followup repair: furnace action timeout pauses loading without delaying collection", async t => {
+  const { g } = furnaceGame([["raw_iron", 4], ["coal", 2]]); const timers = [];
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { timers.push({ fn, ms }); return { unref() {} }; });
+  g._fundir = async () => new Promise(() => {});
+  g._unstuck = g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  const run = g._run("fundir");
+  timers.find(timer => timer.ms === 300000).fn(); await run;
+  assert.equal(mining.ACTIONS.fundir.can(g.bot), false);
+  g.memory.furnaces = [{ pos: { x: 1, y: 16, z: 0 }, input: "beef", out: "cooked_beef", n: 1, at: Date.now() - 60000 }];
+  assert.equal(mining.ACTIONS.recoger_horno.can(g.bot), true);
+});
+
+test("followup repair: an extended shelter deadline yields to cancellation without touching rescue", async t => {
+  const { g } = followupGame(); g.bot.time.timeOfDay = 14000;
+  const timers = [], rescue = { name: "respirar" }; let release;
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { const timer = { fn, ms, unref() {} }; timers.push(timer); return timer; });
+  g._refugio = async () => new Promise(resolve => { release = resolve; });
+  g._eat = g._equipArmor = g._scheduleAuto = async () => assert.fail("old shelter must not finish a rescue");
+  const run = g._run("refugio");
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  timers.find(timer => timer.ms === 660000).fn();
+  g._cancel(); g.current = rescue;
+  timers.find(timer => timer.ms === 30000).fn();
+  release(null); await run;
+  assert.equal(g.current, rescue); assert.equal(g.memory.actions.refugio, undefined);
+});
+
 test("followup route: ascending clears the launch ceiling, including on the return trip", async t => {
   t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
   const { g, put, at } = followupGame(); g.current.name = "profundo";
