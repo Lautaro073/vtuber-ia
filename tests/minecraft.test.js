@@ -727,16 +727,124 @@ test("followup door: a door that never confirms open is diagnosed and replaced o
   assert.ok(events.some(s => /diagnóstico.*abrir.*iron_door/.test(s)));
 });
 
+function pitExitFollowupGame() {
+  const fixture = followupGame(), { g, put } = fixture;
+  g.current.name = "explorar";
+  g.memory.house = { x: 8, y: 68, z: -177, done: true, exitRetryAfter: Date.now() + 120000 };
+  g.memory.shelterPit = { entrance: [20, 70, -179] };
+  g.bot.entity.position = mp(20, 67, -179);
+  for (let x = 19; x <= 25; x++) for (let z = -180; z <= -178; z++)
+    for (let y = 66; y <= 69; y++) put(mp(x, y, z), "dirt");
+  put(mp(20, 67, -179), "air"); put(mp(20, 68, -179), "air");
+  return fixture;
+}
+
+test("pit exit followup: an unsafe pit backs off outdoor planning without blaming the distant house", async t => {
+  const { g, events, put } = pitExitFollowupGame(), b = g.bot;
+  let now = Date.now(); t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  const zombie = { name: "zombie", isValid: true, position: b.entity.position.offset(3, 0, 0) };
+  b.nearestEntity = filter => [zombie].find(filter);
+  g._salirDeCasa = g._climbOut = async () => assert.fail("do not approach the house or open an unsafe pit");
+  g._eat = g._equipArmor = g._scheduleAuto = async () => {};
+  g._event = text => events.push(text);
+  const housePause = g.memory.house.exitRetryAfter;
+  await g._run("explorar");
+  assert.equal(g.memory.actions.explorar.fail, 1);
+  assert.ok(events.some(s => /pozo|refugio/.test(s) && /salir|salida/.test(s)));
+  assert.equal(events.some(s => /salir de casa/.test(s)), false);
+  assert.equal(g.memory.house.exitRetryAfter, housePause);
+  for (const food of [4, 10, 20]) {
+    b.food = food;
+    g.memory.plan = { items: [{ actions: ["explorar", "cazar", "madera", "profundo"], priority: "principal" }] };
+    for (let i = 0; i < 4; i++) {
+      assert.equal(nextAuto(b, ["explorar"], g.memory), undefined, `food ${food}, retry ${i}`);
+      assert.equal(available(b).some(a => ["explorar", "cazar", "madera", "profundo", "minar"].includes(a)), false);
+    }
+  }
+  b.oxygenLevel = 5; put(b.entity.position.offset(0, 1, 0), "water");
+  assert.equal(nextAuto(b, [], g.memory), "respirar", "the pause must not delay emergency breathing");
+  b.oxygenLevel = 20; put(b.entity.position.offset(0, 1, 0), "air");
+  b.time.timeOfDay = 14000; g.memory.shelterFailedAt = now;
+  assert.equal(nextAuto(b, [], g.memory), "refugio", "night shelter remains available during the pause");
+  b.time.timeOfDay = 6000;
+  now += 120001;
+  assert.equal(available(b).includes("explorar"), true, "retry becomes eligible after two minutes");
+  assert.equal(nextAuto(b, [], g.memory), "explorar");
+});
+
+test("pit exit followup: failed pillar ascent digs a staircase through dirt outside the house", async t => {
+  const { g, at, events } = pitExitFollowupGame(), b = g.bot;
+  g._salirDeCasa = async () => assert.fail("the pit is twelve blocks from the door");
+  b.pathfinder.goto = async () => {}; // Paper cannot find a walking route out of the sealed pit.
+  b.setControlState = (key, value) => {
+    if (key === "forward" && value) b.entity.position = b.entity.position.offset(1, 1, 0);
+  };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  assert.notEqual(await g._unstuck(), false);
+  assert.ok(b.entity.position.y >= 70, "reaches the entrance height without carried building blocks");
+  assert.equal(at(mp(20, 69, -179)).name, "air", "opens the dirt cap");
+  assert.ok(events.filter(s => s === "dig:dirt").length >= 3, "digs the headroom for the stairs");
+  assert.equal(g.memory.shelterPit, undefined, "only forgets the pit once outside");
+  assert.equal(available(b).includes("explorar"), true, "the distant house pause does not block exploration");
+});
+
+test("pit exit followup: a failed staircase pauses only at that pit and preserves its entrance", async t => {
+  const { g } = pitExitFollowupGame(), b = g.bot;
+  let now = Date.now(); t.mock.method(Date, "now", () => now);
+  g._climbOut = async () => {};
+  g._climbUp = async () => false;
+  assert.equal(await g._unstuck(), false);
+  assert.deepEqual(g.memory.shelterPit.entrance, [20, 70, -179]);
+  assert.equal(nextAuto(b, [], g.memory), undefined);
+  b.entity.position = mp(24, 70, -179);
+  assert.equal(available(b).includes("explorar"), true, "a rescue moving her out must not carry the pause along");
+  b.entity.position = mp(20, 67, -179); now += 120001;
+  assert.equal(available(b).includes("explorar"), true);
+});
+
+test("pit exit followup: cancelling ascent cannot dig stairs or pause the replacement job", async () => {
+  const { g } = pitExitFollowupGame(), b = g.bot, rescue = { name: "respirar" };
+  g._climbOut = async () => { g.current = rescue; };
+  g._climbUp = async () => assert.fail("old ascent must stop on cancellation");
+  await g._unstuck();
+  assert.equal(g.current, rescue);
+  assert.equal(available(b).includes("explorar"), true);
+  assert.ok(g.memory.shelterPit);
+});
+
+test("pit exit followup: partial ascent pauses at the last reached step instead of the old pit floor", async () => {
+  const { g } = pitExitFollowupGame(), b = g.bot;
+  g._climbOut = async () => { b.entity.position = mp(22, 68, -179); };
+  g._climbUp = async () => false;
+  assert.equal(await g._unstuck(), false);
+  assert.deepEqual(g.memory.shelterPit.entrance, [20, 70, -179]);
+  assert.equal(available(b).includes("explorar"), false);
+  assert.equal(nextAuto(b, [], g.memory), undefined);
+  g._climbOut = g._climbUp = async () => assert.fail("partial ascent must also wait before retrying");
+  assert.equal(await g._unstuck(), false);
+  b.entity.position.x = 26;
+  assert.equal(available(b).includes("explorar"), true, "a rescue releases the local pause even when position is mutated in place");
+});
+
 test("followup safety: failed home exit backs off, permits indoor work and retries after expiry", async t => {
   const { g, items } = followupGame(); g.current.name = "explorar";
   g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 }, { name: "torch", count: 8 });
+  const cows = Array.from({ length: 4 }, (_, id) => ({ id, name: "cow", position: mp(3 + id, 64, 2) }));
+  g.bot.entities = Object.fromEntries(cows.map(cow => [cow.id, cow]));
+  g.bot.nearestEntity = filter => cows.find(filter);
+  g.bot.registry.blocksByName.oak_log = { id: 1, name: "oak_log" };
+  g.bot.findBlocks = () => [mp(3, 64, 2)];
+  const outdoor = ["explorar", "cazar", "madera", "profundo", "minar"];
+  for (const action of outdoor) assert.equal(available(g.bot).includes(action), true, `${action} is otherwise eligible`);
   let now = Date.now(), attempts = 0; t.mock.method(Date, "now", () => now);
   g._crossHouse = async () => { attempts++; return false; };
   assert.equal(await g._salirDeCasa(), false);
   assert.equal(await g._salirDeCasa(), false);
   assert.equal(attempts, 1);
   assert.ok(g.memory.house.exitRetryAfter > now);
-  assert.equal(available(g.bot).includes("explorar"), false);
+  for (const action of outdoor) assert.equal(available(g.bot).includes(action), false, `${action} must respect the pause`);
   for (const food of [4, 10, 20]) {
     g.bot.food = food;
     assert.notEqual(nextAuto(g.bot, ["explorar"], g.memory), "explorar", `hunger ${food}`);
