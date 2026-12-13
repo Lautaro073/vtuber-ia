@@ -9,6 +9,237 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("followup route: ascending clears the launch ceiling, including on the return trip", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, put, at } = followupGame(); g.current.name = "profundo";
+  g.bot.entity.position = mp(19.5, 75, 32.5);
+  const target = mp(19, 76, 31), ceiling = mp(19, 77, 32);
+  put(target.offset(0, -1, 0), "stone"); put(ceiling, "dirt");
+  g.bot.setControlState = () => {};
+  g._walkTo = async p => { if (at(ceiling).boundingBox === "block") return false; g.bot.entity.position = p; return true; };
+  assert.equal(await g._retrace([target]), true);
+  assert.equal(at(ceiling).name, "air");
+});
+
+test("followup route: two failed walks repair a missing stair support and retry in either direction", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const forward of [false, true]) {
+    const { g, put, at, items } = followupGame(); g.current.name = "profundo";
+    g.bot.entity.position = mp(29.49, 67.92, 32.5);
+    const target = mp(30, 66, 32), floor = target.offset(0, -1, 0);
+    put(floor.offset(0, -1, 0), "stone"); items.push({ name: "cobblestone", count: 8 });
+    let attempts = 0; g.bot.setControlState = () => {};
+    g._walkTo = async p => { attempts++; if (at(floor).boundingBox !== "block") return false; g.bot.entity.position = p; return true; };
+    assert.equal(await g._retrace([target], forward), true);
+    assert.equal(at(floor).name, "cobblestone"); assert.ok(attempts >= 3);
+  }
+});
+
+test("followup door: discovers the real west-wall door instead of aiming at a solid wall", async () => {
+  const { g, put, at, events } = followupGame();
+  g.memory.house = { x: 8, y: 68, z: -177 }; g.bot.entity.position = mp(11, 68, -174);
+  put(mp(8, 68, -175), "oak_planks"); put(mp(8, 69, -175), "oak_planks");
+  put(mp(8, 68, -174), "oak_door", { open: false, half: "lower", facing: "east" });
+  g.bot.pathfinder.goto = async goal => {
+    if (goal.z !== -174) throw Error("wrong doorway");
+    g.bot.entity.position = mp(goal.x, goal.y, goal.z);
+  };
+  assert.equal(await g._salirDeCasa(), true);
+  assert.deepEqual(mining.houseDoor(g.memory.house), { x: 8, y: 68, z: -174 });
+  assert.equal(at(mp(8, 68, -175)).name, "oak_planks");
+  assert.ok(events.some(s => /puerta.*real/.test(s)));
+});
+
+test("followup shelter: an occupied unfinished house counts even with its exit blocked", async () => {
+  const { g, put } = followupGame(); g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g.memory.house = { x: 0, y: 64, z: 0, done: false, blocks: 71, furniture: ["door"], exitRetryAfter: Date.now() + 120000 };
+  put(mp(0, 64, 2), "oak_door", { open: false });
+  g.bot.waitForChunksToLoad = async () => {};
+  let secured = 0; g._secureHouse = async () => { secured++; return true; };
+  g._goto = async () => false;
+  g._waitShelterNight = async () => true;
+  g._shelterGround = async () => assert.fail("stay in the house");
+  assert.equal((await g._refugio()).ok, true); assert.equal(secured, 1);
+});
+
+test("followup mining: crafts a stone spare before descending, never counts wood or duplicates healthy picks", async () => {
+  for (const supplied of [false, true]) {
+    const { g, inventory } = branchMiningGame();
+    inventory[0].maxDurability = 131;
+    inventory.push({ name: supplied ? "stone_pickaxe" : "wooden_pickaxe", count: 1, maxDurability: 131 },
+      { name: "cobblestone", count: 6 }, { name: "stick", count: 4 });
+    let made = 0; g._table = async () => ({});
+    g._craft = async name => { assert.equal(name, "stone_pickaxe"); made++; inventory.push({ name, count: 1, maxDurability: 131 }); return true; };
+    g._stockTorches = async () => { g.current = { name: "respirar" }; };
+    await g._profundo(); assert.equal(made, supplied ? 0 : 1);
+  }
+});
+
+test("followup mining: a failed ore return continues stairs from the current safe cell", async () => {
+  let gatherings = 0;
+  const { g, steps } = branchMiningGame(({ g }, steps) => { if (steps.length === 2) g.bot.food = 6; });
+  g.memory.mine = null; g.bot.entity.position = mp(20, 76, 32);
+  g._harvest = async () => { if (++gatherings === 1) g.bot.entity.position = mp(32, 62, 30); return 0; };
+  g._goto = async () => false;
+  await g._profundo();
+  assert.equal(steps.length, 2); assert.deepEqual(steps[1].slice(0, 3), [32, 62, 30]);
+  assert.deepEqual(g.memory.mine.top, [20, 76, 32], "keep the known surface entrance when a detour has no complete recorded connection");
+  const points = [...(g.memory.mine?.trail || []), ...(g.memory.mine ? [g.memory.mine.bottom] : [])];
+  for (let i = 1; i < points.length; i++) assert.ok(points[i].every((n, j) => Math.abs(n - points[i - 1][j]) <= 1), "persist only contiguous stairs");
+});
+
+test("followup shelter: uses a safe pit underfoot without searching remote ground", async () => {
+  const { g, put, items } = followupGame(), p = g.bot.entity.position.floored();
+  for (let d = 1; d <= 4; d++) put(p.offset(0, -d, 0), "dirt");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(p.offset(x, -1, z), "dirt");
+  items.push({ name: "wooden_pickaxe", count: 1 });
+  g.bot.findBlocks = () => assert.fail("dig at the current safe spot first");
+  assert.deepEqual(await g._shelterGround(() => true), p);
+});
+
+test("followup route: fractional height is not an arrived stair and the next ascent still jumps", async t => {
+  const { g } = followupGame(), b = g.bot; g.current.name = "profundo";
+  b.entity.position = mp(29.49, 67.92, 32.5);
+  let jumping = false, settled = false;
+  b.setControlState = (key, value) => { if (key === "jump") jumping = value; };
+  g._walkTo = async () => assert.fail("settle at the existing step before advancing");
+  t.mock.method(globalThis, "setTimeout", fn => {
+    if (!settled) { b.entity.position.y = 67; settled = true; }
+    else { assert.equal(jumping, true); b.entity.position = mp(28.5, 68, 32.5); }
+    queueMicrotask(fn); return {};
+  });
+  assert.equal(await g._retrace([mp(29, 67, 32)], true), true); assert.equal(settled, true);
+  b.entity.position = mp(29.49, 67.92, 32.5);
+  assert.equal(await g._retrace([mp(28, 68, 32)]), true);
+});
+
+test("followup mining: a corrupt saved stair link continues digging at the last reachable step", async () => {
+  const { g, steps } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+  g.memory.mine = { top: [28, 68, 32], trail: [[28, 68, 32], [29, 67, 32]], bottom: [32, 62, 30] };
+  g.bot.entity.position = mp(28.5, 68, 32.5);
+  const retrace = g._retrace;
+  g._retrace = async (route, forward) => {
+    if (forward) assert.ok(route.every(p => p.distanceTo(mp(32, 62, 30)) > 1), "do not pretend the ore endpoint is adjacent");
+    return retrace(route, forward);
+  };
+  await g._profundo(); assert.deepEqual(steps[0].slice(0, 3), [29, 67, 32]);
+});
+
+test("followup mining: grounded ore detours are recorded and listeners always removed", async () => {
+  const { g } = followupGame(), b = Object.assign(new EventEmitter(), g.bot); g.bot = b;
+  const tracking = g._trackMineWalk();
+  b.entity.position = mp(29.5, 67, 32.5); b.emit("physicsTick"); b.emit("physicsTick");
+  b.entity.position = mp(30.5, 66.92, 32.5); b.emit("physicsTick");
+  b.entity.position = mp(30.5, 66, 32.5); b.entity.onGround = false; b.emit("physicsTick");
+  b.entity.onGround = true; b.emit("physicsTick");
+  assert.deepEqual(tracking.points, [mp(29, 67, 32), mp(30, 66, 32)]);
+  tracking.stop(); assert.equal(b.listenerCount("physicsTick"), 0);
+});
+
+test("followup mining: an active stone pick plus a healthy spare does not craft a third", async () => {
+  const { g, items } = followupGame(); g.current.name = "herramientas";
+  items.push({ name: "stone_pickaxe", count: 1, maxDurability: 131, durabilityUsed: 90 },
+    { name: "stone_pickaxe", count: 1, maxDurability: 131 }, { name: "stone_sword", count: 1 },
+    { name: "stone_axe", count: 1 }, { name: "stone_shovel", count: 1 }, { name: "cobblestone", count: 64 });
+  g._planks = async () => assert.fail("41 uses in the active pick plus a full spare is enough");
+  assert.equal((await g._herramientas()).ok, false);
+});
+
+test("followup door: replaces an impassable door once, confirms crossing and keeps surrounding walls", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, put, at, items, events } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 }; const p = mp(0, 64, 2);
+  put(p.offset(0, -1, 0), "oak_planks"); put(p, "oak_door", { open: false, facing: "north" });
+  put(p.offset(0, 1, 0), "oak_door", { half: "upper" }); put(mp(0, 64, 1), "oak_planks");
+  items.push({ name: "oak_door", count: 1 });
+  let replaced = false;
+  g.bot.setControlState = () => {};
+  g.bot.pathfinder.goto = async goal => { if (goal.x < 0 && !replaced) return; g.bot.entity.position = mp(goal.x, goal.y, goal.z); };
+  g.bot.placeBlock = async () => { replaced = true; put(p, "oak_door", { open: false, facing: "west" }); };
+  assert.equal(await g._salirDeCasa(), true); assert.equal(replaced, true);
+  assert.equal(events.filter(s => s === "dig:oak_door").length, 2);
+  assert.equal(at(mp(0, 64, 1)).name, "oak_planks"); assert.equal(g._doorRepair, undefined);
+  assert.ok(events.some(s => /diagnóstico/.test(s) && /north/.test(s)));
+});
+
+test("followup door: replacement yields after equip and never breaks a wall without a replacement", async () => {
+  for (const cancel of [false, true]) {
+    const { g, put, items, events } = followupGame(); g.memory.house = { x: 0, y: 64, z: 0 };
+    put(mp(0, 63, 2), "dirt"); put(mp(0, 64, 2), "oak_door");
+    g._craftFurniture = async () => false;
+    if (cancel) { items.push({ name: "oak_door", count: 1 }); g.bot.equip = async () => { g.current = { name: "respirar" }; }; }
+    assert.equal(await g._repairHouseDoor({ x: 0, y: 64, z: 2 }), false);
+    if (!cancel) assert.ok(!events.some(s => s.startsWith("dig:")));
+    assert.equal(g._doorRepair, undefined);
+  }
+});
+
+test("followup shelter: a safe pit uses its own drops and leaves two blocks below the cap", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, put, at, items } = followupGame(), b = g.bot, p = b.entity.position.floored();
+  g.current.name = "refugio"; b.time.timeOfDay = 14000; b.waitForChunksToLoad = async () => {};
+  for (let d = 1; d <= 4; d++) put(p.offset(0, -d, 0), "dirt");
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) put(p.offset(x, -1, z), "dirt");
+  g._gatherShelterDirt = async () => assert.fail("the pit itself supplies the cap");
+  b.dig = async block => {
+    put(block.position, "air"); b.entity.position.y--;
+    if (!items.length) items.push({ name: "dirt", count: 0 }); items[0].count++;
+  };
+  g._waitShelterNight = async () => {
+    assert.equal(at(p.offset(0, -1, 0)).name, "dirt");
+    assert.equal(b.entity.position.y, p.y - 3);
+    assert.equal(at(p.offset(0, -2, 0)).name, "air"); return true;
+  };
+  g._climbOut = async () => {};
+  assert.equal((await g._refugio()).ok, true);
+});
+
+test("followup shelter: an interrupted shelter keeps night priority after fleeing underground", async () => {
+  const { g } = followupGame(); g.current.name = "refugio"; g.bot.time.timeOfDay = 14000;
+  g._defendShelter = () => { g.current = { name: "escapar" }; return true; };
+  await g._refugio();
+  g.bot.entity.position = mp(4, 40, 2); g.bot.blockAt = caveBlocks(g.bot);
+  assert.equal(nextAuto(g.bot, [], g.memory), "refugio");
+});
+
+test("followup shelter: already inside closes its real door before repairing and waiting", async () => {
+  const { g, put, at } = followupGame(); g.memory.house = { x: 0, y: 64, z: 0 };
+  const door = mp(0, 64, 3); put(door, "oak_door", { open: true });
+  g._secureHouse = async () => { assert.equal(at(door).getProperties().open, false); return true; };
+  g._waitShelterNight = async () => true;
+  assert.equal((await g._dormirEnCasa()).ok, true);
+});
+
+test("followup shelter: a missing door must be sealed before an unfinished house counts as cover", async () => {
+  const f = followupGame(), { g, put, at, items } = f;
+  g.memory.house = { x: 0, y: 64, z: 0, material: "dirt" }; completeShelterHouse(f);
+  put(mp(0, 64, 2), "air"); put(mp(0, 65, 2), "air");
+  assert.equal(await g._secureHouse(), false);
+  items.push({ name: "dirt", count: 4 });
+  assert.equal(await g._secureHouse(), true);
+  assert.equal(at(mp(0, 64, 2)).name, "dirt"); assert.equal(at(mp(0, 65, 2)).name, "dirt");
+});
+
+test("followup route: local repair cannot place a stair inside the bot's body", async () => {
+  const { g, put, items } = followupGame();
+  g.bot.entity.position = mp(30.5, 86, 32.5); put(mp(30, 85, 32), "stone");
+  items.push({ name: "cobblestone", count: 8 });
+  let placed = 0; g.bot.placeBlock = async () => { placed++; };
+  assert.equal(await g._repairMineStep(mp(30, 87, 32), Infinity, () => true), false);
+  assert.equal(placed, 0, "a vertical ascent needs a different launch cell");
+});
+
+test("followup door: a door that never confirms open is diagnosed and replaced once", async () => {
+  const { g, put, at, events } = followupGame(); g.memory.house = { x: 0, y: 64, z: 0 };
+  const p = mp(0, 64, 2); put(p, "iron_door", { open: false, facing: "north" });
+  const activate = g.bot.activateBlock; let broken = true, replaced = 0;
+  g.bot.activateBlock = async block => { if (!broken) await activate(block); };
+  g._waitBlock = async (q, predicate) => predicate(at(q));
+  g._repairHouseDoor = async () => { replaced++; broken = false; put(p, "oak_door", { open: false, facing: "west" }); return true; };
+  assert.equal(await g._salirDeCasa(), true); assert.equal(replaced, 1);
+  assert.ok(events.some(s => /diagnóstico.*abrir.*iron_door/.test(s)));
+});
+
 test("followup safety: failed home exit backs off, permits indoor work and retries after expiry", async t => {
   const { g, items } = followupGame(); g.current.name = "explorar";
   g.memory.house = { x: 0, y: 64, z: 0, done: true };
@@ -2299,6 +2530,19 @@ test("live dig guard preserves house shell during travel and unburying but permi
   b.equip = async () => { g.current = { name: "explorar" }; };
   await assert.rejects(b.dig(block(mp(52, 68, 178))), /casa/);
   assert.equal(dug.length, 3, "recheck protection after equipping yields to another action");
+  g.current = { name: "explorar" }; b.pathfinder.bestHarvestTool = () => null;
+  const door = { ...block(mp(51, 68, 177)), name: "oak_door" };
+  await assert.rejects(b.dig(door), /puertas/);
+  g._doorRepair = { bot: b, job: g.current, house: g.memory.house, cells: [door.position] };
+  await b.dig(door);
+  await assert.rejects(b.dig(block(mp(51, 68, 178))), /casa/);
+  g._doorRepair = undefined;
+  await assert.rejects(b.dig(door), /puertas/);
+  const worn = { name: "stone_pickaxe", type: 2, maxDurability: 131, durabilityUsed: 120 }, spare = { ...worn, durabilityUsed: 0 };
+  inventory.items = () => [worn, spare]; b.pathfinder.bestHarvestTool = () => worn;
+  let equipped; b.equip = async item => { equipped = item; };
+  await b.dig({ ...block(mp(50, 68, 177)), name: "stone", harvestTools: { 2: true } });
+  assert.equal(equipped, spare, "the live wrapper must not re-equip the worn pick chosen by pathfinder");
 });
 
 test("profundo never uses its vertical fallback on a newly protected house floor", async () => {
