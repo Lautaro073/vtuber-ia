@@ -35,10 +35,159 @@ function doorRecoveryGame() {
   g.memory.house = { x: 8, y: 68, z: -177, material: "dirt" };
   const door = mp(8, 68, -175);
   for (let x = 7; x <= 13; x++) for (let z = -178; z <= -172; z++) put(mp(x, 67, z), "dirt");
+  put(door.offset(0, 2, 0), "dirt");
   g.bot.entity.position = mp(7.5, 68, -174.5);
   items.push({ name: "oak_door", count: 3 });
   return { ...fixture, door };
 }
+
+test("door opening: two air cells marked undiggable by Mineflayer accept a real two-block door", async () => {
+  for (const name of ["air", "cave_air", "void_air"]) {
+    const { g, put, at, door, events } = doorRecoveryGame();
+    g.bot.entity.position = mp(7.5, 68.9, -174.4);
+    for (const q of [door, door.offset(0, 1, 0)]) {
+      put(q, name); Object.assign(at(q), { boundingBox: "empty", diggable: false });
+    }
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true, name);
+    assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 1, 0)).name, "oak_door");
+    assert.equal(at(door.offset(0, -1, 0)).name, "dirt"); assert.equal(at(door.offset(0, 2, 0)).name, "dirt");
+    assert.equal(events.some(s => s.startsWith("dig:")), false, "air needs no digging");
+  }
+});
+
+test("door opening: a mixed air and dirt opening clears only its occupied cell", async () => {
+  for (const dy of [0, 1]) {
+    const { g, put, at, door, events } = doorRecoveryGame();
+    for (const y of [0, 1]) {
+      put(door.offset(0, y, 0), y === dy ? "dirt" : "air");
+      at(door.offset(0, y, 0)).diggable = y === dy;
+    }
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+    assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 1, 0)).name, "oak_door");
+    assert.equal(events.filter(s => s.startsWith("dig:")).length, 1);
+  }
+});
+
+test("door opening: existing non-solid door halves are cleared before replacing the door", async () => {
+  const { g, put, at, door, events } = doorRecoveryGame();
+  for (const dy of [0, 1]) {
+    put(door.offset(0, dy, 0), "oak_door", { half: dy ? "upper" : "lower" });
+    Object.assign(at(door.offset(0, dy, 0)), { boundingBox: "empty", diggable: true });
+  }
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.equal(events.filter(s => s === "dig:oak_door").length, 2);
+  assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 1, 0)).name, "oak_door");
+});
+
+test("door opening: floor and lintel must both be loaded solid blocks before opening the wall", async () => {
+  for (const dy of [-1, 2]) for (const name of ["air", "water", null]) {
+    const { g, put, at, door, events } = doorRecoveryGame(), q = door.offset(0, dy, 0);
+    put(door, "dirt"); put(door.offset(0, 1, 0), "dirt");
+    if (name) put(q, name);
+    else g.bot.blockAt = p => p.floored().equals(q) ? null : at(p);
+    let placements = 0;
+    const place = g.bot.placeBlock;
+    g.bot.placeBlock = async (...args) => { placements++; await place(...args); };
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false, `${dy}: ${name}`);
+    assert.equal(placements, 0);
+    assert.equal(events.some(s => s.startsWith("dig:")), false);
+    assert.ok(events.some(s => s.includes(dy === -1 ? "piso firme" : "dintel firme")));
+  }
+});
+
+test("door opening: undiggable solid cells still reject repair", async () => {
+  for (const dy of [0, 1]) {
+    const { g, put, at, door, events } = doorRecoveryGame();
+    put(door.offset(0, dy, 0), "stone"); at(door.offset(0, dy, 0)).diggable = false;
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+    assert.ok(events.some(s => s.includes("hueco inseguro"))); assert.equal(at(door).name, dy === 0 ? "stone" : "air");
+  }
+});
+
+test("door opening: an unconfirmed cleared cell cannot receive the replacement door", async t => {
+  const { g, put, door } = doorRecoveryGame();
+  put(door, "dirt"); put(door.offset(0, 1, 0), "dirt");
+  g.bot.dig = async () => {}; // server never confirms the break
+  let placements = 0;
+  const place = g.bot.placeBlock;
+  g.bot.placeBlock = async (...args) => { placements++; await place(...args); };
+  let now = 10000;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => { now += ms; queueMicrotask(fn); return {}; });
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+  assert.equal(placements, 0, "both cells must be confirmed air");
+});
+
+test("door opening: changed support or occupied air just before placement aborts safely", async () => {
+  for (const dy of [-1, 0, 1, 2]) {
+    const { g, put, at, door } = doorRecoveryGame();
+    g.bot.lookAt = async () => put(door.offset(0, dy, 0), dy === 0 || dy === 1 ? "stone" : "air");
+    let placements = 0;
+    const place = g.bot.placeBlock;
+    g.bot.placeBlock = async (...args) => { placements++; await place(...args); };
+    assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false, `changed y offset ${dy}`);
+    assert.equal(placements, 0, "recheck after asynchronous equip and aiming");
+    assert.notEqual(at(door).name, "oak_door");
+  }
+});
+
+test("door opening: nightfall lets the nearby prepared door finish before seeking shelter", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const { g, at, door } = doorRecoveryGame();
+  const b = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
+  g.bot = null; g._scheduleAuto = g._event = () => {};
+  t.mock.method(mineflayer, "createBot", () => b);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  await g.start(); t.after(() => g.stop());
+  const job = g.current, equip = b.equip, actions = [];
+  g._run = name => { actions.push(name); g.current = { name }; };
+  g._timeOfDay = 12000;
+  b.equip = async item => {
+    await equip(item);
+    b.time.timeOfDay = 14000; b.emit("time");
+  };
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
+  assert.deepEqual(actions, []); assert.equal(g.current, job);
+  assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 1, 0)).name, "oak_door");
+  assert.equal(g._doorRepair, undefined);
+  assert.equal(g._timeOfDay, 12000, "nightfall stays pending while finishing the door");
+  b.emit("time"); assert.deepEqual(actions, ["refugio"], "resume shelter priority once the door is ready");
+});
+
+test("door opening: the nightfall grace expires and yields to danger or distant repairs", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  for (const mode of ["expired", "low health", "hostile", "air", "distant", "changed house", "approach"]) {
+    const { g } = doorRecoveryGame();
+    const b = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
+    g.bot = null; g._scheduleAuto = g._event = () => {};
+    t.mock.method(mineflayer, "createBot", () => b);
+    t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+    let now = 10000;
+    t.mock.method(Date, "now", () => now);
+    await g.start();
+    try {
+      g._timeOfDay = 12000; b.time.timeOfDay = 14000;
+      g._doorRepair = { bot: b, job: g.current, house: g.memory.house, cells: [mp(8, 69, -175), mp(8, 68, -175)], until: 18000 };
+      const actions = [], job = g.current;
+      g._run = name => { actions.push(name); g.current = { name }; };
+      b.emit("time"); assert.deepEqual(actions, []); assert.equal(g.current, job);
+      if (mode === "expired") now = 18000;
+      if (mode === "low health") b.health = 8;
+      if (mode === "hostile") {
+        const mob = { name: "zombie", isValid: true, position: b.entity.position.offset(6, 0, 0) };
+        b.nearestEntity = filter => filter(mob) ? mob : null;
+      }
+      if (mode === "air") {
+        b.nyraAirRecovery = true; b.oxygenLevel = 0;
+        b.blockAt = p => ({ position: p.floored(), name: "water", boundingBox: "empty" });
+      }
+      if (mode === "distant") b.entity.position = mp(20, 68, -175);
+      if (mode === "changed house") g.memory.house = { x: 100, y: 68, z: 100 };
+      if (mode === "approach") delete g._doorRepair;
+      b.emit("time"); assert.deepEqual(actions, ["refugio"], mode);
+    } finally { g.stop(); t.mock.restoreAll(); }
+  }
+});
 
 test("door recovery: exits below the house before approaching with walking-only movements", async () => {
   const { g, at, door, events } = doorRecoveryGame(), b = g.bot;
@@ -344,7 +493,7 @@ test("door repair followup: every refusal explains why without opening the wall"
   for (const reason of ["sin madera", "sin mesa", "no llega al hueco", "poca vida", "hostil", "sin piso", "sin chunk", "trabajo cancelado", "sin receta"] ) {
     const { g, put, at, items, events } = followupGame(), b = g.bot, door = mp(0, 64, 2);
     g.memory.house = { x: 0, y: 64, z: 0 };
-    for (const y of [-1, 0, 1]) put(door.offset(0, y, 0), "dirt");
+    for (const y of [-1, 0, 1, 2]) put(door.offset(0, y, 0), "dirt");
     b.registry.blocksByName.crafting_table = { id: 1 };
     b.registry.itemsByName.oak_door = { id: 2 }; b.recipesFor = () => [];
     if (!["sin madera", "sin mesa", "sin receta"].includes(reason)) items.push({ name: "oak_door", count: 1 });
@@ -382,7 +531,7 @@ test("door repair followup: a failed travel leg still repairs and retries the do
   const { g, put, at, items } = followupGame();
   g.memory.house = { x: 0, y: 64, z: 0 };
   g.bot.entity.position = mp(-2, 64, 2);
-  for (const y of [63, 64, 65]) put(mp(0, y, 2), "dirt");
+  for (const y of [63, 64, 65, 66]) put(mp(0, y, 2), "dirt");
   items.push({ name: "oak_door", count: 1 });
   let legs = 0;
   g._travel = async () => ++legs > 1;
@@ -558,7 +707,7 @@ test("followup repair: dirt doorway crafts oak planks and a real door using or c
 test("followup repair: door preparation yields to air rescue before opening the wall", async () => {
   const { g, put, items, events } = followupGame();
   g.memory.house = { x: 0, y: 64, z: 0 };
-  for (const y of [63, 64, 65]) put(mp(0, y, 2), "dirt");
+  for (const y of [63, 64, 65, 66]) put(mp(0, y, 2), "dirt");
   items.push({ name: "oak_log", count: 8 });
   g.bot.registry.blocksByName.crafting_table = { id: 1 };
   g._planks = async () => { g.current = { name: "respirar" }; };
@@ -824,6 +973,7 @@ test("followup door: replaces an impassable door once, confirms crossing and kee
   g.memory.house = { x: 0, y: 64, z: 0 }; const p = mp(0, 64, 2);
   put(p.offset(0, -1, 0), "oak_planks"); put(p, "oak_door", { open: false, facing: "north" });
   put(p.offset(0, 1, 0), "oak_door", { half: "upper" }); put(mp(0, 64, 1), "oak_planks");
+  put(p.offset(0, 2, 0), "oak_planks");
   items.push({ name: "oak_door", count: 1 });
   let replaced = false;
   g.bot.setControlState = () => {};
@@ -911,7 +1061,7 @@ test("followup door: repairs a remembered dirt-filled entrance before attempting
   g.memory.house = { x: 7, y: 68, z: -177, door: [7, 68, -175] };
   g.bot.entity.position = mp(8, 68, -175);
   const p = mp(7, 68, -175);
-  for (const y of [-1, 0, 1]) put(p.offset(0, y, 0), "dirt");
+  for (const y of [-1, 0, 1, 2]) put(p.offset(0, y, 0), "dirt");
   g._craftFurniture = async name => { assert.equal(name, "door"); items.push({ name: "oak_door", count: 1 }); return true; };
   g.bot.placeBlock = async () => {
     assert.equal(g.bot.heldItem.name, "oak_door");
