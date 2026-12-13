@@ -9,6 +9,310 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("followup: kit replaces worn picks, carries two sound picks and retains seeds", () => {
+  const worn = { name: "stone_pickaxe", count: 1, maxDurability: 131, durabilityUsed: 120 };
+  const picks = Array.from({ length: 8 }, (_, slot) => ({ ...worn, slot, durabilityUsed: slot }));
+  const seeds = { name: "wheat_seeds", count: 64 };
+  const plan = mining.reserveWithdrawal([worn], [...picks, seeds]);
+  assert.equal(plan.filter(e => /pickaxe$/.test(e.item.name)).length, 2);
+  assert.ok(plan.some(e => e.item === seeds && e.count >= 8));
+  const kit = mining.reserveKit([worn, ...picks, seeds]);
+  assert.equal(kit.carry.filter(e => /pickaxe$/.test(e.item.name)).length, 2);
+  assert.ok(kit.store.some(e => e.item === worn));
+  assert.equal(kit.carry.some(e => e.item === worn), false);
+  assert.equal(mining.reserveWithdrawal(picks.slice(0, 2), picks.slice(2)).length, 0);
+});
+
+test("followup: chest accepts at most two reserve picks", () => {
+  const picks = Array.from({ length: 6 }, (_, slot) => ({ name: "stone_pickaxe", slot, count: 1, maxDurability: 131 }));
+  for (const count of [0, 1, 2, 8]) {
+    const stored = picks.slice(0, 1).map(i => ({ ...i, count }));
+    assert.equal(mining.reserveDeposit(picks, stored).filter(e => /pickaxe$/.test(e.item.name)).length, Math.max(0, 2 - count));
+  }
+});
+
+test("followup: upgrading to iron keeps or retrieves a sound stone backup", () => {
+  const iron = { name: "iron_pickaxe", count: 1, maxDurability: 250 };
+  const stone = { name: "stone_pickaxe", count: 1, maxDurability: 131 };
+  const plan = mining.reserveWithdrawal([iron], [stone]);
+  assert.deepEqual(plan, [{ item: stone, count: 1 }]);
+  assert.equal(mining.reserveKit([iron, stone]).store.length, 0);
+});
+
+test("followup: worn pick is replaced from actual chest stock without crafting", async () => {
+  const { g, items, put } = followupGame(); g.current.name = "herramientas";
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+  const worn = { name: "stone_pickaxe", slot: 9, count: 1, maxDurability: 131, durabilityUsed: 120 };
+  items.push(worn, { name: "cobblestone", count: 32 }, { name: "stone_sword", count: 1 });
+  const stock = Array.from({ length: 8 }, (_, slot) => ({ ...worn, slot, type: 7, durabilityUsed: 0 }));
+  g.memory.chest = { items: stock.map(i => ({ ...i })) };
+  let transfers = 0, closed = false;
+  g.bot.openContainer = async () => ({ inventoryStart: 27, inventoryEnd: 63, containerItems: () => stock, close() { closed = true; } });
+  g.bot.transfer = async opts => { const i = stock.find(i => i.slot === opts.sourceStart); assert.ok(i.count > 0); i.count--; items.push({ ...i, slot: 10 + transfers++, count: 1 }); };
+  g.bot.tossStack = async i => { assert.equal(closed, true); items.splice(items.indexOf(i), 1); };
+  g._craft = g._planks = async () => assert.fail("must reuse chest picks");
+  assert.equal((await g._herramientas()).ok, true);
+  assert.equal(transfers, 2); assert.equal(items.includes(worn), false);
+});
+
+test("followup: empty withdrawals back off even when called directly", async () => {
+  const { g, put } = followupGame(); g.current.name = "retirar";
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+  let opens = 0;
+  g.bot.openContainer = async () => { opens++; return { containerItems: () => [], close() {} }; };
+  await g._retirar(); await g._retirar();
+  assert.equal(opens, 1); assert.equal(mining.ACTIONS.retirar.can(g.bot), false);
+});
+
+test("followup: small herds and babies are protected even during direct hunting", async () => {
+  for (const species of ["cow", "sheep", "pig", "chicken", "rabbit"]) {
+    const { g } = followupGame(); g.current.name = "cazar";
+    const herd = Array.from({ length: 4 }, (_, id) => ({ id, name: species, isValid: true, position: mp(2 + id, 64, 2) }));
+    g.bot.nearestEntity = filter => Object.values(g.bot.entities).find(filter);
+    g.bot.entities = Object.fromEntries(herd.slice(0, 3).map(e => [e.id, e]));
+    assert.equal(mining.ACTIONS.cazar.can(g.bot), false, species);
+    g._fight = async () => assert.fail("preserve the herd");
+    await g._cazar();
+    g.bot.entities[3] = herd[3];
+    assert.equal(mining.ACTIONS.cazar.can(g.bot), true, species);
+    herd[0].metadata = { 16: true };
+    assert.equal(mining.huntable(g.bot, herd[0]), false);
+    herd[3].isValid = false;
+    assert.equal(mining.ACTIONS.cazar.can(g.bot), false, "recount after each kill");
+  }
+});
+
+test("followup: hungry food preparation harvests ripe wheat before hunting surplus", () => {
+  const { g, items, put } = followupGame(); g.bot.food = 10;
+  items.push({ name: "stone_sword", count: 1 });
+  g.memory.farm = { plots: [{ x: 2, y: 63, z: 2 }] }; put(mp(2, 64, 2), "wheat", { age: 7 });
+  g.bot.entities = Object.fromEntries(Array.from({ length: 4 }, (_, id) => [id, { id, name: "cow", position: mp(3 + id, 64, 2) }]));
+  g.bot.nearestEntity = filter => Object.values(g.bot.entities).find(filter);
+  assert.equal(nextAuto(g.bot, ["granja"], g.memory), "granja");
+  g.memory.farm = null; items.push({ name: "wheat", count: 3 });
+  assert.equal(nextAuto(g.bot, [], g.memory), "granja", "bread before a hunt");
+});
+
+test("followup: healthy iron-ready bot establishes sustainable food before more mining", () => {
+  const { g, items, put, at } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, done: true };
+  g.memory.plan = { items: [{ cat: "principal", text: "Conseguir hierro", actions: ["profundo"] }] };
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 }, { name: "torch", count: 16 },
+    { name: "bread", count: 8 }, { name: "stone_hoe", count: 1 }, { name: "wheat_seeds", count: 8 });
+  put(mp(-3, 63, 2), "water"); put(mp(-2, 63, 2), "dirt");
+  g.bot.findBlock = () => at(mp(-3, 63, 2));
+  assert.equal(nextAuto(g.bot, [], g.memory), "granja");
+});
+
+test("followup: deep mining restocks two stone picks before leaving home", async () => {
+  const { g, items, put } = followupGame(); g.current.name = "profundo";
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+  g.bot.entity.position = mp(-2, 64, 2);
+  items.push({ name: "stone_pickaxe", count: 1, maxDurability: 131 }, { name: "torch", count: 16 });
+  g.memory.chest = { items: [{ name: "stone_pickaxe", count: 8, maxDurability: 131 }] };
+  let restocked = 0;
+  g._retirar = async () => { restocked++; items.push({ name: "stone_pickaxe", count: 1, maxDurability: 131 }); return { ok: true }; };
+  g._stockTorches = async () => { g.current = { name: "respirar" }; return 0; };
+  await g._profundo(); assert.equal(restocked, 1);
+});
+
+test("followup: second obstruction forgets the same mine, safety stops do not", async () => {
+  const { g } = branchMiningGame(); const mine = g.memory.mine;
+  g.bot.entity.position = mp(0, 20);
+  g._retrace = async (_trail, forward) => !forward;
+  await g._profundo(); assert.equal(mine.failures, 1); assert.equal(g.memory.mine, mine);
+  mine.retryAfter = 0;
+  await g._profundo(); assert.equal(g.memory.mine, null);
+});
+
+test("followup: dry home farm crafts a bucket, collects a distant source and irrigates outside the house", async () => {
+  for (const supplied of ["iron_ingot", "water_bucket"]) {
+    const { g, items, put, at } = followupGame();
+    g.memory.house = { x: 0, y: 64, z: 0, done: true };
+    const site = mp(-3, 63, 2), source = mp(40, 63, 2);
+    for (let x = -4; x <= -2; x++) for (let z = 1; z <= 3; z++) { put(mp(x, 63, z), "dirt"); put(mp(x, 62, z), "stone"); }
+    put(source, "water", { level: 0 }); put(source.offset(-1, 0, 0), "dirt");
+    items.push({ name: "stone_hoe", count: 1 }, { name: "wheat_seeds", count: 8 }, { name: supplied, count: 3 });
+    g.bot.registry.blocksByName.water = { id: 9 };
+    g.bot.findBlock = opts => opts.maxDistance > 32 ? at(source) : null;
+    g._table = async () => ({ name: "crafting_table" });
+    g._craft = async name => { assert.equal(name, "bucket"); items.find(i => i.name === "iron_ingot").count -= 3; items.push({ name: "bucket", count: 1 }); return true; };
+    g._goto = async p => { g.bot.entity.position = p; return true; };
+    let aimed, fills = 0;
+    g.bot.lookAt = async p => { aimed = p; };
+    g.bot.activateItem = () => {
+      const bucket = g.bot.heldItem;
+      if (bucket.name === "bucket") { assert.ok(aimed.distanceTo(source) < 2); bucket.name = "water_bucket"; fills++; }
+      else { assert.equal(bucket.name, "water_bucket"); put(aimed.floored(), "water", { level: 0 }); bucket.name = "bucket"; }
+    };
+    assert.equal(mining.ACTIONS.granja.can(g.bot), true);
+    assert.equal((await g._granja()).ok, true);
+    assert.ok(g.memory.farm.plots.length > 0);
+    assert.ok(g.memory.farm.plots.every(p => !mining.houseProtected(g.memory.house, mp(p.x, p.y, p.z))));
+    assert.equal(fills, supplied === "iron_ingot" ? 1 : 0);
+    assert.ok(items.some(i => i.name === "bucket"));
+  }
+});
+
+test("followup: irrigation never invents water without a source or continues after cancellation", async () => {
+  const { g, items, put } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0 };
+  items.push({ name: "stone_hoe", count: 1 }, { name: "wheat_seeds", count: 8 }, { name: "iron_ingot", count: 3 });
+  put(mp(-3, 63, 2), "dirt"); put(mp(-2, 63, 2), "dirt"); put(mp(-3, 62, 2), "stone");
+  g._craft = async () => assert.fail("no bucket crafting without accessible water");
+  assert.equal(mining.ACTIONS.granja.can(g.bot), false);
+  assert.equal(await g._farmWater(mp(0, 64, 0), () => false), null);
+  assert.equal(await g._farmWater(mp(0, 64, 0), () => true), null);
+});
+
+test("followup: failed entrance approach digs a new staircase from the current position", async () => {
+  const { g, steps } = branchMiningGame(({ g }) => { g.bot.food = 6; });
+  g.bot.entity.position = mp(12, 21, 0);
+  g._goto = g._walkTo = async () => false;
+  g._climbUp = async () => false;
+  await g._profundo();
+  assert.ok(steps.some(s => s[0] === 12 && s[1] === 21));
+});
+
+test("followup: mine approach retries with digging and towers and restores movement policy", async () => {
+  const { g } = followupGame(); g.current.name = "profundo";
+  const mv = g.bot.pathfinder.movements; mv.canDig = false; mv.allow1by1towers = false;
+  let tries = 0;
+  g._goto = async () => { tries++; return false; };
+  g._walkTo = async () => { tries++; assert.equal(mv.canDig, true); assert.equal(mv.allow1by1towers, true); return true; };
+  assert.equal(await g._approachMine(mp(49, 67, 177), () => true), true);
+  assert.equal(tries, 2); assert.equal(mv.canDig, false); assert.equal(mv.allow1by1towers, false);
+});
+
+test("followup: bridge re-equips after looking when Paper clears the held stack", async () => {
+  const { g, items } = riverGame(3); items.push({ name: "cobblestone", count: 2 }, { name: "dirt", count: 16 });
+  const place = g.bot.placeBlock;
+  g.bot.lookAt = async () => { g.bot.heldItem = null; };
+  g.bot.placeBlock = async (...args) => { assert.ok(g.bot.heldItem?.count > 0); return place(...args); };
+  const crossing = mining.waterCrossing(p => g.bot.blockAt(p), g.bot.entity.position, mp(40, 64, 2));
+  assert.equal(await g._crossWater(crossing), true);
+});
+
+test("followup: sealing explicitly preserves the next step and head across a gap in breadcrumbs", async () => {
+  const { g, items, at } = mineRouteGame(); items.push({ name: "cobblestone", count: 32 });
+  const p = g.bot.entity.position.floored(), next = p.offset(0, -1, 1);
+  await g._sealMineRoute([p.offset(-1, 0, 0), p.offset(1, 0, 0)], () => true, Infinity, next);
+  assert.equal(at(next).boundingBox, "empty"); assert.equal(at(next.offset(0, 1, 0)).boundingBox, "empty");
+});
+
+test("followup: planner treats farming and breeding as normal food work and reports farm progress", async () => {
+  const { g } = followupGame(); let prompt;
+  g.onPlan = async text => { prompt = text; return '{"plan":[{"texto":"Comida sostenible","acciones":["granja","criar"]}]}'; };
+  await g._replan("comida", true);
+  assert.match(prompt, /- granja:/); assert.match(prompt, /- criar:/);
+  assert.match(prompt, /Huerta: 0 parcelas/); assert.match(prompt, /3 animales/);
+});
+
+test("followup: boat spawn after three seconds is reused without placing a second boat", async t => {
+  const { g, items } = followupGame(), b = g.bot, emitter = new EventEmitter();
+  const boat = { id: 5, name: "oak_boat", position: mp(3, 63, 2), isValid: true };
+  b.on = emitter.on.bind(emitter); b.off = emitter.off.bind(emitter);
+  b.findBlock = () => ({ name: "water", position: mp(3, 63, 2) });
+  items.push({ name: "oak_boat", count: 1 }); let placements = 0, mounted = 0;
+  b.activateItem = () => { placements++; };
+  t.mock.method(globalThis, "setTimeout", (fn, ms) => {
+    queueMicrotask(() => { if (ms >= 5000) { b.entities[5] = boat; emitter.emit("entitySpawn", boat); } fn(); }); return {};
+  });
+  g._mountBoat = async e => { assert.equal(e, boat); mounted++; g.current = { name: "respirar" }; return false; };
+  await g._rowTo(mp(60, 64, 2));
+  assert.equal(placements, 1); assert.equal(mounted, 1); assert.equal(emitter.listenerCount("entitySpawn"), 0);
+});
+
+test("followup: home approach seeks a dry detour with house filters preserved before crossing water", async () => {
+  const { g, put } = followupGame(); g.memory.house = { x: 51, y: 68, z: 175 };
+  const b = g.bot, mv = b.pathfinder.movements, outside = mp(50, 68, 177);
+  b.entity.position = mp(17, 68, 208); put(mp(30, 67, 190), "water");
+  const nodes = [{ x: 30, y: 68, z: 190 }, { x: 29, y: 68, z: 190 }];
+  const original = mv.getNeighbors = () => nodes;
+  g._travelPath = async () => { assert.deepEqual(mv.getNeighbors({}), [nodes[1]]); b.entity.position = outside; return true; };
+  assert.equal(await g._dryHomeApproach(outside, 64), true);
+  assert.equal(mv.getNeighbors, original);
+});
+
+test("followup: farm supplies are retrieved from the chest ahead of another iron trip", () => {
+  const { g, items } = followupGame();
+  g.memory.house = { x: 0, y: 64, z: 0, done: true, furniture: ["chest"] };
+  g.memory.chest = { items: [{ name: "wheat_seeds", count: 1 }, { name: "stone_hoe", count: 1 }] };
+  g.memory.plan = { items: [{ text: "Hierro", cat: "principal", actions: ["profundo"] }] };
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 },
+    { name: "stone_axe", count: 1 }, { name: "stone_shovel", count: 1 }, { name: "torch", count: 16 }, { name: "bread", count: 8 });
+  assert.equal(nextAuto(g.bot, [], g.memory), "retirar");
+});
+
+test("followup: full inventory swaps a worn pick only after confirming a sound replacement", async () => {
+  for (const used of [101, 120]) {
+  const { g, put, items } = followupGame(); g.current.name = "herramientas";
+  g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
+  const worn = { name: "stone_pickaxe", slot: 9, count: 1, maxDurability: 131, durabilityUsed: used };
+  items.push(worn);
+  const stock = [{ ...worn, slot: 0, type: 7, durabilityUsed: 0 }];
+  g.memory.chest = { items: stock.map(i => ({ ...i })) };
+  g.bot.inventory.emptySlotCount = () => items.includes(worn) ? 0 : 1;
+  let open = false, inspected = false;
+  g.bot.openContainer = async () => { open = true; return { inventoryStart: 27, inventoryEnd: 63,
+    containerItems() { inspected = true; return stock; }, close() { open = false; } }; };
+  g.bot.tossStack = async i => { assert.equal(open, false); assert.equal(inspected, true); items.splice(items.indexOf(i), 1); };
+  g.bot.transfer = async opts => { assert.equal(items.includes(worn), false); stock[0].count = 0; items.push({ ...stock[0], count: 1, slot: 9 }); };
+  g._planks = async () => assert.fail("use the healthy reserve");
+  assert.equal((await g._herramientas()).ok, true);
+  assert.equal(items.includes(worn), false);
+  }
+});
+
+test("followup: a herd shrinking to three during approach prevents the hunting strike", async () => {
+  const { g } = followupGame(); g.current.name = "cazar";
+  const animals = Array.from({ length: 4 }, (_, id) => ({ id, name: "cow", height: 1.4, isValid: true, position: mp(2, 64, 2) }));
+  g.bot.entities = Object.fromEntries(animals.map(e => [e.id, e]));
+  g.bot.nearestEntity = filter => animals.find(filter);
+  g._equipArmor = async () => {};
+  g.bot.lookAt = async () => { animals[3].isValid = false; };
+  g.bot.attack = () => assert.fail("recount herd immediately before striking");
+  await g._cazar(); assert.equal(animals[0].isValid, true);
+});
+
+test("followup: a hungry hunt takes adult surplus instead of spending the breeding wheat", async () => {
+  const { g, items } = followupGame(); g.current.name = "cazar"; g.bot.food = 6;
+  items.push({ name: "wheat", count: 2 });
+  g.bot.entities = Object.fromEntries(Array.from({ length: 4 }, (_, id) => [id, { id, name: "cow", isValid: true, position: mp(2, 64, 2) }]));
+  g.bot.nearestEntity = filter => Object.values(g.bot.entities).find(filter);
+  g._huntPath = () => true; g._fight = async e => { e.isValid = false; };
+  g._criar = async () => assert.fail("food comes from the surplus now");
+  assert.equal((await g._cazar()).ok, true);
+  assert.equal(items[0].count, 2);
+});
+
+test("followup: inventory pressure retains two sound picks ahead of a spent iron pick", async () => {
+  const { g, add } = inventoryGame();
+  for (let i = 9; i < 42; i++) add(i, `keep_${i}`);
+  add(9, "iron_pickaxe"); add(10, "stone_pickaxe"); add(11, "stone_pickaxe");
+  Object.assign(g.bot.inventory.slots[9], { maxDurability: 250, durabilityUsed: 240 });
+  await g._organizeInventory();
+  assert.equal(g.bot.inventory.items().filter(i => i.name === "stone_pickaxe").length, 2);
+});
+
+test("followup: hunger makes bread immediately before irrigation or farm expansion", async () => {
+  const { g, items } = followupGame(); g.bot.food = 6;
+  items.push({ name: "wheat", count: 3 }, { name: "wheat_seeds", count: 8 }, { name: "stone_hoe", count: 1 });
+  g._table = async () => ({ name: "crafting_table" });
+  g._craft = async name => { assert.equal(name, "bread"); items[0].count -= 3; items.push({ name: "bread", count: 1 }); return true; };
+  g._farmWater = async () => assert.fail("make food before transport or expansion");
+  assert.equal((await g._granja()).ok, true);
+  assert.equal(items.find(i => i.name === "bread")?.count, 1);
+});
+
+test("followup: a protected small herd is bred instead of choosing another food search", () => {
+  const { g, items } = followupGame(); g.bot.food = 6;
+  items.push({ name: "wheat", count: 2 });
+  g.bot.entities = Object.fromEntries(Array.from({ length: 3 }, (_, id) => [id, { id, name: "cow", isValid: true, position: mp(2, 64, 2) }]));
+  g.bot.nearestEntity = filter => Object.values(g.bot.entities).find(filter);
+  assert.equal(nextAuto(g.bot, [], g.memory), "criar");
+});
+
 test("direct reserve withdrawal ignores tiny supply deficits but still retrieves food and tools", async () => {
   const { g, put, items } = followupGame(); g.current.name = "retirar";
   g.memory.house = { x: 0, y: 64, z: 0, furniture: ["chest"] }; put(mp(3, 64, 3), "chest");
@@ -53,7 +357,7 @@ test("food preparation persists after eating and blocks random exploration until
 test("food preparation cooks small batches even after hunger rises and otherwise hunts before mining", () => {
   const { g, items } = followupGame(); g.bot.food = 10;
   const cow = { name: "cow", position: mp(6, 64, 2) };
-  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  g.bot.nearestEntity = f => f(cow) ? cow : null; surplusHerd(g.bot, cow);
   assert.equal(nextAuto(g.bot, [], g.memory), "cazar");
   g.bot.food = 16;
   items.push({ name: "beef", count: 2 }, { name: "coal", count: 2 }, { name: "cobblestone", count: 8 });
@@ -81,7 +385,7 @@ test("eating from the first cooked batch leaves preparation pending until eight 
 test("food preparation approaches known prey without sprinting and restores movement settings", async t => {
   const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 10;
   const cow = { id: 7, name: "cow", isValid: true, position: mp(40, 64, 2) };
-  g.bot.entities[7] = cow;
+  g.bot.entities[7] = cow; surplusHerd(g.bot, cow);
   const mv = g.bot.pathfinder.movements; mv.allowSprinting = true;
   g.bot.pathfinder.goto = async goal => {
     assert.equal(mv.allowSprinting, false); assert.equal(mv.canDig, false);
@@ -1085,9 +1389,22 @@ test("planner accepts sustainable food actions", () => {
   assert.deepEqual(plan?.items[0].actions, ["granja", "criar"]);
 });
 
+// Hunting scenarios have an adult surplus; the three reserved animals are not chase candidates.
+function surplusHerd(bot, ...animals) {
+  bot.entities ||= {};
+  bot.nyraEscaped ||= new Set();
+  for (const animal of animals) for (let n = 1; n <= 3; n++) {
+    const id = 'reserve-' + animal.name + '-' + n;
+    bot.entities[id] = { ...animal, id };
+    bot.nyraEscaped.add(id);
+    if (bot.nyraMemory) (bot.nyraMemory.escaped ||= {})[id] = Date.now();
+  }
+}
+
 const pos = d => ({ distanceTo: () => d });
 const fakeBot = ({ logs = false, animal = null, hostile = null, health = 20, weapon = false } = {}) => ({
   health,
+  entities: animal ? Object.fromEntries(Array.from({ length: 4 }, (_, n) => [n, n ? { ...animal, id: n } : animal])) : {},
   inventory: { items: () => weapon ? [{ name: "stone_sword", count: 1 }] : [] },
   nyraMemory: { house: { done: true } }, // con casa terminada, "casa" no aparece como opción
   registry: { blocksByName: { oak_log: { id: 1, name: "oak_log" }, stone: { id: 2, name: "stone" } } },
@@ -3123,10 +3440,10 @@ test("farming obtains seeds from grass before planting and leaves the house foot
   items.push({ name: "stone_hoe", count: 1 });
   g.memory.house = { x: 0, y: 64, z: 0, done: true };
   put(mp(2, 63, 2), "dirt");
-  put(mp(-2, 63, 2), "dirt"); put(mp(-3, 63, 2), "water"); put(mp(1, 64, 1), "short_grass");
+  put(mp(-2, 63, 2), "dirt"); put(mp(-3, 63, 2), "water"); put(mp(-2, 64, 1), "short_grass");
   Object.assign(g.bot.registry.blocksByName, { short_grass: { id: 8 }, water: { id: 9 } });
-  g.bot.findBlocks = () => [mp(1, 64, 1)];
-  g.bot.findBlock = ({ matching }) => matching.includes(9) ? at(mp(-3, 63, 2)) : at(mp(1, 64, 1));
+  g.bot.findBlocks = () => [mp(-2, 64, 1)];
+  g.bot.findBlock = ({ matching }) => matching.includes(9) ? at(mp(-3, 63, 2)) : at(mp(-2, 64, 1));
   const dig = g.bot.dig;
   g.bot.dig = async b => { await dig(b); items.push({ name: "wheat_seeds", count: 2 }); };
   assert.equal(mining.ACTIONS.granja.can(g.bot), true);
@@ -3176,7 +3493,7 @@ test("hunting and hostile selection reject mobs on another cave level", async ()
   g._fight = async () => assert.fail("must not chase a mob through a cave ceiling");
   assert.equal((await g._cazar()).ok, false);
   assert.equal((await g._pelear(zombie)).ok, false);
-  pig.position = mp(85, 57, 189);
+  pig.position = mp(85, 57, 189); surplusHerd(g.bot, pig);
   assert.equal(mining.ACTIONS.cazar.can(g.bot), true);
   assert.equal(mining.mobReachable(g.bot, zombie), false);
 });
@@ -3230,7 +3547,7 @@ test("withdrawal after death builds a kit rather than emptying the reserve or du
   assert.equal(plan.find(e => e.item.name === "bread").count, 8);
   assert.equal(plan.find(e => e.item.name === "cobblestone").count, 32);
   const carried = [{ name: "diamond_pickaxe", count: 1 }, { name: "bread", count: 8 }];
-  assert.ok(!mining.reserveWithdrawal(carried, stock).some(e => /pickaxe|bread/.test(e.item.name)));
+  assert.deepEqual(mining.reserveWithdrawal(carried, stock).filter(e => /pickaxe|bread/.test(e.item.name)).map(e => e.item.name), ["iron_pickaxe"], "one mining backup, no extra food or inferior wooden pick");
 });
 
 test("global air guard preempts mining even during shore recovery and ignores repeated breath events", async () => {
@@ -3397,7 +3714,7 @@ test("chest actions store surplus, refresh snapshots, close windows and restock 
 test("withdrawal leaves non-kit treasures and worn duplicate armor in the chest", () => {
   const worn = [{ name: "iron_chestplate", count: 1 }];
   const stored = [{ name: "iron_chestplate", count: 1 }, { name: "wheat_seeds", count: 64 }, { name: "redstone", count: 64 }];
-  assert.deepEqual(mining.reserveWithdrawal([], stored, worn), []);
+  assert.deepEqual(mining.reserveWithdrawal([], stored, worn), [{ item: stored[1], count: 16 }]);
   assert.equal(mining.reserveKit([{ name: "iron_chestplate", count: 1 }], worn).store.length, 1);
 });
 
@@ -3407,7 +3724,8 @@ test("chest deposits select the spare equipment slot even for two identical item
   put(mp(3, 64, 3), "chest");
   const best = { name: "iron_pickaxe", type: 1, slot: 9, count: 1, maxDurability: 250, durabilityUsed: 0 };
   const spare = { ...best, slot: 10, durabilityUsed: 100 };
-  items.push(best, spare);
+  const backup = { ...best, slot: 11, durabilityUsed: 50 };
+  items.push(best, spare, backup);
   const stock = [], win = { inventoryStart: 27, inventoryEnd: 63, containerItems: () => stock, close: async () => {} };
   g.bot.openContainer = async () => win;
   g.bot.transfer = async options => {
@@ -3416,7 +3734,7 @@ test("chest deposits select the spare equipment slot even for two identical item
     items.splice(items.indexOf(spare), 1); stock.push({ ...spare, slot: 0 });
   };
   assert.equal((await g._guardar()).ok, true);
-  assert.deepEqual(items, [best]);
+  assert.deepEqual(items, [best, backup]);
   assert.equal(g.memory.chest.items[0].durabilityUsed, 100);
 });
 
@@ -3808,7 +4126,7 @@ test("cazar ignores distant and pathless prey and tries another nearby animal", 
     { id: 2, name: "cow", position: mp(8, 64, 2), isValid: true },
     { id: 3, name: "pig", position: mp(12, 64, 2), isValid: true },
   ];
-  g.bot.nearestEntity = f => mobs.find(f) || null;
+  g.bot.nearestEntity = f => mobs.find(f) || null; surplusHerd(g.bot, ...mobs);
   g.bot.pathfinder.getPathFromTo = function* (mv, _start, goal) {
     assert.equal(mv.canDig, false);
     return { result: { status: goal.x === 8 ? "noPath" : "success" } };
@@ -4026,7 +4344,7 @@ test("withdrawal includes bounded raw chicken for cooking without treating it as
 test("critical hunger permits a reachable prey at thirty blocks but still abandons a stalled chase", async t => {
   const { g } = followupGame(); g.current.name = "cazar";
   const cow = { id: 30, name: "cow", position: mp(31, 64, 2), isValid: true };
-  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  g.bot.nearestEntity = f => f(cow) ? cow : null; surplusHerd(g.bot, cow);
   assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
   g.bot.food = 8;
   assert.equal(mining.ACTIONS.cazar.can(g.bot), true);
@@ -4118,7 +4436,7 @@ test("critical hunger without known home food may explore, and carrying food pre
   g.memory.furnaces = [{ pos: { x: 153, y: 64, z: 1 }, input: "chicken", out: "cooked_chicken", n: 64, at: Date.now() }];
   assert.equal(nextAuto(g.bot, [], g.memory), "explorar");
   const cow = { id: 1, name: "cow", position: mp(30, 64, 2) };
-  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  g.bot.nearestEntity = f => f(cow) ? cow : null; surplusHerd(g.bot, cow);
   assert.equal(mining.ACTIONS.cazar.can(g.bot), true);
   items.push({ name: "bread", count: 1 });
   assert.equal(mining.ACTIONS.cazar.can(g.bot), false);
@@ -4260,7 +4578,7 @@ test("two failed hunts persist a food-search priority ahead of the iron plan, th
   const { g } = followupGame(); g.current.name = "cazar"; g.bot.food = 0; g.bot.health = 10;
   g.memory.plan = { items: [{ text: "Hierro", actions: ["profundo", "minar"] }] };
   const cow = { id: 10, name: "cow", position: mp(10, 64, 2), isValid: true };
-  g.bot.entities = { 10: cow }; g.bot.nearestEntity = f => f(cow) ? cow : null;
+  g.bot.entities = { 10: cow }; surplusHerd(g.bot, cow); g.bot.nearestEntity = f => f(cow) ? cow : null;
   g._huntPath = () => false;
   assert.equal((await g._cazar()).ok, false);
   assert.equal((await g._cazar()).ok, false);
@@ -4275,7 +4593,7 @@ test("two failed hunts persist a food-search priority ahead of the iron plan, th
 test("hungry selection allows the second hunt immediately instead of mining or breeding", () => {
   const { g } = followupGame(); g.bot.food = 0; g.bot.health = 10; g.memory.huntFailures = 1;
   const cow = { id: 10, name: "cow", position: mp(10, 64, 2), isValid: true };
-  g.bot.nearestEntity = f => f(cow) ? cow : null;
+  g.bot.nearestEntity = f => f(cow) ? cow : null; surplusHerd(g.bot, cow);
   assert.equal(nextAuto(g.bot, ["cazar"], g.memory), "cazar");
 });
 
@@ -4287,7 +4605,7 @@ test("hungry exploration approaches visible animals under 64 blocks without digg
     2: { id: 2, name: "cow", position: mp(45, 67, 2), isValid: true },
     3: { id: 3, name: "sheep", position: mp(65, 64, 2), isValid: true },
   };
-  g.memory.escaped = { 1: Date.now() };
+  g.memory.escaped = { ...g.memory.escaped, 1: Date.now() }; surplusHerd(g.bot, ...Object.values(g.bot.entities));
   const movements = g.bot.pathfinder.movements;
   g.bot.pathfinder.goto = async goal => {
     assert.equal(goal.x, 45); assert.equal(goal.y, 67);
@@ -4304,7 +4622,7 @@ test("hungry exploration approaches visible animals under 64 blocks without digg
 test("failed directed food routes are remembered and cancelled routes never touch the new job", async () => {
   const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 0; g.memory.huntFailures = 2;
   const cow = { id: 2, name: "cow", position: mp(45, 64, 2), isValid: true };
-  g.bot.entities = { 2: cow };
+  g.bot.entities = { 2: cow }; surplusHerd(g.bot, cow);
   g.bot.pathfinder.goto = async () => { throw Error("noPath"); };
   assert.equal((await g._explorar()).ok, false);
   assert.ok(g.memory.foodSearchFailed[2] > Date.now() - 1000);
@@ -4368,6 +4686,7 @@ test("directed food travel uses reachable segments within the configured pathfin
   const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 0; g.memory.huntFailures = 2;
   g.bot.pathfinder.searchRadius = 32;
   g.bot.entities = { 1: { id: 1, name: "cow", position: mp(60, 64, 2), isValid: true } };
+  surplusHerd(g.bot, ...Object.values(g.bot.entities));
   g._libs.pf.goals.GoalNear = class { constructor(x, y, z, range) { Object.assign(this, { x, y, z, range }); } };
   g.bot.pathfinder.goto = async goal => {
     assert.ok(Math.abs(goal.x - g.bot.entity.position.x) - goal.range <= 20);
@@ -4385,6 +4704,7 @@ test("a failed food route switches to another visible animal and respects the 64
     2: { id: 2, name: "pig", position: mp(50, 64, 2), isValid: true },
     3: { id: 3, name: "sheep", position: mp(65, 64, 2), isValid: true },
   };
+  surplusHerd(g.bot, ...Object.values(g.bot.entities));
   const goals = [];
   g.bot.pathfinder.goto = async goal => { goals.push(goal.x); throw Error("noPath"); };
   assert.equal((await g._explorar()).ok, false);
