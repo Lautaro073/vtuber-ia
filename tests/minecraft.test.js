@@ -7779,3 +7779,66 @@ test("surface steps bypass roofed cave landings and keep to loaded open dry grou
   };
   assert.equal(await g._surfaceStep(mp(40, 66, 2), 62), true);
 });
+
+test('respawn: punches only a lone close zombie with at least ten health', () => {
+  const { g } = followupGame(), b = g.bot;
+  b.nyraDeath = { at: Date.now(), pos: b.entity.position.clone() };
+  const z = { name: 'zombie', position: b.entity.position.offset(1, 0, 0), isValid: true }; b.entities = { z };
+  b.health = 10; assert.equal(g._shouldFlee(z), false);
+  b.health = 9; assert.equal(g._shouldFlee(z), true);
+  b.health = 20; b.entities.other = { ...z, position: b.entity.position.offset(2, 0, 0) }; assert.equal(g._shouldFlee(z), true);
+  delete b.entities.other; b.nyraDeath.at -= 61000; assert.equal(g._shouldFlee(z), true);
+});
+
+test('respawn: three local deaths in sixty seconds lock movement until daylight', () => {
+  const { g } = followupGame(), b = g.bot; b.time.timeOfDay = 14000;
+  for (const at of [1000, 20000, 59000]) mining.recordLocalDeath(g.memory, b.entity.position, at);
+  assert.equal(g._spawnCampLocked(), true);
+  b.time.timeOfDay = 6000; assert.equal(g._spawnCampLocked(), false);
+  b.time.timeOfDay = 14000; assert.equal(g._spawnCampLocked(), false);
+  const m = {}; for (const at of [0, 61000, 62000]) mining.recordLocalDeath(m, b.entity.position, at);
+  assert.equal(m.spawnCamp, undefined);
+  mining.recordLocalDeath(m, b.entity.position.offset(20, 0, 0), 63000); assert.equal(m.spawnCamp, undefined);
+});
+
+test('spawn shelter closes the door without traveling and guards in place', async () => {
+  const { g, put, at } = followupGame(), b = g.bot;
+  g.memory.house = { x: 0, y: 64, z: 0 }; put(mp(0,64,2), 'oak_door', { open: true });
+  g._goto = async () => assert.fail('must stay at spawn');
+  g._guardShelter = async () => { assert.equal(at(mp(0,64,2)).getProperties().open, false); g.current.cancelled = true; };
+  await g._spawnShelter();
+});
+
+test('mine descent fills an air floor before clearing and confirms support', async () => {
+  const { g, put } = followupGame(); const p = mp(2,63,2); let placed = 0;
+  g._fillAt = async q => { placed++; put(q, 'dirt'); return true; };
+  assert.equal(await g._clearMineStep(p, Date.now()+1000), true); assert.equal(placed, 1);
+});
+
+test('failed air floor repair pauses that step across jobs but permits another route', async () => {
+  const { g } = followupGame(); let attempts = 0;
+  g._fillAt = async () => { attempts++; return false; };
+  const p = mp(2,63,2);
+  assert.equal(await g._clearMineStep(p, Date.now()+1000), false);
+  g.current = { name: 'escapar' };
+  assert.equal(await g._clearMineStep(p, Date.now()+1000), false);
+  assert.equal(await g._repairMineStep(p, Date.now()+1000, () => true), false);
+  assert.equal(attempts, 1);
+  assert.equal(await g._clearMineStep(mp(1,63,3), Date.now()+1000), false);
+  assert.equal(attempts, 2);
+});
+
+test('unarmed respawn escape uses stationary shelter instead of cave stairs', async () => {
+  const { g } = followupGame(), b = g.bot;
+  b.nyraDeath = { at: Date.now(), pos: b.entity.position.clone() }; b.health = 8;
+  g._exitCave = g._goto = async () => assert.fail('no broken escape route');
+  let sheltered = 0; g._spawnShelter = async () => { sheltered++; return { ok: true }; };
+  assert.equal((await g._escapar({ name: 'zombie' })).ok, true); assert.equal(sheltered, 1);
+});
+
+test('spawn shelter places walls and roof without filling its body', async () => {
+  const { g, put } = followupGame(), b = g.bot, p = b.entity.position.floored(), placed = [];
+  g._placeAt = async q => { assert.equal(q.equals(p) || q.equals(p.offset(0,1,0)), false); placed.push(q); put(q, 'dirt'); return true; };
+  g._guardShelter = async () => { g.current.cancelled = true; };
+  await g._spawnShelter(); assert.equal(placed.length, 9); assert.ok(placed.some(q => q.equals(p.offset(0,2,0))));
+});
