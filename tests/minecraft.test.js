@@ -9,6 +9,156 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("live cap3 followup: raw food without fuel excludes exploration and selects wood even with no logs", async () => {
+  const { g, items } = followupGame(), b = g.bot;
+  b.food = 16; g.memory.foodPrep = true;
+  g.memory.plan = { items: [{ cat: "principal", text: "Conseguir hierro", actions: ["profundo"] }] };
+  items.push({ name: "beef", count: 1 }, { name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 });
+  b.registry.blocksByName.oak_log = { name: "oak_log", id: 1 };
+  b.findBlocks = ({ matching }) => matching.includes(1) ? [mp(5, 64, 2)] : [];
+  assert.equal((await g._explorar()).ok, false);
+  assert.equal(available(b).includes("explorar"), false);
+  for (let i = 0; i < 5; i++) assert.equal(nextAuto(b, Array(i).fill("explorar"), g.memory), "madera");
+  b.findBlocks = () => [];
+  assert.notEqual(nextAuto(b, [], g.memory), "explorar", "no trees must not re-enable a rejected guard");
+  items.splice(0, 1);
+  assert.equal(available(b).includes("explorar"), true, "without raw food exploration can search for food");
+});
+
+test("live cap3 followup: exploration eligibility preserves visible prey and cave exits with raw food", () => {
+  const { g, items, put } = followupGame(), b = g.bot;
+  g.memory.foodPrep = true; items.push({ name: "beef", count: 1 });
+  const cow = { id: 71, name: "cow", position: mp(25, 64, 2), isValid: true };
+  b.entities[71] = cow; surplusHerd(b, cow);
+  assert.equal(available(b).includes("explorar"), true);
+  b.entities = {};
+  assert.equal(available(b).includes("explorar"), false);
+  put(mp(1, 65, 2), "air"); b.blockAt(mp(1, 65, 2)).skyLight = 0;
+  put(mp(1, 67, 2), "stone");
+  assert.equal(available(b).includes("explorar"), true, "leaving a cave remains possible");
+  put(mp(1, 67, 2), "air");
+  items.push({ name: "bread", count: 8 });
+  assert.equal(available(b).includes("explorar"), true);
+});
+
+test("live cap3 followup: mining light preparation gathers the first logs before wandering for coal", () => {
+  const { g, items } = followupGame(), b = g.bot;
+  items.push({ name: "stone_pickaxe", count: 1 }, { name: "stone_sword", count: 1 });
+  g.memory.plan = { items: [{ cat: "principal", text: "Conseguir hierro", actions: ["profundo"] }] };
+  b.registry.blocksByName.oak_log = { name: "oak_log", id: 1 };
+  b.findBlocks = ({ matching }) => matching.includes(1) ? [mp(5, 64, 2)] : [];
+  assert.equal(nextAuto(b, [], g.memory), "madera");
+});
+
+function rejectedActionGame() {
+  const f = followupGame(), { g } = f;
+  g.current = null;
+  g._leaveVehicle = async () => true; g._unstuck = async () => true;
+  g._eat = g._equipArmor = async () => {}; g._scheduleAuto = () => {};
+  g._explorar = g._mirar = async () => ({ ok: false, text: "guard rechazó" });
+  g.memory.plan = { items: [{ cat: "principal", text: "Explorar", actions: ["explorar"] }] };
+  return f;
+}
+
+test("live cap3 followup: three stationary failures block the action for two minutes and choose another", async t => {
+  const { g, items, events } = rejectedActionGame(), b = g.bot;
+  let now = 10000; t.mock.method(Date, "now", () => now);
+  for (let i = 0; i < 2; i++) { await g._run("explorar"); assert.ok(available(b).includes("explorar")); }
+  await g._run("explorar");
+  assert.equal(available(b).includes("explorar"), false);
+  items.push({ name: "stone_pickaxe", count: 1 });
+  b.registry.blocksByName.oak_log = { name: "oak_log", id: 1 };
+  b.findBlocks = ({ matching }) => matching.includes(1) ? [mp(5, 64, 2)] : [];
+  assert.equal(nextAuto(b, [], g.memory), "madera");
+  await g._run("explorar");
+  assert.equal(g.memory.actions.explorar.fail, 3, "direct dispatch also respects the block");
+  assert.ok(events.some(s => /explorar.*120/.test(s)), "diagnose the cooldown");
+  now += 119999; assert.equal(available(b).includes("explorar"), false);
+  now++; assert.equal(available(b).includes("explorar"), true);
+});
+
+test("live cap3 followup: progress, success, interruptions and another action reset consecutive rejections", async () => {
+  for (const reset of ["movement", "success", "other action", "interrupted"]) {
+    const { g } = rejectedActionGame(), b = g.bot;
+    await g._run("explorar"); await g._run("explorar");
+    if (reset === "movement") b.entity.position.x += 0.3;
+    else if (reset === "other action") await g._run("mirar");
+    else {
+      g._explorar = async () => reset === "success" ? { ok: true } : null;
+      await g._run("explorar");
+      g._explorar = async () => ({ ok: false });
+    }
+    await g._run("explorar"); await g._run("explorar");
+    assert.equal(available(b).includes("explorar"), true, reset);
+    await g._run("explorar");
+    assert.equal(available(b).includes("explorar"), false, reset);
+  }
+});
+
+test("live cap3 followup: failed actions that travel do not accumulate stationary rejections", async () => {
+  const { g } = rejectedActionGame(), b = g.bot;
+  g._explorar = async () => { b.entity.position.x += 2; return { ok: false }; };
+  for (let i = 0; i < 5; i++) await g._run("explorar");
+  assert.equal(available(b).includes("explorar"), true);
+});
+
+test("live cap3 followup: action cooldown cannot delay oxygen rescue or night shelter", async t => {
+  const { g, put } = rejectedActionGame(), b = g.bot;
+  t.mock.method(Date, "now", () => 10000);
+  g._respirar = g._refugio = async () => ({ ok: false });
+  for (let i = 0; i < 3; i++) await g._run("respirar");
+  b.entity.metadata = { 1: 60 }; put(mp(1, 64, 2), "water"); put(mp(1, 65, 2), "water");
+  assert.equal(nextAuto(b, [], g.memory), "respirar");
+  b.entity.metadata = { 1: 300 }; put(mp(1, 64, 2), "air"); put(mp(1, 65, 2), "air");
+  b.time.timeOfDay = 14000;
+  for (let i = 0; i < 3; i++) await g._run("refugio");
+  assert.equal(nextAuto(b, [], g.memory), "refugio");
+  assert.equal(g.memory.actions.refugio.fail, 3);
+});
+
+test("live cap3 followup: launch waits a physics tick after forced aim before using the boat", async t => {
+  const { g, b, emitter, water } = launchBoatGame();
+  const order = []; let uses = 0;
+  b.lookAt = async (p, force) => { assert.equal(force, true); assert.deepEqual(p, water.offset(0.5, 8 / 9, 0.5)); order.push("look"); };
+  b.waitForTicks = async n => { assert.equal(n, 1); order.push("tick"); };
+  b.activateItem = () => {
+    uses++; assert.deepEqual(order, ["look", "tick"]);
+    emitter.emit("entitySpawn", { name: "birch_boat", position: water.offset(0.5, 1, 0.5), isValid: true });
+  };
+  g._mountBoat = async () => { g.current = { name: "respirar" }; return false; };
+  t.mock.method(globalThis, "setTimeout", () => ({}));
+  await g._rowTo(mp(60, 64, 2));
+  assert.equal(uses, 1); assert.equal(emitter.listenerCount("entitySpawn"), 0);
+});
+
+test("live cap3 followup: launch rechecks cancellation and water safety after the physics tick", async () => {
+  for (const change of ["cancel", "replace", "flow", "occlude", "out of reach"]) {
+    const { g, b, put, water } = launchBoatGame();
+    b.waitForTicks = async () => {
+      if (change === "cancel") g.current.cancelled = true;
+      if (change === "replace") g.current = { name: "respirar" };
+      if (change === "flow") put(water, "water", { level: 4 });
+      if (change === "occlude") put(mp(2, 64, 2), "stone");
+      if (change === "out of reach") b.entity.position.x -= 10;
+    };
+    b.activateItem = () => assert.fail(`unsafe launch: ${change}`);
+    assert.equal(await g._rowTo(mp(60, 64, 2)), false);
+  }
+});
+
+test("live cap3 followup: carried boats and boats arriving during preparation prevent crafting duplicates", async () => {
+  for (const arrival of ["already carried", "planks", "table"]) {
+    const { g, items } = followupGame(), boat = { name: "oak_boat", count: 1 };
+    items.push({ name: "oak_planks", count: 16 });
+    g.bot.registry.itemsByName.oak_boat = { id: 1 };
+    if (arrival === "already carried") items.push(boat);
+    g._planks = async () => { if (arrival === "planks") items.push(boat); };
+    g._table = async () => { if (arrival === "table") items.push(boat); return {}; };
+    g._craft = async () => assert.fail(`duplicate boat: ${arrival}`);
+    assert.equal(await g._boat(), boat);
+  }
+});
+
 test("live cap3: air decisions prefer the water column overhead to lateral air", () => {
   const { g, put } = followupGame(), b = g.bot;
   b.entity.position = mp(59.7, 42.2, 76.3); b.entity.metadata = { 1: 60 };
@@ -5042,7 +5192,7 @@ function followupGame() {
       if (/_door$/.test(i.name)) put(b.position.offset(face.x, face.y + 1, face.z), i.name, { half: "upper" });
     },
     dig: async b => { events.push(`dig:${b.name}`); put(b.position, "air"); },
-    lookAt: async () => {}, clearControlStates() {},
+    lookAt: async () => {}, waitForTicks: async () => {}, clearControlStates() {},
     pathfinder: { movements: { canDig: true, allow1by1towers: true }, setGoal() {},
       goto: async goal => { g.bot.entity.position = mp(goal.x, goal.y ?? g.bot.entity.position.y, goal.z); } },
   };
