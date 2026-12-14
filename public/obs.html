@@ -626,10 +626,10 @@
   scheduleBlink();
 
   // ── Música lofi de fondo: solo en la fuente 3D (?3d), sin ?mute. Temas en /music/playlist.json, aleatorio,
-  // volumen bajo y más bajo todavía mientras NYRA habla. ?lofi=0 la apaga; ?lofi=0.2 cambia el volumen.
+  // volumen bajo y más bajo todavía mientras NYRA habla. Apagada por defecto (TikTok bajaba la visibilidad por la música); ?lofi=0.12 la prende con ese volumen.
   (() => {
     const q = new URLSearchParams(location.search);
-    if (!q.has('3d') || _MUTE || q.get('lofi') === '0') return;
+    if (!q.has('3d') || _MUTE || !(parseFloat(q.get('lofi')) > 0)) return;
     const BASE = Math.min(1, Math.max(0, parseFloat(q.get('lofi')) || 0.12)), DUCK = BASE * 0.35;
     const el = new Audio(); el.volume = BASE; el.preload = 'auto';
     let list = [], i = 0, target = BASE, fade = null;
