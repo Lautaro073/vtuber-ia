@@ -712,14 +712,14 @@ test("door opening: a mixed air and dirt opening clears only its occupied cell",
   }
 });
 
-test("door opening: existing non-solid door halves are cleared before replacing the door", async () => {
+test("door opening: existing non-solid door halves are preserved and opened", async () => {
   const { g, put, at, door, events } = doorRecoveryGame();
   for (const dy of [0, 1]) {
     put(door.offset(0, dy, 0), "oak_door", { half: dy ? "upper" : "lower" });
     Object.assign(at(door.offset(0, dy, 0)), { boundingBox: "empty", diggable: true });
   }
   assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), true);
-  assert.equal(events.filter(s => s === "dig:oak_door").length, 2);
+  assert.equal(events.filter(s => s === "dig:oak_door").length, 0);
   assert.equal(at(door).name, "oak_door"); assert.equal(at(door.offset(0, 1, 0)).name, "oak_door");
 });
 
@@ -1612,25 +1612,51 @@ test("followup mining: an active stone pick plus a healthy spare does not craft 
   assert.equal((await g._herramientas()).ok, false);
 });
 
-test("followup door: replaces an impassable door once, confirms crossing and keeps surrounding walls", async t => {
-  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
-  const { g, put, at, items, events } = followupGame();
-  g.memory.house = { x: 0, y: 64, z: 0 }; const p = mp(0, 64, 2);
-  put(p.offset(0, -1, 0), "oak_planks"); put(p, "oak_door", { open: false, facing: "north" });
-  put(p.offset(0, 1, 0), "oak_door", { half: "upper" }); put(mp(0, 64, 1), "oak_planks");
-  put(p.offset(0, 2, 0), "oak_planks");
-  items.push({ name: "oak_door", count: 1 });
-  let replaced = false;
-  g.bot.setControlState = () => {};
-  g.bot.pathfinder.goto = async goal => { if (goal.x < 0 && !replaced) return; g.bot.entity.position = mp(goal.x, goal.y, goal.z); };
-  g.bot.placeBlock = async () => {
-    replaced = true; put(p, "oak_door", { open: false, facing: "west", half: "lower" });
-    put(p.offset(0, 1, 0), "oak_door", { half: "upper" });
-  };
-  assert.equal(await g._salirDeCasa(), true); assert.equal(replaced, true);
-  assert.equal(events.filter(s => s === "dig:oak_door").length, 2);
-  assert.equal(at(mp(0, 64, 1)).name, "oak_planks"); assert.equal(g._doorRepair, undefined);
-  assert.ok(events.some(s => /diagnóstico/.test(s) && /north/.test(s)));
+test("followup door: recovery preserves facing, hinge and both protected halves without a spare", async () => {
+  for (const facing of ["north", "south", "east", "west"]) for (const hinge of ["left", "right"]) {
+    const { g, put, at, events } = followupGame(), b = g.bot, p = mp(0, 64, 2);
+    g.memory.house = { x: 0, y: 64, z: 0 }; b.entity.position = mp(1.5, 64, 2.5);
+    put(p.offset(0, -1, 0), "oak_planks"); put(p.offset(0, 2, 0), "oak_planks");
+    put(p, "birch_door", { facing, hinge, half: "lower", open: false });
+    put(p.offset(0, 1, 0), "birch_door", { facing, hinge, half: "upper", open: false });
+    b.placeBlock = b.dig = g._craftFurniture = async () => assert.fail("keep the original door");
+    assert.equal(await g._repairHouseDoor({ x: 0, y: 64, z: 2 }), true);
+    for (const y of [0, 1]) {
+      assert.equal(at(p.offset(0, y, 0)).name, "birch_door");
+      assert.equal(at(p.offset(0, y, 0)).getProperties().facing, facing);
+      assert.equal(at(p.offset(0, y, 0)).getProperties().hinge, hinge);
+    }
+    assert.equal(events.some(s => s.startsWith("dig:")), false);
+  }
+});
+
+test("followup door: opens the reachable protected door before pathfinding to its landing", async () => {
+  for (const enter of [true, false]) {
+    const { g, put, at } = followupGame(), b = g.bot, p = mp(0, 64, 2);
+    g.memory.house = { x: 0, y: 64, z: 0 }; b.entity.position = mp(enter ? -1 : 1, 64, 2);
+    put(p, "birch_door", { half: "lower", facing: "south", hinge: "right", open: false });
+    put(p.offset(0, 1, 0), "birch_door", { half: "upper", facing: "south", hinge: "right" });
+    g._travel = async () => true; g._waterAhead = () => false;
+    g._repairHouseDoor = async () => assert.fail("opening an intact door must permit the route");
+    g._walkTo = async target => {
+      assert.equal(at(p).getProperties().open, true, "open before approach and crossing");
+      b.entity.position = target; return true;
+    };
+    assert.equal(await g._crossHouse(enter), true);
+    assert.equal(at(p).name, "birch_door");
+    assert.equal(at(p).getProperties().open, false, "close after crossing");
+  }
+});
+
+test("followup door: incomplete and iron doors are refused without destroying either half", async () => {
+  for (const name of ["birch_door", "iron_door"]) {
+    const { g, put, items, events } = followupGame(), p = mp(0, 64, 2);
+    g.memory.house = { x: 0, y: 64, z: 0 };
+    put(p.offset(0, -1, 0), "stone"); put(p.offset(0, 2, 0), "stone");
+    put(p, name, { half: "lower" }); items.push({ name: "oak_door", count: 1 });
+    assert.equal(await g._repairHouseDoor({ x: 0, y: 64, z: 2 }), false);
+    assert.equal(events.some(s => s.startsWith("dig:")), false);
+  }
 });
 
 test("followup door: replacement yields after equip and never breaks a wall without a replacement", async () => {
@@ -5452,11 +5478,11 @@ test("goto opens the west door, crosses and closes it in both directions", async
     await navigate(goal);
   };
   assert.equal(await g._goto(mp(-3, 64, 2), 1000), true);
-  assert.deepEqual(states.slice(0, 2), [[1, false], [-1, true]]);
+  assert.deepEqual(states.slice(0, 2), [[1, true], [-1, true]]);
   assert.equal(at(mp(0, 64, 2)).getProperties().open, false);
   states.length = 0;
   assert.equal(await g._goto(mp(2, 64, 2), 1000), true);
-  assert.deepEqual(states.slice(0, 2), [[-1, false], [1, true]]);
+  assert.deepEqual(states.slice(0, 2), [[-1, true], [1, true]]);
   assert.equal(at(mp(0, 64, 2)).getProperties().open, false);
   assert.equal(g.bot.pathfinder.movements.canDig, true);
 });
@@ -7841,4 +7867,29 @@ test('spawn shelter places walls and roof without filling its body', async () =>
   g._placeAt = async q => { assert.equal(q.equals(p) || q.equals(p.offset(0,1,0)), false); placed.push(q); put(q, 'dirt'); return true; };
   g._guardShelter = async () => { g.current.cancelled = true; };
   await g._spawnShelter(); assert.equal(placed.length, 9); assert.ok(placed.some(q => q.equals(p.offset(0,2,0))));
+});
+
+
+test("followup door: a server refusal to open never permits destructive replacement", async () => {
+  const { g, put, door, events } = doorRecoveryGame();
+  put(door, "birch_door", { half: "lower", open: false });
+  put(door.offset(0, 1, 0), "birch_door", { half: "upper" });
+  g.bot.activateBlock = async () => {};
+  g._waitBlock = async (p, predicate) => predicate(g.bot.blockAt(p));
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+  assert.equal(events.some(s => s.startsWith("dig:")), false);
+});
+
+test("followup door: a door arriving during replacement preparation cannot be excavated", async () => {
+  const { g, put, door, events } = doorRecoveryGame();
+  let checks = 0;
+  const at = g.bot.blockAt;
+  g.bot.blockAt = p => {
+    // Install it only after the initial doorway validation and replacement check.
+    if (g._doorRepair && p.equals(door.offset(0, 1, 0)) && ++checks === 1)
+      put(p, "birch_door", { half: "upper" });
+    return at(p);
+  };
+  assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
+  assert.equal(events.some(s => s.startsWith("dig:")), false);
 });
