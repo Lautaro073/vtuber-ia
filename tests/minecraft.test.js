@@ -9,6 +9,230 @@ import { mkdtempSync, readFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
 
+test("followup live safety: stationary exploration retries and cleans its timer outside the loop", async t => {
+  for (const caveAfterTravel of [false, true]) {
+    const { g, put } = followupGame(), b = g.bot;
+    g.current.name = "explorar";
+    g._libs.pf.goals.GoalXZ = class { constructor(x, z) { Object.assign(this, { x, z }); } };
+    g._leaveVehicle = async () => true;
+    let retries = 0, climbed = 0, exited = 0;
+    b.pathfinder.goto = async () => { retries++; };
+    g._travelPath = async () => {
+      if (caveAfterTravel) { put(mp(1, 65, 2), "air"); b.blockAt(mp(1, 65, 2)).skyLight = 0; put(mp(1, 67, 2), "stone"); }
+    };
+    g._climbUp = async () => { climbed++; };
+    g._exitCave = async () => { exited++; };
+    t.mock.method(globalThis, "setTimeout", () => ({}));
+    assert.equal((await g._explorar()).ok, false);
+    assert.equal(retries, caveAfterTravel ? 0 : 2);
+    assert.equal(climbed, caveAfterTravel ? 0 : 1);
+    assert.equal(exited, caveAfterTravel ? 1 : 0);
+    t.mock.restoreAll();
+  }
+});
+
+test("followup daylight pit: exits a pending or rediscovered shaft without sealing it again", async () => {
+  for (const remembered of [true, false]) {
+    const { g, put, events } = followupGame(), b = g.bot;
+    g.current.name = "refugio"; b.entity.position = mp(1.5, 61, 2.5);
+    b.waitForChunksToLoad = async () => {};
+    if (remembered) g.memory.shelterPit = { entrance: [1, 64, 2] };
+    put(mp(1, 60, 2), "stone");
+    for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const y of [0, 1]) put(mp(1 + x, 61 + y, 2 + z), "stone");
+    g._capShelterRoof = async () => assert.fail("daylight exit must not seal the shaft");
+    g._climbOut = async () => {}; // no blocks for a pillar
+    g._climbUp = async y => { assert.equal(y, 65); b.entity.position = mp(3, 64, 2); };
+    assert.equal((await g._refugio()).ok, true);
+    assert.equal(g.memory.shelterPit, undefined);
+    assert.equal(events.some(s => /Te metiste en un pozo/.test(s)), false);
+  }
+});
+
+test("followup daylight pit: failed ascent keeps the entrance and pauses retries locally", async () => {
+  const { g, events } = followupGame(), b = g.bot;
+  g.current.name = "refugio"; b.entity.position = mp(1.5, 61, 2.5);
+  b.waitForChunksToLoad = async () => {};
+  g.memory.shelterPit = { entrance: [1, 64, 2] };
+  g._capShelterRoof = async () => assert.fail("do not cap by day");
+  let climbs = 0; g._climbOut = g._climbUp = async () => { climbs++; };
+  assert.equal((await g._refugio()).ok, false);
+  assert.deepEqual(g.memory.shelterPit.entrance, [1, 64, 2]);
+  assert.ok(b.nyraPitExit.retryAfter > Date.now());
+  assert.equal((await g._refugio()).ok, false);
+  assert.equal(climbs, 2, "neither pillar nor stairs repeats during the pause");
+  assert.equal(events.some(s => /Sobreviviste/.test(s)), false);
+});
+
+test("followup daylight pit: healthy daylight refuge never digs a fresh shaft", async () => {
+  const { g } = followupGame(); g.current.name = "refugio";
+  g.bot.waitForChunksToLoad = async () => {};
+  g._shelterGround = async () => assert.fail("no new daytime pit");
+  assert.equal((await g._refugio()).ok, false);
+});
+
+function followupBedGame(foot = mp(2, 64, 2), head = mp(3, 64, 2)) {
+  const f = followupGame(), { g, put, at, items } = f, b = g.bot;
+  const require = createRequire(createRequire(import.meta.url).resolve("mineflayer"));
+  b.registry = require("minecraft-data")("1.21.4");
+  require("./lib/plugins/generic_place.js")(b);
+  b.supportFeature = name => name === "blockPlaceHasInsideBlock";
+  b.swingArm = () => {};
+  b.entity.position = foot.offset(-0.8, 0, 0.2);
+  put(foot.offset(0, -1, 0), "stone"); put(head.offset(0, -1, 0), "stone");
+  items.push({ name: "white_bed", count: 1 });
+  const packets = []; let ticked = false;
+  b.lookAt = async p => { b.entity.yaw = Math.atan2(b.entity.position.x - p.x, b.entity.position.z - p.z); ticked = false; };
+  b.waitForTicks = async () => { ticked = true; };
+  b._client = { write: (name, packet) => {
+    assert.equal(name, "block_place"); packets.push(packet);
+    const p = packet.location.offset(0, 1, 0);
+    const dx = Math.round(-Math.sin(b.entity.yaw)), dz = Math.round(-Math.cos(b.entity.yaw));
+    const q = p.offset(dx, 0, dz), facing = dx === 1 ? "east" : dx === -1 ? "west" : dz === 1 ? "south" : "north";
+    assert.ok(ticked, "rotation must reach a physics tick before placement");
+    assert.equal(at(q).name, "air", "head space must be checked before sending");
+    assert.equal(at(q.offset(0, -1, 0)).boundingBox, "block", "head needs its own floor");
+    put(p, "white_bed", { part: "foot", facing }); put(q, "white_bed", { part: "head", facing });
+  } };
+  b._placeBlockWithOptions = async (ref, face, options) => b._genericPlace(ref, face, options);
+  b.placeBlock = async (ref, face) => b._genericPlace(ref, face, {});
+  g._waitBlock = async (p, predicate) => predicate(at(p));
+  return { ...f, b, foot, head, packets };
+}
+
+test("followup bed placement: checks both cells and preserves orientation through Mineflayer generic placement", async () => {
+  for (const head of [mp(3, 64, 2), mp(1, 64, 2), mp(2, 64, 3), mp(2, 64, 1)]) {
+    const { g, b, at, foot, packets } = followupBedGame(mp(2, 64, 2), head);
+    b.entity.position = mp(0.5, 64, 0.5);
+    const bed = await g._placeNear("white_bed", false, mp(1, 64, 2));
+    assert.ok(bed); assert.equal(packets.length, 1);
+    assert.equal(at(foot).name, "white_bed"); assert.equal(at(head).name, "white_bed");
+  }
+});
+
+test("followup bed placement: rejects blocked heads, missing floor, water, body and recorded passages before sending", async () => {
+  for (const reason of ["blocked", "floor", "water", "body", "route", "pit"]) {
+    const { g, b, put, foot, head, packets } = followupBedGame();
+    if (reason === "blocked") put(head, "stone");
+    if (reason === "floor") put(head.offset(0, -1, 0), "air");
+    if (reason === "water") put(head, "water");
+    if (reason === "body") b.entity.position = head.offset(0.2, 0, 0.2);
+    if (reason === "route") g.memory.mine = { trail: [[foot.x, foot.y, foot.z]] };
+    if (reason === "pit") g.memory.shelterPit = { entrance: [foot.x, foot.y + 3, foot.z] };
+    assert.equal(await g._placeNear("white_bed", false, mp(1, 64, 2)), null, reason);
+    assert.equal(packets.length, 0, reason);
+  }
+});
+
+test("followup bed placement: house furnishing confirms an east facing pair before saving spawn", async () => {
+  const { g, b, at, foot, head, packets } = followupBedGame(mp(2, 64, 1), mp(3, 64, 1));
+  g.current.name = "casa"; g.memory.house = { x: 0, y: 64, z: 0 };
+  assert.equal(await g._furnish(mp(0, 64, 0), FURNITURE.find(f => f.item === "bed")), true);
+  assert.equal(packets.length, 1); assert.equal(at(foot).getProperties().part, "foot");
+  assert.equal(at(head).getProperties().part, "head"); assert.equal(at(head).getProperties().facing, "east");
+  assert.deepEqual(g.memory.bed, [2, 64, 1]); assert.equal(b.heldItem.name, "white_bed");
+});
+
+test("followup bed placement: incomplete pairs and a rescue during aiming cannot register spawn", async () => {
+  for (const reason of ["missing head", "wrong facing", "cancelled"]) {
+    const { g, b, put, foot, head, packets } = followupBedGame(mp(2, 64, 1), mp(3, 64, 1));
+    g.current.name = "casa"; g.memory.house = { x: 0, y: 64, z: 0 };
+    if (reason === "cancelled") b.waitForTicks = async () => { g.current = { name: "respirar" }; };
+    else {
+      const write = b._client.write;
+      b._client.write = (...args) => { write(...args); put(head, reason === "missing head" ? "air" : "white_bed", { part: "head", facing: "north" }); };
+    }
+    assert.equal(await g._furnish(mp(0, 64, 0), FURNITURE.find(f => f.item === "bed")), false, reason);
+    assert.equal(g.memory.bed, undefined, reason);
+    assert.equal(packets.length, reason === "cancelled" ? 0 : 1);
+    assert.equal(b.blockAt(foot).name, reason === "cancelled" ? "air" : "white_bed");
+  }
+});
+
+test("followup bed placement: furnishing repairs the floor under both halves before placing", async () => {
+  const { g, b, put, at, foot, head, items, packets } = followupBedGame(mp(2, 64, 1), mp(3, 64, 1));
+  g.current.name = "casa"; g.memory.house = { x: 0, y: 64, z: 0, material: "dirt" };
+  put(foot.offset(0, -1, 0), "air"); put(head.offset(0, -1, 0), "air");
+  put(mp(2, 63, 0), "stone"); items.push({ name: "dirt", count: 2 });
+  b.placeBlock = async (ref, face) => { put(ref.position.offset(face.x, face.y, face.z), b.heldItem.name); b.heldItem.count--; };
+  assert.equal(await g._furnish(mp(0, 64, 0), FURNITURE.find(f => f.item === "bed")), true);
+  assert.equal(at(foot.offset(0, -1, 0)).name, "dirt"); assert.equal(at(head.offset(0, -1, 0)).name, "dirt");
+  assert.equal(packets.length, 1); assert.equal(items.find(i => i.name === "dirt").count, 0);
+});
+
+test("followup bed placement: a rescue during the approach retains control in loose and house placement", async () => {
+  for (const house of [false, true]) {
+    const { g, b, packets } = followupBedGame(mp(2, 64, 1), mp(3, 64, 1));
+    const rescue = { name: "respirar" };
+    g.current.name = "casa";
+    g._goto = async p => { b.entity.position = p; g.current = rescue; return true; };
+    if (house) {
+      g.memory.house = { x: 0, y: 64, z: 0 };
+      assert.equal(await g._furnish(mp(0, 64, 0), FURNITURE.find(f => f.item === "bed")), false);
+    } else {
+      b.entity.position = mp(-10, 64, 1);
+      assert.equal(await g._placeNear("white_bed", false, mp(1, 64, 1)), null);
+    }
+    assert.equal(packets.length, 0); assert.equal(g.current, rescue); assert.equal(g.memory.bed, undefined);
+  }
+});
+
+test("followup bed placement: reuse requires complementary halves with matching facing", async () => {
+  for (const part of ["head", "foot", "missing"]) {
+    const { g, b, put, foot, head, packets } = followupBedGame();
+    put(foot, "white_bed", { part: "foot", facing: "east" });
+    if (part !== "missing") put(head, "white_bed", { part, facing: "east" });
+    b.findBlock = () => b.blockAt(foot);
+    assert.equal(await g._placeNear("white_bed"), part === "head" ? b.blockAt(foot) : null);
+    assert.equal(packets.length, 0);
+  }
+});
+
+test("followup bed placement: loose placement stops searching other spots after a rescue during aiming", async () => {
+  const { g, b, packets } = followupBedGame(), rescue = { name: "respirar" };
+  b.waitForTicks = async () => { g.current = rescue; };
+  assert.equal(await g._placeNear("white_bed", false), null);
+  assert.equal(packets.length, 0); assert.equal(g.current, rescue);
+});
+
+test("followup daylight pit: a failed exit after the sheltered wait also keeps the entrance", async t => {
+  const { g } = pendingRoofGame(t);
+  const bot = g.bot;
+  bot.entity.position.y = 61; g.memory.shelterPit = { entrance: [1, 64, 2] };
+  g._waitShelterNight = async () => { bot.time.timeOfDay = 0; return true; };
+  g._climbOut = g._climbUp = async () => {};
+  assert.equal((await g._refugio()).ok, false);
+  assert.deepEqual(g.memory.shelterPit.entrance, [1, 64, 2]);
+  assert.ok(bot.nyraPitExit);
+});
+
+test("followup bed route: clears an accidental bed, including partial collision boxes, and forgets the removed spawn", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const box of ["block", "empty"]) {
+    const { g, put, at, items } = followupGame(), b = g.bot, foot = mp(2, 64, 2), head = mp(3, 64, 2);
+    g.current.name = "profundo"; g.memory.bed = [3, 64, 2];
+    put(foot.offset(0, -1, 0), "stone"); put(foot, "white_bed", { facing: "east", part: "foot" });
+    put(head, "white_bed", { facing: "east", part: "head" }); at(foot).boundingBox = box;
+    b.dig = async block => { assert.equal(block.name, "white_bed"); assert.equal(g._digBed, true); put(foot, "air"); put(head, "air"); items.push({ name: "white_bed", count: 1 }); };
+    assert.equal(await g._clearMineStep(foot, Infinity), true);
+    assert.equal(at(foot).name, "air"); assert.equal(g.memory.bed, null);
+    assert.equal(items[0].name, "white_bed"); assert.ok(!g._digBed);
+  }
+});
+
+test("followup bed route: preserves house beds and restores the intentional dig flag after a refusal", async () => {
+  for (const protectedHalf of [false, true]) {
+    const { g, put } = followupGame(), b = g.bot, foot = mp(2, 64, 2);
+    g.current.name = "profundo"; g.memory.bed = [2, 64, 2];
+    put(foot.offset(0, -1, 0), "stone"); put(foot, "white_bed", { facing: "east", part: "foot" });
+    put(mp(3, 64, 2), "white_bed", { facing: "east", part: "head" });
+    if (protectedHalf) g.memory.house = { x: 3, y: 64, z: 0 };
+    let attempts = 0; b.dig = async () => { attempts++; throw Error("server refused bed dig"); };
+    assert.equal(await g._clearMineStep(foot, Infinity), false);
+    assert.equal(attempts, protectedHalf ? 0 : 1); assert.ok(!g._digBed);
+    assert.deepEqual(g.memory.bed, [2, 64, 2]);
+  }
+});
+
 test("live cap3 followup: raw food without fuel excludes exploration and selects wood even with no logs", async () => {
   const { g, items } = followupGame(), b = g.bot;
   b.food = 16; g.memory.foodPrep = true;
@@ -839,7 +1063,7 @@ test("shelter dawn followup: an extended refuge climbs out on the first safe daw
   t.mock.method(globalThis, "setTimeout", (fn, ms) => { const timer = { fn, ms, unref() {} }; timers.push(timer); return timer; });
   t.mock.method(globalThis, "clearTimeout", () => {});
   g._eat = g._equipArmor = g._scheduleAuto = g._checkFootProgress = async () => true;
-  g._climbOut = async top => { assert.equal(b.time.timeOfDay, 0); assert.ok(top.equals(entrance)); events.push("climbed"); };
+  g._climbOut = async top => { assert.equal(b.time.timeOfDay, 0); assert.ok(top.equals(entrance)); b.entity.position.y = top.y; events.push("climbed"); };
   const flush = async () => { for (let i = 0; i < 40; i++) await Promise.resolve(); };
   const run = g._run("refugio"); await flush();
   timers.find(timer => timer.ms === 660000).fn(); await flush();
@@ -968,7 +1192,7 @@ function pendingRoofGame(t) {
   items.push({ name: "cobblestone", count: 20 });
   const dig = b.dig;
   b.dig = async block => { await dig(block); b.entity.position.y--; };
-  g._climbOut = async () => {};
+  g._climbOut = async top => { b.entity.position.y = top.y; };
   g._waitShelterNight = async () => assert.fail("a failed cap must not start the sheltered wait");
   return fixture;
 }
@@ -1004,7 +1228,7 @@ test("shelter roof followup: failed roof resumes at the same depth on the next j
   g._waitShelterNight = async () => true;
   assert.equal((await g._refugio()).ok, true);
   assert.equal(events.filter(s => s === "dig:stone").length, 3);
-  assert.equal(b.entity.position.y, 61); assert.equal(at(mp(1, 63, 2)).name, "cobblestone");
+  assert.equal(b.entity.position.y, 64); assert.equal(at(mp(1, 63, 2)).name, "cobblestone");
   assert.equal(g.memory.shelterPit, undefined);
 });
 
@@ -1437,7 +1661,7 @@ test("followup shelter: a safe pit uses its own drops and leaves two blocks belo
     assert.equal(b.entity.position.y, p.y - 3);
     assert.equal(at(p.offset(0, -2, 0)).name, "air"); return true;
   };
-  g._climbOut = async () => {};
+  g._climbOut = async top => { b.entity.position.y = top.y; };
   assert.equal((await g._refugio()).ok, true);
 });
 
@@ -6007,7 +6231,7 @@ test("unsafe water refuge moves to dry ground and gathers dirt before digging an
   };
   const place = b.placeBlock;
   b.placeBlock = async (block, face) => { await place(block, face); b.time.timeOfDay = 2000; };
-  g._climbOut = async () => {};
+  g._climbOut = async top => { b.entity.position.y = top.y; };
   assert.equal((await g._refugio()).ok, true);
   assert.equal(events[0], "walk:8,64,2");
   assert.ok(events.filter(e => e === "dig:dirt").length >= 4);
