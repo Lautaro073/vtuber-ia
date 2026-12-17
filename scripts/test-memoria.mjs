@@ -81,6 +81,8 @@ try {
     ["mostrar_taza", "mostrar_taza"], ["mostrar la taza de té", "mostrar_taza"], ["enseñar la taza orgullosa", "mostrar_taza"], ["presumir su taza", "mostrar_taza"], ["taza a cámara con las dos manos", "mostrar_taza"], ["enojada sin mostrar taza", "irse_enojada"],
     ["senalar", "senalar"], ["señalar a cámara", "senalar"], ["señalar con el índice firme", "senalar"], ["apuntar a cámara con firmeza", "senalar"], ["señalar con la mano ladeando la cabeza", "senalar"], ["dedo acusador", "senalar"], ["enojada sin señalar", "irse_enojada"],
     ["shh", "shh"], ["shhh", "shh"], ["silencio como Faker", "shh"], ["dedo en los labios", "shh"], ["shh con el dedo índice", "shh"], ["pensativa", "pensativa"],
+    ["acomodar_auriculares", "acomodar_auriculares"], ["acomodarse los auriculares al cuello", "acomodar_auriculares"], ["tocarse los auriculares", "acomodar_auriculares"], ["acomodarse los auriculares con la mano", "acomodar_auriculares"], ["ajustar los audífonos", "acomodar_auriculares"], ["enojada sin auriculares", "irse_enojada"],
+    ["mirar_seria", "mirar_seria"], ["mirar con gesto serio", "mirar_seria"], ["mirar seria al frente", "mirar_seria"], ["mirada seria y preocupada", "mirar_seria"], ["expresión seria", "mirar_seria"], ["mirar de reojo con gesto serio", "mirar_reojo"], ["enojada sin mirar seria", "irse_enojada"],
     ["padoru", "padoru"], ["transformarse en padoru", "padoru"], ["vestirse de papá noel", "padoru"], ["proyectarse", "proyectarse"], ["rayo de los ojos", "proyectarse"], ["pose de cíclope", "proyectarse"]]) assert.equal(pickGesture(raw), g, `pickGesture:${raw}`);
   for (const [ok, g] of [
     ["andate enojada", "irse_enojada"],
@@ -126,8 +128,14 @@ try {
     ["hacé lo de Faker", "shh"],
     ["hace el gesto de silencio", "shh"],
     ["ponete el dedo en los labios", "shh"],
+    ["acomodate los auriculares", "acomodar_auriculares"],
+    ["tocá tus auriculares", "acomodar_auriculares"],
+    ["ajustate los audífonos", "acomodar_auriculares"],
+    ["ponete seria", "mirar_seria"],
+    ["mirá seria al frente", "mirar_seria"],
+    ["hacé gesto serio", "mirar_seria"],
   ]) assert.equal(pickCreatorGesture(ok), g, `creator:${ok}`);
-  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no suspires", "no te encojas de hombros", "no guiñes", "no bailes", "no hagas el scuba dance", "no muestres la taza", "no señales", "no apuntes a cámara", "no hagas el shh", "hacé silencio", "no hagas el padoru", "no te proyectes", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
+  for (const no of ["no te vayas", "no te vayas enojada", "no te podés ir enojada", "no quiero que te vayas", "¿estás enojada?", "¿por qué te enojaste?", "no te cruces de brazos", "por qué estás pensativa?", "no saludes", "me saluda", "estás tomando té?", "no hagas el 6 7 con numeros", "no suspires", "no te encojas de hombros", "no guiñes", "no bailes", "no hagas el scuba dance", "no muestres la taza", "no señales", "no apuntes a cámara", "no hagas el shh", "hacé silencio", "no hagas el padoru", "no te proyectes", "no te acomodes los auriculares", "no toques tus auriculares", "no te pongas seria", "no mires seria", "hola nyra"]) assert.equal(pickCreatorGesture(no), null, `creator-no:${no}`);
 
   // Wishes: depura gestos ya implementados y reserva cupo para deseos recientes al llegar al tope de 60
   const wFile = join(dir, "wishes.json");

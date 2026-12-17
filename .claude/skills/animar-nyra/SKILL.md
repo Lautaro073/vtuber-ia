@@ -383,4 +383,9 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   hace arrancar para que el "Amor" caiga cuando sale el rayo. El segundo lo saqué transcribiendo con el Whisper del
   proyecto (`.whisper/venv/Scripts/python.exe`, modelo small en CPU, `word_timestamps=True`). La frase dura hasta
   "cariño" (42,5 s): por eso el gesto dura 5 s y el rayo aguanta hasta los 4,25 s.
+- **`acomodar_auriculares` y `mirar_seria` (dic 2026)**, con Rosa Diaz / Sway's Universe (auriculares) y Tom Hiddleston / Dumisani Mbebe (mirada seria):
+  - **Auriculares (`Accessories`, `N00_006_01_Headphones_01_ACC`)**: descansan al cuello ligados a `UpperChest`/`Neck` (`x ∈ [±0.030, ±0.103]`, `y ∈ [-0.079, +0.009]`, `z ∈ [1.294, 1.378]` en Blender). Orientar la palma hacia el cuello (`+Y` atrás-adentro) con polo de codo abajo-adelante (`pole = (±0.24, -0.44, -0.86)`) evita "alas de pollo" (`elb |x| ≤ 0.174 m`) y el pulgar apuntando hacia afuera (`tuck_thumb_to_cup` con `aim_bone`), logrando contacto de `0.02–1.3 mm` sin vértices adentro ni penetración con el cuello del buzo (`0` en 91 cuadros, verificado en instancia limpia de Blender y visor).
+  - **Expresión seria y preocupada (`mirar_seria`)**: en `NYRA.vrm`, combinar `Fcl_BRW_Sorrow` (0.65) + `Fcl_BRW_Angry` (0.30) + `Fcl_EYE_Sorrow` (0.28) + `Fcl_EYE_Close` (0.08) y `Fcl_MTH_Down` (0.55) + `Fcl_MTH_Small` (0.28) en `SPLIT_EXPR.serious` (suprimiendo `blink`) produce una mirada seria y empática al frente sin parecer enojada ni triste. En `memoria.js`, poner `mirar_seria` después de `mirar_reojo` para que `"mirar de reojo con gesto serio"` siga resolviendo a `mirar_reojo`.
+  - **Copia de prueba rápida**: si `public/tts/` tiene miles de audios cacheados, `cp -r public` en `copia_prueba.sh` tarda varios minutos; excluir `public/tts` y `public/music` en copias de prueba de 3D acelera la creación a segundos.
+
 

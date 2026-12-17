@@ -28,6 +28,7 @@ const CLIPS = {
   mostrar_taza: { file: 'avatar3d/mostrar_taza.vrma', bones: BOTH_ARMS },
   senalar: { file: 'avatar3d/senalar.vrma', bones: BOTH_ARMS },
   shh: { file: 'avatar3d/shh.vrma', bones: BOTH_ARMS }, // silencio de Faker: índice a los labios
+  acomodar_auriculares: { file: 'avatar3d/acomodar_auriculares.vrma', bones: BOTH_ARMS }, // ambas manos acomodando las copas al cuello
   proyectarse: { file: 'avatar3d/proyectarse.vrma', bones: [...BOTH_ARMS, ...LEGS] }, // se arrodilla: piernas + cadera que baja // meme del rayo de los ojos (el rayo lo dibuja createBeamFx)
 };
 
@@ -50,6 +51,7 @@ const SPLIT_EXPR = {
   blast: { eyes: [['Fcl_EYE_Angry', 1], ['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.7], ['Fcl_MTH_A', 0.55]] }, // grito del rayo
   shh: { eyes: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] }, // serena y canchera: cejas firmes, boca cerrada
   verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22], ['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_Fun', 0.45], ['Fcl_MTH_Up', 0.24], ['Fcl_MTH_SkinFung_R', 0.88]] },
+  serious: { eyes: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.30], ['Fcl_EYE_Sorrow', 0.28], ['Fcl_EYE_Close', 0.08]], mouth: [['Fcl_MTH_Down', 0.55], ['Fcl_MTH_Small', 0.28]] }, // seria y preocupada al frente (empática, sin enojo)
 };
 const EMO_EYES = Object.keys(SPLIT_EXPR).map(k => `${k}Eyes`);
 const EMO_MOUTHS = Object.keys(SPLIT_EXPR).map(k => `${k}Mouth`);
@@ -349,6 +351,48 @@ GESTURES.shh = {
       rightHand: mix(rest('rightHand'), [0.0, -0.2, 0.0], k),
       head: mix(rest('head'), [0.07, 0.0, -0.03], k),
       ...Object.fromEntries(Object.entries(fingers).map(([b, v]) => [b, mix(rest(b), v, k)])),
+    };
+  },
+};
+// Respaldo si no carga acomodar_auriculares.vrma: ambas manos suben a las copas de los auriculares al cuello y las acomodan
+GESTURES.acomodar_auriculares = {
+  dur: 3.0, ownEase: true,
+  pose: (p, rest) => {
+    const k = band(p, 0.14, 2.05, 0.46);
+    const adj = band(p, 0.72, 1.32, 0.24);
+    const fingers = { ...hand('right', 0.48, 0.42), ...hand('left', 0.44, 0.38) };
+    return {
+      chest: mix(rest('chest'), [0.015, 0.025, 0.012], k),
+      rightShoulder: mix(rest('rightShoulder'), [0, 0, -0.03 - 0.02 * adj], k),
+      leftShoulder: mix(rest('leftShoulder'), [0, 0, 0.025 + 0.018 * adj], k),
+      rightUpperArm: mix(rest('rightUpperArm'), [-0.22 - 0.04 * adj, 0.22, 1.12], k), // medido en el visor: manos sobre las copas (x ≈ ±0.07, y ≈ 1.34)
+      rightLowerArm: mix(rest('rightLowerArm'), [0.0, 2.48 + 0.06 * adj, -0.10], k),
+      rightHand: mix(rest('rightHand'), [0.10, -0.18, -0.10], k),
+      leftUpperArm: mix(rest('leftUpperArm'), [-0.20 - 0.04 * adj, -0.22, -1.12], k),
+      leftLowerArm: mix(rest('leftLowerArm'), [0.0, -2.44 - 0.06 * adj, 0.10], k),
+      leftHand: mix(rest('leftHand'), [0.10, 0.18, 0.10], k),
+      head: mix(rest('head'), [0.055 - 0.03 * adj, -0.025, -0.075 - 0.025 * adj], k),
+      ...Object.fromEntries(Object.entries(fingers).map(([b, v]) => [b, mix(rest(b), v, k)])),
+    };
+  },
+};
+// Expresión seria y preocupada al frente (directo en visor: ceño serio/empático, mirada firme a cámara y leve inclinación atenta)
+GESTURES.mirar_seria = {
+  // Referencia: Tom Hiddleston worried look + Dumisani Mbebe concerned look (mirada fija al frente, cejas juntas/preocupadas, boca cerrada seria, torso levemente hacia adelante escuchando)
+  dur: 2.8, ownEase: true, expr: 'serious',
+  exprAt: p => band(p, 0.16, 2.15, 0.32),
+  gazeAt: () => [0, 0.02, 0],
+  pose: (p, rest) => {
+    const k = band(p, 0.10, 2.12, 0.42);
+    const breath = Math.sin(smooth((p - 0.45) / 1.5) * Math.PI) * 0.018 * k;
+    return {
+      spine: mix(rest('spine'), [0.028 + breath * 0.4, 0, 0.008], k),
+      chest: mix(rest('chest'), [0.038 + breath * 0.6, 0, 0.012], k),
+      upperChest: mix(rest('upperChest'), [0.024, 0, 0.008], k),
+      neck: mix(rest('neck'), [0.025, 0, -0.015], k),
+      head: mix(rest('head'), [0.055 + breath, 0, -0.048], k),
+      leftShoulder: mix(rest('leftShoulder'), [0.02, 0, -0.028], k),
+      rightShoulder: mix(rest('rightShoulder'), [0.02, 0, 0.028], k),
     };
   },
 };
@@ -894,8 +938,8 @@ export async function start(container, url, face, getState) {
       }
     }
     if (t > nextBlink) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; }
-    // la cara feliz completa (fallback sin happyEyes), el guiño, el smirk/verdict asimétrico, el suspiro y mirar de reojo controlan ojos: no parpadear encima
-    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.smirkEyes < 0.1 && target.verdictEyes < 0.1 && target.sighEyes < 0.1 && target.sideeyeEyes < 0.1 && target.blastEyes < 0.1 ? 1 : 0;
+    // la cara feliz completa (fallback sin happyEyes), el guiño, el smirk/verdict asimétrico, el suspiro, mirar de reojo y mirar seria controlan ojos: no parpadear encima
+    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.smirkEyes < 0.1 && target.verdictEyes < 0.1 && target.sighEyes < 0.1 && target.sideeyeEyes < 0.1 && target.blastEyes < 0.1 && target.seriousEyes < 0.1 ? 1 : 0;
     for (const s of SHAPES) {
       const speed = s === 'blink' ? 40 : (s.length === 2 || s.endsWith('Mouth') || s === 'winkEyes') ? 25 : 8; // boca y guiño rápidos; emociones suaves
       weights[s] += (target[s] - weights[s]) * Math.min(1, dt * speed);

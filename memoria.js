@@ -164,6 +164,7 @@ export const GESTURES = {
   padoru: /padoru|papa\s+noel/, // antes que festejar/saludar
   proyectarse: /proyect|ciclope|cyclops|rayo\s+(?:de\s+(?:los\s+)?|laser\s+)?ojos|laser\s+(?:de\s+(?:los\s+)?)?ojos/,
   shh: /\bsh+\b|\bshush\b|silencio|faker|dedo\s+(?:en|sobre)\s+(?:los\s+|la\s+)?(?:labios?|boca)/, // antes que pensativa/senalar: "shh con el dedo índice"
+  acomodar_auriculares: /auricular|audifon|headset|cascos/, // antes que saludar: "acomodarse los auriculares con la mano"
   pensativa: /menton|barbilla|pensativ/, // antes que irse_enojada/saludar: "pensativa enojada", "apoyar mentón en mano"
   suspirar: /suspir/,
   encogerse_hombros: /encog(?:er(?:se)?|iendo|e)?(?:\s+de)?\s+hombros|hombros\s+encogidos/,
@@ -180,9 +181,10 @@ export const GESTURES = {
   asentir: /asent|\bsi\b/,
   negar: /neg|\bno\b/,
   mirar_reojo: /reojo|ladear(?:\s+la)?\s+cabeza|inclin(?:ar|acion)(?:\s+levemente)?\s+(?:de\s+|la\s+)?cabeza|arquear(?:\s+una)?\s+ceja|ceja\s+arqueada/,
+  mirar_seria: /(?:mirar|mirada|gesto|expresion|rostro|cara|ponerse|poner(?:se)?)\s+(?:con\s+)?(?:(?:un\s+|una\s+)?(?:gesto|expresion|mirada|cara)\s+)?(?:seri[oa]|preocupad[oa])|\b(?:gesto|expresion|mirada|cara|rostro)\s+(?:seri[oa]|preocupad[oa])\b|\bmirar\s+seri[oa]\b|\bponerse\s+seri[oa]\b/, // después de mirar_reojo: "mirar de reojo con gesto serio" sigue cayendo en mirar_reojo
   sonreir_de_lado: /sonr(?:eir|isa)\s+(?:de\s+(?:lado|costado)|ladeada|con\s+(?:ironia|picardia)|divertida)|media\s+sonrisa/,
 };
-const GESTURE_NEG_RE = /\bsin\s+(?:mostrar(?:\s+(?:la|tu|su))?\s+taza\b|tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|senal\w*|apunt\w*|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|bail\w*|scuba\b|(?:los\s+)?numeros?\b)/g;
+const GESTURE_NEG_RE = /\bsin\s+(?:mostrar(?:\s+(?:la|tu|su))?\s+taza\b|tomar(?:\s+(?:un|el|tu))?\s+te\b|(?:la\s+)?taza\b|senal\w*|apunt\w*|ir(?:se|te)\b|enoj\w*|cruzar\w*(?:\s+(?:de\s+|los\s+)?brazos)?|festej\w*|salud\w*|pens\w*|suspir\w*|encog\w*(?:\s+de\s+hombros)?|guin\w*|sonre\w*|mirar\s+de\s+reojo|mirar\s+seri[oa]\b|(?:gesto|expresion|mirada)\s+seri[oa]\b|(?:acomodar\w*|tocar\w*|ajustar\w*)?\s*(?:los\s+)?(?:auricular\w*|audifon\w*|headset\b)|bail\w*|scuba\b|(?:los\s+)?numeros?\b)/g;
 export function pickGesture(raw) {
   const t = normalizeGesture(raw);
   if (!t) return null;
@@ -228,6 +230,16 @@ const CREATOR_GESTURE_RULES = [
     "mirar_reojo",
     /\bmira(?:r)?\s+de\s+reojo\b|\bladea(?:r)?\s+la\s+cabeza\b|\barquea(?:r)?\s+(?:una\s+)?ceja\b/,
     /\bno\s+(?:mires|ladees|arquees|hagas)\b/,
+  ],
+  [
+    "mirar_seria",
+    /\bmirar[\s-]?seria\b|\b(?:mira|mirar|pone(?:te)?|hace)\s+(?:con\s+)?(?:un\s+|una\s+)?(?:gesto|expresion|cara|mirada)\s+seri[ao]\b|\b(?:ponete|pone)\s+seri[ao]\b|\bmira\s+seri[ao](?:\s+al\s+frente)?\b/,
+    /\bno\s+(?:te\s+pongas|mires|pongas|hagas)\b|\b(?:deja|para)\s+de\s+(?:mirar|ponerte)\b/,
+  ],
+  [
+    "acomodar_auriculares",
+    /\bacomodar[\s-]?auriculares\b|\b(?:acomoda(?:te|r)?|ajusta(?:te|r)?|toca(?:te|r)?|arregla(?:te|r)?)\s+(?:los\s+|tus\s+)?(?:auriculares|audifonos|headset|cascos)\b|\bhace\s+(?:el\s+gesto\s+de\s+)?(?:acomodar|tocar)\s+(?:los\s+)?auriculares\b/,
+    /\bno\s+(?:te\s+)?(?:acomodes|ajustes|toques|arregles|hagas)\b|\b(?:deja|para)\s+de\s+(?:acomodar|tocar|ajustar)\b/,
   ],
   [
     "sonreir_de_lado",
