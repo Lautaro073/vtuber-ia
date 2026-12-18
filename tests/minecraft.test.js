@@ -7816,13 +7816,13 @@ test('respawn: punches only a lone close zombie with at least ten health', () =>
   delete b.entities.other; b.nyraDeath.at -= 61000; assert.equal(g._shouldFlee(z), true);
 });
 
-test('respawn: three local deaths in sixty seconds lock movement until daylight', () => {
+test('respawn: two local deaths in sixty seconds lock movement until daylight', () => {
   const { g } = followupGame(), b = g.bot; b.time.timeOfDay = 14000;
-  for (const at of [1000, 20000, 59000]) mining.recordLocalDeath(g.memory, b.entity.position, at);
+  for (const at of [1000, 31000]) mining.recordLocalDeath(g.memory, b.entity.position, at);
   assert.equal(g._spawnCampLocked(), true);
   b.time.timeOfDay = 6000; assert.equal(g._spawnCampLocked(), false);
   b.time.timeOfDay = 14000; assert.equal(g._spawnCampLocked(), false);
-  const m = {}; for (const at of [0, 61000, 62000]) mining.recordLocalDeath(m, b.entity.position, at);
+  const m = {}; for (const at of [0, 61000]) mining.recordLocalDeath(m, b.entity.position, at);
   assert.equal(m.spawnCamp, undefined);
   mining.recordLocalDeath(m, b.entity.position.offset(20, 0, 0), 63000); assert.equal(m.spawnCamp, undefined);
 });
@@ -7892,4 +7892,133 @@ test("followup door: a door arriving during replacement preparation cannot be ex
   };
   assert.equal(await g._repairHouseDoor({ x: 8, y: 68, z: -175 }), false);
   assert.equal(events.some(s => s.startsWith("dig:")), false);
+});
+
+test("survival regression: surface combat flees at LOW_HP before another hit", async t => {
+  const { g, items } = followupGame(), b = g.bot;
+  g.current.name = "pelear"; items.push({ name: "stone_sword", count: 1 });
+  const z = { name: "zombie", isValid: true, height: 1.8, position: b.entity.position.offset(2, 0, 0) };
+  let hits = 0, fled = 0;
+  g._equipArmor = async () => {};
+  b.attack = () => { hits++; b.health = 8; };
+  g._escapar = async target => { assert.equal(target, z); fled++; };
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  await g._pelear(z);
+  assert.equal(hits, 1); assert.equal(fled, 1);
+});
+
+test("survival regression: a second hostile at six blocks interrupts axe combat", async t => {
+  const { g, items } = followupGame(), b = g.bot;
+  g.current.name = "pelear"; items.push({ name: "stone_axe", count: 1 });
+  const z = { name: "zombie", isValid: true, height: 1.8, position: b.entity.position.offset(2, 0, 0) };
+  b.entities.z = z;
+  let hits = 0, fled = 0;
+  g._equipArmor = async () => {};
+  b.attack = () => { hits++; b.entities.other = { ...z, position: b.entity.position.offset(6, 0, 0) }; };
+  g._escapar = async () => { fled++; };
+  t.mock.method(globalThis, "setTimeout", fn => { if (hits > 2) z.isValid = false; queueMicrotask(fn); return {}; });
+  await g._pelear(z);
+  assert.equal(hits, 1); assert.equal(fled, 1);
+});
+
+test("survival regression: no eating with a live zombie at three blocks, even after combat", async () => {
+  const { g, items } = followupGame(), b = g.bot;
+  b.food = 15; b.health = 8; items.push({ name: "bread", count: 1 }); b.registry.foodsByName.bread = {};
+  const z = { name: "zombie", isValid: true, position: b.entity.position.offset(3, 0, 0) };
+  b.entities.z = z; b.nearestEntity = f => Object.values(b.entities).find(f);
+  let meals = 0; b.consume = async () => { meals++; };
+  g.current = null; await g._eat(); assert.equal(meals, 0);
+  z.isValid = false; await g._eat(); assert.equal(meals, 1);
+});
+
+test("survival regression: respawning beside the last killer cannot restart the punching exception", () => {
+  const { g } = followupGame(), b = g.bot;
+  const z = { name: "zombie", isValid: true, position: b.entity.position.offset(1, 0, 0) };
+  b.entities.z = z; b.nyraDeath = { at: Date.now() - 30000, pos: b.entity.position.clone(), by: "zombie" };
+  assert.equal(g._shouldFlee(z), true);
+});
+
+test("survival regression: daylight refuge request hunts nearby food at hunger fifteen to seventeen", async t => {
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  for (const hunger of [15, 16, 17]) {
+    const { g } = followupGame(), b = g.bot;
+    b.health = 2; b.food = hunger;
+    const cow = { id: 9, name: "cow", isValid: true, position: b.entity.position.offset(3, 0, 0) };
+    b.entities[9] = cow; b.nearestEntity = f => Object.values(b.entities).find(f);
+    assert.equal(nextAuto(b, ["cazar"], g.memory), "cazar");
+    let hunts = 0;
+    g._cazar = async () => { hunts++; return { ok: true }; };
+    g._refugio = async () => assert.fail("daylight food must take priority over another refuge");
+    g._unstuck = g._eat = g._equipArmor = g._checkFootProgress = async () => true;
+    g._scheduleAuto = () => {};
+    await g._run("refugio"); assert.equal(hunts, 1);
+  }
+});
+
+test("survival regression: critical health eats safe raw meat despite a nearby furnace", async () => {
+  const { g, items } = followupGame(), b = g.bot;
+  b.health = 2; b.food = 15; items.push({ name: "beef", count: 1 }); b.registry.foodsByName.beef = {};
+  b.findBlock = () => ({ name: "furnace" });
+  let meals = 0; b.consume = async () => { meals++; b.food = 18; };
+  await g._eat(); assert.equal(meals, 1); assert.equal(b.food, 18);
+});
+
+test("survival regression: repeated nighttime refuge jobs preserve existing cover and pending roof", async () => {
+  const { g, zombie } = coveredFollowupGame(), b = g.bot;
+  b.health = 2; b.food = 16; b.time.timeOfDay = 14000; zombie.isValid = false;
+  g.memory.shelterPit = { entrance: [1, 67, 2] };
+  b.waitForChunksToLoad = async () => {};
+  g._capShelterRoof = g._shelterGround = g._climbOut = g._climbUp = async () => assert.fail("keep the existing enclosure");
+  let holds = 0; g._holdShelter = async () => { holds++; return { ok: false }; };
+  for (let k = 0; k < 4; k++) { g.current = { name: "refugio" }; await g._refugio(); }
+  assert.equal(holds, 4); assert.deepEqual(g.memory.shelterPit.entrance, [1, 67, 2]);
+});
+
+test("survival regression: damage while aiming aborts the imminent attack", async () => {
+  const { g, items } = followupGame(), b = g.bot;
+  g.current.name = "pelear"; items.push({ name: "stone_sword", count: 1 });
+  const z = { name: "zombie", isValid: true, height: 1.8, position: b.entity.position.offset(2, 0, 0) };
+  let hits = 0, fled = 0;
+  g._equipArmor = async () => {};
+  b.lookAt = async () => { b.health = 8; };
+  b.attack = () => { hits++; z.isValid = false; };
+  g._escapar = async () => { fled++; };
+  await g._fight(z); assert.equal(hits, 0); assert.equal(fled, 1);
+});
+
+test("survival regression: shelter walls permit eating only while the zombie stays outside", async () => {
+  const { g, zombie, items } = coveredFollowupGame(), b = g.bot;
+  b.food = 15; items.push({ name: "bread", count: 2 }); b.registry.foodsByName.bread = {};
+  let meals = 0; b.consume = async () => { meals++; };
+  await g._eat(); assert.equal(meals, 1, "solid wall separates the zombie");
+  zombie.position = b.entity.position.offset(0.2, 0, 0);
+  await g._eat(); assert.equal(meals, 1, "a roof does not protect against a zombie inside");
+});
+
+test("survival regression: emergency hunt collects and eats a lone cow before resuming work", async t => {
+  const { g, items } = followupGame(), b = g.bot;
+  b.health = 2; b.food = 15; b.registry.foodsByName.beef = {};
+  const cow = { id: 9, name: "cow", isValid: true, position: b.entity.position.offset(2, 0, 0) };
+  b.entities[9] = cow; b.nearestEntity = f => Object.values(b.entities).find(f);
+  g._huntPath = () => true; g._fight = async e => { assert.equal(e, cow); e.isValid = false; };
+  g._pickup = async () => { items.push({ name: "beef", count: 1 }); return "1 beef"; };
+  g._unstuck = g._equipArmor = g._checkFootProgress = async () => true; g._scheduleAuto = () => {};
+  b.consume = async () => { b.food = 18; };
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  await g._run("refugio"); assert.equal(cow.isValid, false); assert.equal(b.food, 18);
+});
+
+test("survival regression: a starving shelter pit can select surface food after dawn", () => {
+  const { g, zombie, put } = coveredFollowupGame(), b = g.bot;
+  zombie.isValid = false; b.health = 2; b.food = 16;
+  put(b.entity.position.offset(0, 1, 0), "air");
+  b.blockAt(b.entity.position.offset(0, 1, 0)).skyLight = 0;
+  g.memory.shelterPit = { entrance: [1, 67, 2] };
+  const cow = { id: 9, name: "cow", isValid: true, position: b.entity.position.offset(5, 3, 0) };
+  put(cow.position.offset(0, 1, 0), "air"); b.blockAt(cow.position.offset(0, 1, 0)).skyLight = 15;
+  b.entities[9] = cow; b.nearestEntity = f => Object.values(b.entities).find(f);
+  assert.equal(nextAuto(b, [], g.memory), "cazar");
+  b.time.timeOfDay = 14000; assert.equal(mining.ACTIONS.cazar.can(b), false);
+  b.time.timeOfDay = 6000; delete g.memory.shelterPit;
+  assert.equal(mining.ACTIONS.cazar.can(b), false, "ordinary cave hunting still rejects surface prey");
 });
