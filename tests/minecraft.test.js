@@ -2594,6 +2594,7 @@ test("food preparation approaches known prey without sprinting and restores move
   const cow = { id: 7, name: "cow", isValid: true, position: mp(40, 64, 2) };
   g.bot.entities[7] = cow; surplusHerd(g.bot, cow);
   const mv = g.bot.pathfinder.movements; mv.allowSprinting = true;
+  stubFoodHunt(g, cow);
   g.bot.pathfinder.goto = async goal => {
     assert.equal(mv.allowSprinting, false); assert.equal(mv.canDig, false);
     g.bot.entity.position = mp(goal.x - 10, 64, goal.z);
@@ -6917,6 +6918,7 @@ test("hungry exploration approaches visible animals under 64 blocks without digg
   };
   g.memory.escaped = { ...g.memory.escaped, 1: Date.now() }; surplusHerd(g.bot, ...Object.values(g.bot.entities));
   const movements = g.bot.pathfinder.movements;
+  stubFoodHunt(g, g.bot.entities[2]);
   g.bot.pathfinder.goto = async goal => {
     assert.equal(goal.x, 45); assert.equal(goal.y, 67);
     assert.equal(g.bot.pathfinder.movements.canDig, false);
@@ -6995,15 +6997,20 @@ test("mount waits four seconds then recovers a server mount whose passengers wer
 test("directed food travel uses reachable segments within the configured pathfinder radius", async () => {
   const { g } = followupGame(); g.current.name = "explorar"; g.bot.food = 0; g.memory.huntFailures = 2;
   g.bot.pathfinder.searchRadius = 32;
+  const steps = [];
   g.bot.entities = { 1: { id: 1, name: "cow", position: mp(60, 64, 2), isValid: true } };
   surplusHerd(g.bot, ...Object.values(g.bot.entities));
   g._libs.pf.goals.GoalNear = class { constructor(x, y, z, range) { Object.assign(this, { x, y, z, range }); } };
   g.bot.pathfinder.goto = async goal => {
     assert.ok(Math.abs(goal.x - g.bot.entity.position.x) - goal.range <= 20);
-    g.bot.entity.position = mp(21, 64, 2);
+    steps.push(goal.x);
+    g.bot.entity.position = g.bot.entity.position.offset(20, 0, 0);
   };
-  assert.equal((await g._explorar()).ok, true, "twenty blocks toward the animals is useful progress");
-  assert.equal(g.memory.huntFailures, 2, "keep searching until within hunting range");
+  stubFoodHunt(g, g.bot.entities[1]);
+  assert.equal((await g._explorar()).ok, true);
+  assert.deepEqual(steps, [60, 60]);
+  assert.equal(g.bot.entities[1].isValid, false);
+  assert.equal(g.memory.huntFailures, 0);
   assert.equal(g.memory.foodSearchFailed?.[1], undefined, "progress is not a failed route");
 });
 
@@ -7013,13 +7020,13 @@ test("a failed food route switches to another visible animal and respects the 64
     1: { id: 1, name: "cow", position: mp(40, 64, 2), isValid: true },
     2: { id: 2, name: "pig", position: mp(50, 64, 2), isValid: true },
     3: { id: 3, name: "sheep", position: mp(65, 64, 2), isValid: true },
+    4: { id: 4, name: "chicken", position: mp(66, 64, 2), isValid: true },
   };
   surplusHerd(g.bot, ...Object.values(g.bot.entities));
   const goals = [];
   g.bot.pathfinder.goto = async goal => { goals.push(goal.x); throw Error("noPath"); };
   assert.equal((await g._explorar()).ok, false);
-  assert.equal((await g._explorar()).ok, false);
-  assert.deepEqual(goals, [40, 50]);
+  assert.deepEqual(goals, [40, 50, 65], "all routes up to 64 blocks tried during the same action");
 });
 
 test("critical hunger cooks available food before making charcoal for the iron plan", async () => {
@@ -8155,4 +8162,101 @@ test("NYRA: sin espada intenta huir y sólo devuelve el golpe cuando no avanza",
   g._guardShelter = async mob => { assert.equal(mob, z); assert.equal(ticks, 4); guard++; z.isValid = false; };
   await g._escapar(z);
   assert.equal(guard, 1);
+});
+
+function stubFoodHunt(g, prey) {
+  g.bot.nearestEntity = filter => filter(prey) ? prey : null;
+  g._huntPath = () => true;
+  g._fight = async mob => {
+    assert.equal(mob, prey);
+    assert.equal(g.bot.pathfinder.movements.canDig, true);
+    mob.isValid = false;
+  };
+}
+
+test("critical hunt follows a recent sighting at exactly 64 blocks and reacquires live prey", async () => {
+  const { g } = followupGame(); g.bot.food = 6; g.current.name = "cazar";
+  const pig = { id: 12, name: "pig", position: mp(65, 64, 2), isValid: true };
+  g.bot.entities[12] = pig; surplusHerd(g.bot, pig);
+  available(g.bot);
+  delete g.bot.entities[12];
+  const goals = [];
+  g.bot.pathfinder.goto = async goal => {
+    goals.push(goal.x);
+    g.bot.entity.position = g.bot.entity.position.offset(20, 0, 0);
+    g.bot.entities[12] = pig;
+    stubFoodHunt(g, pig);
+  };
+  assert.equal((await g._cazar()).ok, true);
+  assert.deepEqual(goals, [65, 65]);
+  assert.equal(pig.isValid, false);
+});
+
+test("critical hunt ignores stale sightings", async t => {
+  const { g } = followupGame(); g.bot.food = 5; g.current.name = "cazar";
+  let now = 100000; t.mock.method(Date, "now", () => now);
+  const pig = { id: 12, name: "pig", position: mp(43, 64, 2), isValid: true };
+  g.bot.entities[12] = pig; surplusHerd(g.bot, pig);
+  available(g.bot); g.bot.entities = {}; now += 16000;
+  g._travelPath = async () => assert.fail("expired sighting");
+  assert.equal((await g._cazar()).ok, false);
+});
+
+test("food search switches to a reachable pig and picks up loot without another decision", async () => {
+  const { g } = followupGame(); g.bot.food = 8; g.current.name = "explorar";
+  const pig = { id: 2, name: "pig", position: mp(45, 64, 2), isValid: true };
+  g.bot.entities = { 1: { id: 1, name: "cow", position: mp(37, 64, 2), isValid: true }, 2: pig };
+  surplusHerd(g.bot, ...Object.values(g.bot.entities)); stubFoodHunt(g, pig);
+  g._travelPath = async goal => {
+    if (goal.x === 37) return false;
+    g.bot.entity.position = mp(20, 64, 2);
+    return false; // timeout with useful progress
+  };
+  g._pickup = async () => "porkchop";
+  assert.match((await g._explorar()).text, /porkchop/);
+  assert.ok(g.memory.foodSearchFailed[1]);
+  assert.equal(pig.isValid, false);
+});
+
+test("urgent collection checks unregistered output after a failed load and eats after closing", async () => {
+  const { g, windows } = furnaceGame([]);
+  g.bot.food = 6; g.current.name = "recoger_horno";
+  const { slot } = [...windows.values()][0];
+  slot.output = { name: "cooked_porkchop", count: 1 };
+  g._furnaceLoadFailed();
+  assert.equal(nextAuto(g.bot, [], g.memory), "recoger_horno");
+  g.bot.registry.foodsByName = { cooked_porkchop: {} };
+  g.bot.consume = async () => { if (slot.closed) g.bot.food += 8; };
+  g._event = () => {};
+  assert.equal((await g._recoger_horno()).ok, true);
+  assert.equal(g.bot.food, 14);
+  assert.equal(slot.output, null);
+});
+
+test("hunger checks an untracked nearby furnace once and resumes searching if empty", async () => {
+  const { g } = furnaceGame([]);
+  g.bot.food = 6; g.current.name = "recoger_horno";
+  assert.equal(nextAuto(g.bot, [], g.memory), "recoger_horno");
+  await g._recoger_horno();
+  assert.equal(nextAuto(g.bot, [], g.memory), "explorar");
+});
+
+test("urgent collection returns for the first chop while the rest of the batch cooks", async t => {
+  const { g, windows } = furnaceGame([]);
+  let now = 100000; t.mock.method(Date, "now", () => now);
+  g.bot.food = 4; g.current.name = "recoger_horno";
+  const { slot } = [...windows.values()][0];
+  slot.input = { name: "porkchop", count: 5 };
+  g.memory.furnaces = [{ pos: mp(1), input: "porkchop", out: "cooked_porkchop", n: 5, at: now }];
+  g._furnaceLoadFailed();
+  assert.equal(nextAuto(g.bot, [], g.memory), "recoger_horno");
+  await g._recoger_horno();
+  assert.equal(nextAuto(g.bot, [], g.memory), undefined);
+  now += 10000;
+  slot.input.count--; slot.output = { name: "cooked_porkchop", count: 1 };
+  assert.equal(nextAuto(g.bot, [], g.memory), "recoger_horno");
+  g._eat = async () => { g.bot.food = 12; };
+  assert.equal((await g._recoger_horno()).ok, true);
+  assert.equal(g.bot.food, 12);
+  assert.equal(g.memory.furnaces[0].n, 4);
 });
