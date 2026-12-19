@@ -8130,13 +8130,14 @@ test("NYRA: NoPath desde la cama suspende la reparación y permite sólo un acce
   assert.equal(b.blockAt(door).name, "oak_door");
 });
 
-async function survivalEvents(t) {
+async function survivalEvents(t, overrides = {}) {
   const { default: mineflayer } = await import("mineflayer");
   const { g, items } = followupGame();
   const b = Object.assign(new EventEmitter(), g.bot, {
     loadPlugin() {}, quit() { this.emit("end"); },
     nearestEntity(filter) { return Object.values(this.entities).find(filter); },
   });
+  Object.assign(b, overrides);
   t.mock.method(mineflayer, "createBot", () => b);
   g.bot = null; g.current = null; g.viewerPort = 0;
   await g.start();
@@ -8149,6 +8150,133 @@ async function survivalEvents(t) {
   const zombie = b.entities[1] = { name: "zombie", isValid: true, position: b.entity.position.offset(8, 0, 0) };
   return { g, b, zombie, actions };
 }
+
+test("NYRA: enderman neutral, golpe a cuatro bloques y caducidad a los 30 segundos", async t => {
+  const { g, b, zombie: mob, actions } = await survivalEvents(t);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  mob.name = "enderman";
+  mob.position = b.entity.position.offset(2, 0, 0);
+  g.current = { name: "minar" };
+  b.emit("physicsTick");
+  assert.deepEqual(actions, []);
+  mob.position = b.entity.position.offset(4.01, 0, 0);
+  b.emit("entityHurt", b.entity);
+  assert.deepEqual(actions, []);
+  mob.position = b.entity.position.offset(4, 0, 0);
+  b.emit("entityHurt", b.entity);
+  assert.deepEqual(actions, [["escapar", mob]]);
+  assert.equal(b.nyraLastHitBy, "enderman");
+  g.current = null;
+  now += 29999;
+  b.emit("physicsTick");
+  assert.equal(actions.length, 2);
+  g.current = null;
+  mob.position = b.entity.position.offset(2, 0, 0);
+  now += 1001;
+  b.emit("physicsTick");
+  assert.equal(actions.length, 2);
+  assert.equal(g._mealUnsafe(), false);
+});
+
+test("NYRA: reconoce al enderman que Mineflayer informó incluso tras teletransportarse", async t => {
+  const { g, b, zombie: mob, actions } = await survivalEvents(t);
+  mob.name = "enderman";
+  b.entities[2] = { name: "enderman", position: b.entity.position.offset(1, 0, 0) };
+  b.emit("entityHurt", b.entity, mob);
+  assert.deepEqual(actions, [["escapar", mob]]);
+  mob.isValid = false;
+  b.nyraDamageAt -= 3100;
+  assert.equal(g._mealUnsafe(), false);
+});
+
+test("NYRA: un zombi identificado no provoca al enderman vecino al actualizar la vida", async t => {
+  const { b, zombie, actions } = await survivalEvents(t);
+  zombie.position = b.entity.position.offset(2, 0, 0);
+  b.entities[2] = { name: "enderman", position: b.entity.position.offset(1, 0, 0) };
+  b.emit("entityHurt", b.entity, zombie);
+  b.health -= 2;
+  b.emit("health");
+  assert.deepEqual(actions, [["pelear", zombie]]);
+  assert.equal(b.nyraEnderman, undefined);
+});
+
+test("NYRA: la pérdida de vida al minar activa la huida del enderman sin entityHurt", async t => {
+  const { g, b, zombie: mob, actions } = await survivalEvents(t);
+  mob.name = "enderman";
+  mob.position = b.entity.position.offset(3, 0, 0);
+  b.inventory.items = () => [{ name: "wooden_pickaxe", count: 1 }];
+  g.current = { name: "minar" };
+  g._mineRoute = { bot: b, job: g.current };
+  b.health = 14;
+  b.emit("health");
+  assert.deepEqual(actions, [["escapar", mob]]);
+});
+
+for (const kind of ["agua", "techo"]) test(`NYRA: escapa del enderman hacia ${kind} a ocho bloques`, async () => {
+  const { g, put } = followupGame(), b = g.bot, p = b.entity.position, dest = p.offset(8, 0, 0);
+  put(dest.offset(0, -1, 0), "stone");
+  if (kind === "agua") put(dest, "water");
+  else put(dest.offset(0, 2, 0), "stone");
+  put(p.offset(1, -1, 0), "stone");
+  put(p.offset(1, 3, 0), "stone");
+  g._walkTo = async q => { assert.ok(q.equals(dest)); b.entity.position = q; return true; };
+  assert.equal((await g._escapar({ name: "enderman" })).ok, true);
+  assert.ok(b.entity.position.equals(dest));
+});
+
+test("NYRA: sin agua ni techo cava un solo bloque y construye el apoyo y la tapa", async () => {
+  const { g, put, items, at, events } = followupGame(), b = g.bot, p = b.entity.position;
+  items.push({ name: "dirt", count: 3 });
+  for (const x of [0, 1]) for (const y of [-1, -2]) put(p.offset(x, y, 0), "dirt");
+  put(p.offset(9, 0, 0), "water");
+  b.waitForTicks = async () => { b.entity.position = p.offset(0, -1, 0); };
+  assert.equal((await g._escapar({ name: "enderman" })).ok, true);
+  assert.deepEqual(events.filter(e => e.startsWith("dig:")), ["dig:dirt"]);
+  assert.equal(at(p.offset(0, 1, 0)).name, "dirt");
+});
+
+test("NYRA: con sólo un pico de madera obtiene adoquín sin profundizar el refugio del enderman", async () => {
+  const { g, put, items, at } = followupGame(), b = g.bot, p = b.entity.position;
+  items.push({ name: "wooden_pickaxe", count: 1 });
+  for (const [x, z] of [[0, 0], [1, 0], [-1, 0], [0, 1]]) {
+    for (const y of [-1, -2]) put(p.offset(x, y, z), "stone");
+  }
+  const dig = b.dig;
+  const drops = { name: "cobblestone", count: 0 };
+  b.dig = async block => {
+    assert.equal(block.position.y, p.y - 1);
+    assert.equal(b.heldItem.name, "wooden_pickaxe");
+    await dig(block);
+    if (!drops.count++) items.push(drops);
+    b.entity.position = p.offset(0, -1, 0);
+  };
+  assert.equal((await g._escapar({ name: "enderman" })).ok, true);
+  assert.equal(at(p.offset(0, 1, 0)).name, "cobblestone");
+});
+
+test("NYRA: desvía la mirada a la cara del enderman incluso si apunta detrás", async t => {
+  const aims = [], turns = [], plugins = [];
+  const { b, zombie: mob } = await survivalEvents(t, {
+    lookAt: undefined, loadPlugin(plugin) { plugins.push(plugin); },
+  });
+  b.lookAt = async p => aims.push(p);
+  b.look = async (yaw, pitch) => turns.push(pitch);
+  plugins.find(fn => fn.name === "guardEndermanGaze")(b);
+  const p = b.entity.position;
+  mob.name = "enderman";
+  mob.position = p.offset(16, 0, 0);
+  await b.lookAt(p.offset(32, 3.48, 0), true);
+  assert.ok(aims[0].y < p.y);
+  await b.lookAt(mob.position, true);
+  assert.ok(aims[1].equals(mob.position));
+  await b.look(-Math.PI / 2, Math.atan2(0.93, 16));
+  assert.ok(turns[0] < 0);
+  mob.position = p.offset(16.1, 0, 0);
+  const face = mob.position.offset(0, 2.55, 0);
+  await b.lookAt(face);
+  assert.ok(aims[2].equals(face));
+});
 
 test("NYRA: health y el fin de tarea frenan la comida a 8 bloques y tras daño repetido", async t => {
   const { g, b, zombie } = await survivalEvents(t);
