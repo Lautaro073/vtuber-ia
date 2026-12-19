@@ -8130,6 +8130,112 @@ test("NYRA: NoPath desde la cama suspende la reparación y permite sólo un acce
   assert.equal(b.blockAt(door).name, "oak_door");
 });
 
+async function survivalEvents(t) {
+  const { default: mineflayer } = await import("mineflayer");
+  const { g, items } = followupGame();
+  const b = Object.assign(new EventEmitter(), g.bot, {
+    loadPlugin() {}, quit() { this.emit("end"); },
+    nearestEntity(filter) { return Object.values(this.entities).find(filter); },
+  });
+  t.mock.method(mineflayer, "createBot", () => b);
+  g.bot = null; g.current = null; g.viewerPort = 0;
+  await g.start();
+  t.after(() => g.stop());
+  const actions = [];
+  g._run = (name, target) => { actions.push([name, target]); g.current = { name }; };
+  items.push({ name: "stone_sword", count: 1 }, { name: "bread", count: 3 });
+  b.registry.foodsByName.bread = {};
+  b.food = 13;
+  const zombie = b.entities[1] = { name: "zombie", isValid: true, position: b.entity.position.offset(8, 0, 0) };
+  return { g, b, zombie, actions };
+}
+
+test("NYRA: health y el fin de tarea frenan la comida a 8 bloques y tras daño repetido", async t => {
+  const { g, b, zombie } = await survivalEvents(t);
+  let meals = 0;
+  b.consume = async () => { meals++; };
+  const eat = t.mock.method(g, "_eat");
+  b.emit("health");
+  assert.equal(eat.mock.callCount(), 0);
+  await g._eat();
+  assert.equal(meals, 0);
+  zombie.position = b.entity.position.offset(8.1, 0, 0);
+  await g._eat();
+  assert.equal(meals, 1);
+  zombie.isValid = false;
+  for (const hp of [18, 16, 14]) { b.health = hp; b.emit("health"); await g._eat(); }
+  assert.equal(meals, 1);
+  b.food = 0; b.health--; b.emit("health");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(meals, 2);
+});
+
+test("NYRA: daño tras descartar otro piso provoca huida sin perseguir a través del techo", async t => {
+  const { g, b, zombie, actions } = await survivalEvents(t);
+  zombie.position = b.entity.position.offset(0, 7, 0);
+  assert.match((await g._pelear(zombie)).text, /otro nivel/);
+  b.emit("entityHurt", b.entity);
+  assert.deepEqual(actions, [["escapar", zombie]]);
+});
+
+test("NYRA: tras descartar otro piso reacciona a 3 bloques sin esperar otro golpe", async t => {
+  const { g, b, zombie, actions } = await survivalEvents(t);
+  zombie.position = b.entity.position.offset(0, 7, 0);
+  assert.match((await g._pelear(zombie)).text, /otro nivel/);
+  zombie.position = b.entity.position.offset(3, 0, 0);
+  b.emit("physicsTick");
+  assert.deepEqual(actions, [["pelear", zombie]]);
+});
+
+test("NYRA: 40 ticks con escapar en cooldown no cancelan la tarea", async t => {
+  const { g, b, zombie, actions } = await survivalEvents(t);
+  zombie.position = b.entity.position.offset(2, 0, 0);
+  g._shouldFlee = () => true;
+  b.nyraActionBlockedUntil = { escapar: Date.now() + 5000 };
+  const cancel = t.mock.method(g, "_cancel");
+  for (let i = 0; i < 40; i++) g._reactToThreat(false);
+  assert.equal(cancel.mock.callCount(), 0);
+  assert.deepEqual(actions, []);
+});
+
+test("NYRA: si _run tarda en fijar current, solo otro golpe adelanta el reintento", async t => {
+  const { g, b, zombie } = await survivalEvents(t);
+  zombie.position = b.entity.position.offset(2, 0, 0);
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const cancel = t.mock.method(g, "_cancel");
+  const run = t.mock.method(g, "_run", () => {});
+  for (let i = 0; i < 40; i++) b.emit("physicsTick");
+  assert.equal(cancel.mock.callCount(), 1);
+  assert.equal(run.mock.callCount(), 1);
+  now += 500;
+  g._reactToThreat(true);
+  assert.equal(run.mock.callCount(), 2);
+  now += 999;
+  b.emit("physicsTick");
+  assert.equal(run.mock.callCount(), 2);
+  now++;
+  b.emit("physicsTick");
+  assert.equal(run.mock.callCount(), 3);
+});
+
+test("NYRA: en cueva con 10 de vida interrumpe la pelea y sale aunque el hostil esté a 16", async t => {
+  const { g, b, zombie, actions } = await survivalEvents(t);
+  b.entity.position = mp(-63, 61, -171);
+  b.blockAt = p => ({ skyLight: 0, boundingBox: p.y >= 65 ? "block" : "empty", name: p.y >= 65 ? "stone" : "air" });
+  zombie.position = b.entity.position.offset(16, 0, 0);
+  const fight = g.current = { name: "pelear" };
+  b.health = 10; b.emit("health");
+  assert.equal(fight.cancelled, true);
+  assert.deepEqual(actions, [["escapar", zombie]]);
+  b.consume = async () => assert.fail("no comer durante la retirada");
+  await g._eat();
+  b.pathfinder = {};
+  const exit = t.mock.method(g, "_exitCave", async () => true);
+  await g._escapar(zombie);
+  assert.deepEqual(exit.mock.calls[0].arguments, [true]);
+});
+
 test("NYRA: health antes de spawn no inicia comida y spawn activa refugio sin esperar el auto", async t => {
   const { default: mineflayer } = await import("mineflayer");
   const { g } = followupGame(), b = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
