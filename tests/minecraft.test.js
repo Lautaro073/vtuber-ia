@@ -1031,22 +1031,22 @@ test("shelter dawn followup: healthy NYRA leaves at sunrise despite distant hidd
   for (const time of [0, 600, 1000, 6000, 12500]) {
     const { g, zombie } = coveredFollowupGame(), b = g.bot;
     b.health = 20; b.time = { timeOfDay: time, isDay: false };
-    zombie.position = b.entity.position.offset(12, -3, 0);
+    zombie.position = b.entity.position.offset(17, -3, 0);
     t.mock.method(globalThis, "setTimeout", () => { throw Error("must leave during this day rather than wait another night"); });
     assert.equal(await g._waitShelterNight(g.current), true, `time ${time}`);
     t.mock.restoreAll();
   }
 });
 
-test("shelter dawn followup: waits through night and a hidden hostile within eight blocks, then leaves", async t => {
+test("shelter dawn followup: waits through night and a hidden hostile within sixteen blocks, then leaves", async t => {
   const { g, zombie } = coveredFollowupGame(), b = g.bot;
   b.health = 20; b.time = { timeOfDay: 23999, isDay: true };
-  zombie.position = b.entity.position.offset(7, 0, 0);
+  zombie.position = b.entity.position.offset(16, 0, 0);
   let waits = 0;
   t.mock.method(globalThis, "setTimeout", fn => {
     if (++waits === 1) b.time.timeOfDay = 0;
-    else if (waits === 2) zombie.position = b.entity.position.offset(8, 0, 0);
-    else throw Error("a hostile eight blocks away must not prolong the refuge");
+    else if (waits === 2) zombie.position = b.entity.position.offset(17, 0, 0);
+    else throw Error("a hostile seventeen blocks away must not prolong the refuge");
     queueMicrotask(fn); return {};
   });
   assert.equal(await g._waitShelterNight(g.current), true); assert.equal(waits, 2);
@@ -1058,7 +1058,7 @@ test("shelter dawn followup: an extended refuge climbs out on the first safe daw
   const entrance = b.entity.position.floored().offset(0, 3, 0);
   g.memory.shelterPit = { entrance: [entrance.x, entrance.y, entrance.z] };
   b.waitForChunksToLoad = async () => {};
-  zombie.position = b.entity.position.offset(12, -3, 0);
+  zombie.position = b.entity.position.offset(17, -3, 0);
   const timers = [];
   t.mock.method(globalThis, "setTimeout", (fn, ms) => { const timer = { fn, ms, unref() {} }; timers.push(timer); return timer; });
   t.mock.method(globalThis, "clearTimeout", () => {});
@@ -7806,25 +7806,26 @@ test("surface steps bypass roofed cave landings and keep to loaded open dry grou
   assert.equal(await g._surfaceStep(mp(40, 66, 2), 62), true);
 });
 
-test('respawn: punches only a lone close zombie with at least ten health', () => {
+test('respawn: avoids punching even a lone close zombie', () => {
   const { g } = followupGame(), b = g.bot;
   b.nyraDeath = { at: Date.now(), pos: b.entity.position.clone() };
   const z = { name: 'zombie', position: b.entity.position.offset(1, 0, 0), isValid: true }; b.entities = { z };
-  b.health = 10; assert.equal(g._shouldFlee(z), false);
+  b.health = 10; assert.equal(g._shouldFlee(z), true);
   b.health = 9; assert.equal(g._shouldFlee(z), true);
   b.health = 20; b.entities.other = { ...z, position: b.entity.position.offset(2, 0, 0) }; assert.equal(g._shouldFlee(z), true);
   delete b.entities.other; b.nyraDeath.at -= 61000; assert.equal(g._shouldFlee(z), true);
 });
 
-test('respawn: two local deaths in sixty seconds lock movement until daylight', () => {
+test('respawn: two deaths in under two minutes lock movement until protected and safe', () => {
   const { g } = followupGame(), b = g.bot; b.time.timeOfDay = 14000;
   for (const at of [1000, 31000]) mining.recordLocalDeath(g.memory, b.entity.position, at);
   assert.equal(g._spawnCampLocked(), true);
-  b.time.timeOfDay = 6000; assert.equal(g._spawnCampLocked(), false);
+  b.time.timeOfDay = 6000; assert.equal(g._spawnCampLocked(), true);
+  delete g.memory.spawnCamp.pending; assert.equal(g._spawnCampLocked(), false);
   b.time.timeOfDay = 14000; assert.equal(g._spawnCampLocked(), false);
-  const m = {}; for (const at of [0, 61000]) mining.recordLocalDeath(m, b.entity.position, at);
+  const m = {}; for (const at of [0, 120000]) mining.recordLocalDeath(m, b.entity.position, at);
   assert.equal(m.spawnCamp, undefined);
-  mining.recordLocalDeath(m, b.entity.position.offset(20, 0, 0), 63000); assert.equal(m.spawnCamp, undefined);
+  mining.recordLocalDeath(m, b.entity.position.offset(20, 0, 0), 239999); assert.ok(m.spawnCamp);
 });
 
 test('spawn shelter closes the door without traveling and guards in place', async () => {
@@ -7907,7 +7908,7 @@ test("survival regression: surface combat flees at LOW_HP before another hit", a
   assert.equal(hits, 1); assert.equal(fled, 1);
 });
 
-test("survival regression: a second hostile at six blocks interrupts axe combat", async t => {
+test("survival regression: axe combat yields before the first blow even against one hostile", async t => {
   const { g, items } = followupGame(), b = g.bot;
   g.current.name = "pelear"; items.push({ name: "stone_axe", count: 1 });
   const z = { name: "zombie", isValid: true, height: 1.8, position: b.entity.position.offset(2, 0, 0) };
@@ -7918,7 +7919,7 @@ test("survival regression: a second hostile at six blocks interrupts axe combat"
   g._escapar = async () => { fled++; };
   t.mock.method(globalThis, "setTimeout", fn => { if (hits > 2) z.isValid = false; queueMicrotask(fn); return {}; });
   await g._pelear(z);
-  assert.equal(hits, 1); assert.equal(fled, 1);
+  assert.equal(hits, 0); assert.equal(fled, 1);
 });
 
 test("survival regression: no eating with a live zombie at three blocks, even after combat", async () => {
@@ -8021,4 +8022,137 @@ test("survival regression: a starving shelter pit can select surface food after 
   b.time.timeOfDay = 14000; assert.equal(mining.ACTIONS.cazar.can(b), false);
   b.time.timeOfDay = 6000; delete g.memory.shelterPit;
   assert.equal(mining.ACTIONS.cazar.can(b), false, "ordinary cave hunting still rejects surface prey");
+});
+
+test("NYRA: un pozo sin registro tiene prioridad sobre la casa y la cama de noche", async () => {
+  const { g, put, zombie } = coveredFollowupGame(), b = g.bot;
+  b.health = 20; b.time.timeOfDay = 23500;
+  g.memory.house = { x: 40, y: 64, z: 0, done: true };
+  g.memory.bed = [42, 64, 1];
+  put(b.entity.position.offset(0,-1,0), "dirt");
+  b.waitForChunksToLoad = async () => {};
+  g._goto = g._climbOut = g._tryRepairHouseDoor = async () => assert.fail("no salir");
+  g._waitShelterNight = async () => false;
+  g._event = () => {};
+  assert.equal(g._defendShelter(), false);
+  assert.equal(await g._refugio(), null);
+  assert.deepEqual(g.memory.shelterPit.entrance, [1,67,2]);
+  zombie.isValid = false;
+  assert.equal(await g._repairHouseDoor({ x:40, y:64, z:2 }), false);
+  assert.equal(await g._dormirEnCama(), null);
+});
+
+test("NYRA: con pico y vida completa escapa del zombi incluso tras reaparecer", () => {
+  const { g, items } = followupGame(), b = g.bot;
+  items.push({ name: "wooden_pickaxe", count: 1 });
+  g.current.name = "refugio";
+  const z = { name: "zombie", isValid: true, position: b.entity.position.offset(2.7,0,0) };
+  b.nearestEntity = f => [z].find(f);
+  b.entities = { z };
+  const actions = [];
+  g._run = name => actions.push(name);
+  assert.equal(g._defendShelter(), true);
+  assert.deepEqual(actions, ["escapar"]);
+  b.nyraDeath = { at: Date.now(), pos: b.entity.position.clone(), by: "skeleton" };
+  assert.equal(g._shouldFlee(z), true);
+});
+
+test("NYRA: dos muertes distantes priorizan cobertura local sobre la puerta y el inventario", async () => {
+  const { g } = doorRecoveryGame(), b = g.bot;
+  mining.recordLocalDeath(g.memory, mp(-23,68,-164), 0);
+  mining.recordLocalDeath(g.memory, mp(13,67,-182), 61000);
+  b.entity.position = mp(13.5,67,-182.5);
+  b.time.timeOfDay = 14000;
+  b.inventory.emptySlotCount = () => 0;
+  const order = [];
+  g._organizeInventory = g._ir_casa = g._tryRepairHouseDoor = async () => order.push("viaje");
+  g._scheduleAuto = g._eat = g._equipArmor = () => {};
+  g._placeAt = async () => order.push("tapa");
+  g._guardShelter = async () => { order.push("guardia"); g.current.cancelled = true; };
+  await g._run("ir_casa");
+  assert.equal(order[0], "tapa"); assert.equal(order.at(-1), "guardia");
+  assert.ok(!order.includes("viaje"));
+  b.time.timeOfDay = 6000;
+  b.nearestEntity = f => [{ name:"zombie", position:b.entity.position.offset(16,0,0) }].find(f);
+  assert.equal(g._spawnCampLocked(), true);
+  b.nearestEntity = () => null;
+  assert.equal(g._spawnCampLocked(), false);
+});
+
+test("NYRA: sin bloques de respawn cava tierra en el lugar y tapa el pozo", async () => {
+  const { g, put, items, at } = followupGame(), b = g.bot, p = b.entity.position.clone();
+  for (let y = 1; y <= 4; y++) for (const x of [0,1,-1]) put(p.offset(x,-y,0), "dirt");
+  b.dig = async block => {
+    put(block.position, "air"); b.entity.position = block.position;
+    items.push({ name:"dirt", count:1 });
+  };
+  g._guardShelter = async () => { g.current.cancelled = true; };
+  await g._spawnShelter();
+  assert.ok(b.entity.position.equals(p.offset(0,-3,0)));
+  assert.equal(at(p.offset(0,-1,0)).name, "dirt");
+  assert.deepEqual(g.memory.shelterPit.entrance, [1,64,2]);
+});
+
+test("NYRA: NoPath desde la cama suspende la reparación y permite sólo un acceso diurno seguro", async () => {
+  const { g, door, put } = doorRecoveryGame(), b = g.bot;
+  b.entity.position = mp(13.5,67,-182.5);
+  g.memory.bed = [14,67,-182];
+  b.time.timeOfDay = 14000;
+  g._travel = async () => true; g._waterAhead = () => false;
+  b.pathfinder.goto = async () => { throw Object.assign(Error("NoPath"), { name:"NoPath" }); };
+  let repairs = 0;
+  g._tryRepairHouseDoor = async () => { repairs++; return false; };
+  assert.equal(await g._crossHouse(true), false);
+  assert.deepEqual(g.memory.bedRoute.door, [8,68,-175]);
+  b.time.timeOfDay = 6000;
+  b.nearestEntity = f => [{ name:"zombie", position:b.entity.position.offset(10,0,0) }].find(f);
+  assert.equal(await g._repairHouseDoor(door), false);
+  assert.equal(repairs, 0);
+  b.nearestEntity = () => null;
+  const mv = b.pathfinder.movements, dirt = mp(7,68,-176);
+  put(dirt, "dirt"); put(door, "oak_door");
+  const neighbors = mv.getNeighbors = () => [dirt, door].map(q => ({ ...q, toBreak:[q] }));
+  b.pathfinder.goto = async goal => {
+    assert.deepEqual(mv.getNeighbors({}).map(n => n.toBreak[0]), [dirt]);
+    await b.dig(b.blockAt(dirt));
+    b.entity.position = mp(goal.x,goal.y,goal.z);
+  };
+  assert.equal((await g._ir_casa()).ok, true);
+  assert.equal(g.memory.bedRoute, undefined);
+  assert.equal(mv.getNeighbors, neighbors);
+  assert.equal(b.blockAt(door).name, "oak_door");
+});
+
+test("NYRA: health antes de spawn no inicia comida y spawn activa refugio sin esperar el auto", async t => {
+  const { default: mineflayer } = await import("mineflayer");
+  const { g } = followupGame(), b = Object.assign(new EventEmitter(), g.bot, { loadPlugin() {}, quit() { this.emit("end"); } });
+  t.mock.method(mineflayer, "createBot", () => b);
+  const actions = [];
+  g._eat = () => actions.push("comer");
+  g._run = name => actions.push(name);
+  g.bot = null; g.current = null; g.viewerPort = 0;
+  await g.start();
+  t.after(() => g.stop());
+  mining.recordLocalDeath(g.memory, mp(-23,68,-164), 0);
+  mining.recordLocalDeath(g.memory, mp(13,67,-182), 32000);
+  b.time.timeOfDay = 14000;
+  b.emit("health");
+  assert.deepEqual(actions, []);
+  // En una reaparición ya se consumieron los listeners once del primer login.
+  for (const listener of b.rawListeners("spawn")) if (listener.listener) b.removeListener("spawn", listener);
+  t.mock.method(globalThis, "setTimeout", () => ({ unref() {} }));
+  b.emit("spawn");
+  assert.deepEqual(actions, ["refugio"]);
+});
+
+test("NYRA: sin espada intenta huir y sólo devuelve el golpe cuando no avanza", async t => {
+  const { g } = followupGame(), b = g.bot, z = { name: "zombie", position: mp(3,64,2), isValid: true };
+  b.entities = { z }; b.nearestEntity = f => [z].find(f);
+  g.current.name = "escapar";
+  Object.assign(g._libs.pf.goals, { GoalFollow: class {}, GoalInvert: class {} });
+  let ticks = 0, guard = 0;
+  t.mock.method(globalThis, "setTimeout", fn => { ticks++; queueMicrotask(fn); return {}; });
+  g._guardShelter = async mob => { assert.equal(mob, z); assert.equal(ticks, 4); guard++; z.isValid = false; };
+  await g._escapar(z);
+  assert.equal(guard, 1);
 });
