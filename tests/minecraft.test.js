@@ -2856,6 +2856,87 @@ function mineRouteGame() {
   return f;
 }
 
+test("NYRA: recorrido con espada de piedra enfrenta a un único atacante incluso con 9 de vida", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  for (const name of ["zombie", "husk", "spider"]) for (const health of [20, 9]) {
+    const { g, items } = mineRouteGame(), b = g.bot;
+    b.health = health; b.food = 16;
+    items[0].name = "stone_sword";
+    g.memory.deaths = { [name]: 8 };
+    const mob = b.entities[2] = { id: 2, name, height: 1.8, isValid: true, position: b.entity.position.offset(3.8, 0, 0) };
+    g._escapar = async () => assert.fail("no huir del único atacante");
+    b.pathfinder.setGoal = goal => { if (goal) mob.position = b.entity.position.offset(2, 0, 0); };
+    b.attack = target => { assert.equal(target, mob); assert.equal(b.heldItem.name, "stone_sword"); mob.isValid = false; };
+    await g._retrace([b.entity.position.floored()], true);
+    assert.equal(mob.isValid, false);
+  }
+});
+
+test("NYRA: pelear desde 3.3 bloques se acerca y usa la espada sana", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, items } = mineRouteGame(), b = g.bot;
+  g.current.name = "pelear";
+  Object.assign(items[0], { maxDurability: 250, durabilityUsed: 250 });
+  items.push({ name: "stone_sword", count: 1 });
+  const z = { id: 3, name: "zombie", isValid: true, height: 1.8, position: b.entity.position.offset(3.3, 0, 0) };
+  b.entities[3] = { ...z };
+  g._pickup = async () => {};
+  b.pathfinder.setGoal = goal => { if (goal) z.position = b.entity.position.offset(2, 0, 0); };
+  b.attack = () => { assert.equal(b.heldItem.name, "stone_sword"); z.isValid = false; };
+  assert.equal((await g._pelear(z)).ok, true);
+});
+
+test("NYRA: huida con hueco y zombie a cuatro bloques busca camino sin cavar ni reparar", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => { queueMicrotask(fn); return {}; });
+  const { g, items, events } = mineRouteGame(), b = g.bot;
+  items.length = 0;
+  const z = b.entities[2] = { name: "zombie", isValid: true, position: b.entity.position.offset(4, 0, 0) };
+  g._trail = [mp(64, 19, 180)];
+  Object.assign(g._libs.pf.goals, { GoalFollow: class {}, GoalInvert: class {} });
+  g._fillAt = g._climbUp = async () => assert.fail("no construir bajo ataque");
+  b.pathfinder.setGoal = goal => {
+    if (goal) { assert.equal(b.pathfinder.movements.canDig, false); z.isValid = false; }
+  };
+  assert.equal(await g._retrace(g._trail, true), false);
+  assert.equal(z.isValid, false);
+  assert.ok(events.some(s => s.includes("hueco sin piso")));
+  assert.ok(!events.some(s => /paso obstruido|repara paso/.test(s)));
+  assert.equal(b.nyraBlockedAirStep, undefined);
+  assert.equal(b.pathfinder.movements.canDig, true);
+});
+
+for (const armed of [true, false]) test(`NYRA: daño interrumpe ${armed ? "excavación y pelea" : "relleno y escapa"} sin esperar al servidor`, async t => {
+  const { g, b, zombie, actions } = await survivalEvents(t);
+  g.current = { name: "profundo" }; b.food = 20;
+  if (!armed) b.inventory.items = () => [{ name: "dirt", count: 2 }];
+  const step = b.entity.position.floored().offset(1, 0, 0), floor = step.offset(0, -1, 0);
+  const at = b.blockAt, order = [];
+  b.blockAt = p => (armed && (p.equals(step) || p.equals(floor)) || p.equals(floor.offset(0,-1,0)))
+    ? { name: "dirt", position: p, boundingBox: "block" } : at(p);
+  zombie.isValid = false;
+  g._lightMineRoute = g._sealMineRoute = async () => {};
+  let finish;
+  b.stopDigging = () => order.push("stop");
+  b[armed ? "dig" : "equip"] = () => new Promise(resolve => {
+    finish = resolve;
+    zombie.isValid = true; zombie.position = b.entity.position.offset(2, 0, 0);
+    if (armed) b.emit("entityHurt", b.entity);
+    else { b.health -= 2; b.emit("health"); }
+  });
+  b.placeBlock = async () => order.push("place");
+  g._fight = async () => order.push("fight");
+  g._escapar = async () => order.push("escape");
+  const run = g._retrace([step], true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(order, ["stop", armed ? "fight" : "escape"]);
+  finish();
+  assert.equal(await run, false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!order.includes("place"));
+  assert.equal(b.nyraBlockedAirStep, undefined);
+  assert.deepEqual(actions, []);
+});
+
 test("tunnel traversal fights at four blocks and resumes its waypoint in either direction", async t => {
   let now = 1000;
   t.mock.method(Date, "now", () => now);
