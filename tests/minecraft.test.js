@@ -1888,7 +1888,7 @@ test("followup safety: failed home exit backs off, permits indoor work and retri
   const outdoor = ["explorar", "cazar", "madera", "profundo", "minar"];
   for (const action of outdoor) assert.equal(available(g.bot).includes(action), true, `${action} is otherwise eligible`);
   let now = Date.now(), attempts = 0; t.mock.method(Date, "now", () => now);
-  g._crossHouse = async () => { attempts++; return false; };
+  g._crossHouse = async (enter, minY, repair, attempt) => { attempts++; attempt.failed = true; return false; };
   assert.equal(await g._salirDeCasa(), false);
   assert.equal(await g._salirDeCasa(), false);
   assert.equal(attempts, 1);
@@ -5524,7 +5524,10 @@ function followupGame() {
       if (/_door$/.test(i.name)) put(b.position.offset(face.x, face.y + 1, face.z), i.name, { half: "upper" });
     },
     dig: async b => { events.push(`dig:${b.name}`); put(b.position, "air"); },
-    lookAt: async () => {}, waitForTicks: async () => {}, clearControlStates() {},
+    lookAt: async target => { g.bot.target = target; }, waitForTicks: async () => {}, clearControlStates() {},
+    setControlState(key, on) {
+      if (key === "forward" && on && this.target) this.entity.position = this.target.offset(0, -1.6, 0).floored();
+    },
     pathfinder: { movements: { canDig: true, allow1by1towers: true }, setGoal() {},
       goto: async goal => { g.bot.entity.position = mp(goal.x, goal.y ?? g.bot.entity.position.y, goal.z); } },
   };
@@ -5555,6 +5558,7 @@ test("goto opens the west door, crosses and closes it in both directions", async
   g.memory.house = { x: 0, y: 64, z: 0 };
   put(mp(0, 64, 2), "oak_door", { open: false });
   const states = [], navigate = g.bot.pathfinder.goto;
+  g.bot.entity.position = mp(3.5, 64, 2.5);
   g.bot.pathfinder.goto = async goal => {
     states.push([goal.x, at(mp(0, 64, 2)).getProperties().open]);
     await navigate(goal);
@@ -5569,11 +5573,80 @@ test("goto opens the west door, crosses and closes it in both directions", async
   assert.equal(g.bot.pathfinder.movements.canDig, true);
 });
 
-test("failed door crossing closes the door and preserves movement settings", async () => {
+test("salida: cancelar, volver a entrar o no abrir no genera una espera", async () => {
+  for (const reason of ["cancelar", "entrar", "sin abrir"]) {
+    const { g, put } = followupGame(), b = g.bot;
+    g.memory.house = { x: 0, y: 64, z: 0 };
+    put(mp(0, 64, 2), "oak_door", { open: false });
+    if (reason === "sin abrir") g._doorUnsafe = () => true;
+    else {
+      const activate = b.activateBlock;
+      b.activateBlock = async block => {
+        await activate(block);
+        if (block.getProperties().open) return;
+        b.activateBlock = activate;
+        if (reason === "cancelar") g.current.cancelled = true;
+        else assert.equal(await g._entrarACasa(), true);
+      };
+    }
+    assert.equal(await g._salirDeCasa(), false, reason);
+    assert.equal(g.memory.house.exitRetryAfter, undefined);
+    assert.equal(g.memory.house.exitFailures, undefined);
+  }
+});
+
+test("salida este: desde el apoyo interior abre, camina y cierra sin pedir ruta", async () => {
+  const { g, put, at } = followupGame(), b = g.bot, p = mp(8, 68, -175);
+  g.memory.house = { x: 4, y: 68, z: -177 };
+  b.entity.position = mp(7.5, 68, -174.4);
+  put(p, "birch_door", { facing: "east", hinge: "left", open: false });
+  let routes = 0;
+  b.pathfinder.goto = async () => { routes++; throw Error("partial: ruta vacía"); };
+  b.setControlState = (key, on) => {
+    if (!on) return;
+    assert.equal(key, "forward");
+    assert.equal(at(p).getProperties().open, true);
+    assert.equal(b.target.x, 9.5);
+    b.entity.position = mp(9.5, 68, -174.5);
+  };
+  assert.equal(await g._crossHouse(false), true);
+  assert.equal(routes, 0);
+  assert.equal(at(p).getProperties().open, false);
+});
+
+test("salida: tras dos esperas fuerza el cruce directo y diagnostica sin renovar", async t => {
+  const { g, put, events } = followupGame(), b = g.bot;
+  const h = g.memory.house = { x: 0, y: 64, z: 0 };
+  put(mp(0, 64, 2), "birch_door", { open: false });
+  let now = Date.now(), walks = 0;
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(globalThis, "setTimeout", fn => queueMicrotask(fn));
+  g._repairHouseDoor = async () => false;
+  b.setControlState = (key, on) => { if (on) walks++; };
+  for (let i = 1; i <= 2; i++) {
+    assert.equal(await g._salirDeCasa(), false);
+    assert.equal(h.exitRetryAfter, now + 120000);
+    now = h.exitRetryAfter + 1;
+  }
+  b.entity.position = mp(3.5, 64, 2.5);
+  g._walkTo = async () => assert.fail("tercer intento sin pathfinder");
+  walks = 0;
+  assert.equal(await g._salirDeCasa(), false);
+  assert.ok(walks > 0);
+  assert.equal(h.exitRetryAfter, undefined);
+  assert.ok(events.some(s => /cruce directo.*birch_door.*open.*posición.*apoyo exterior.*air/.test(s)));
+  b.setControlState = (key, on) => { if (on) b.entity.position = mp(-0.5, 64, 2.5); };
+  assert.equal(await g._salirDeCasa(), true);
+  assert.equal(h.exitFailures, undefined);
+});
+
+test("failed door crossing closes the door and preserves movement settings", async t => {
+  t.mock.method(globalThis, "setTimeout", fn => queueMicrotask(fn));
   const { g, put, at } = followupGame();
   g.memory.house = { x: 0, y: 64, z: 0 };
   put(mp(0, 64, 2), "oak_door", { open: false });
   g.bot.pathfinder.goto = async goal => { if (goal.x === -1) throw new Error("blocked"); };
+  g.bot.setControlState = () => {};
   assert.equal(await g._salirDeCasa(), false);
   assert.equal(at(mp(0, 64, 2)).getProperties().open, false);
   assert.equal(g.bot.pathfinder.movements.canDig, true);
