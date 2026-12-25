@@ -1,0 +1,28 @@
+[
+  {
+    "id": "clasica",
+    "name": "Clásica",
+    "detail": "La de siempre, de rasgos suaves.",
+    "outfits": [
+      {
+        "id": "buzo",
+        "name": "Buzo y cargo",
+        "file": "NYRA.vrm",
+        "preview": "previews/clasica-buzo.webp"
+      }
+    ]
+  },
+  {
+    "id": "tinta",
+    "name": "Tinta",
+    "detail": "La versión 2, en estilo anime: ojos delineados, pelo a trazos y ropa con pliegues.",
+    "outfits": [
+      {
+        "id": "buzo",
+        "name": "Buzo y cargo",
+        "file": "NYRA_tinta.vrm",
+        "preview": "previews/tinta-buzo.webp"
+      }
+    ]
+  }
+]

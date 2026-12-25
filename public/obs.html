@@ -43,7 +43,7 @@
 
   /* Avatar 3D (VRoid): se elige en el panel o con ?3d en la URL */
   #stage3d { display:none; position:absolute; inset:0; }
-  #stage3d canvas { width:100%; height:100%; display:block; }
+  #stage3d canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   body.mode3d #stage3d { display:block; }
   body.mode3d #avatar { display:none; }
 
@@ -321,16 +321,30 @@
   // ── Avatar 3D: el módulo lee la misma cara y estado que el 2D; si no carga, queda el 2D ──
   const FORCE_3D = new URLSearchParams(location.search).has('3d');
   let loading3d = null, nyra3d = null, pendingGesture = null, obs3dActive = FORCE_3D, failed3d = false;
+  let wanted3d = null, shown3d = null; // versión y ropa elegidas en el panel / la que está en pantalla
   const notify3d = () => { if (ws?.readyState === 1) ws.send(JSON.stringify({ type: 'obs_3d', on: obs3dActive })); };
   function set3d(on) {
     document.body.classList.toggle('mode3d', on);
-    if (!on || loading3d) return;
-    loading3d = import('./avatar3d/vrm.js')
-      .then(m => m.start(document.getElementById('stage3d'), 'avatar3d/NYRA.vrm', face, () => avatar.className))
-      .then(ctl => { nyra3d = ctl; })
-      .catch(err => { console.warn('El avatar 3D no cargó, sigo en 2D:', err); document.body.classList.remove('mode3d'); loading3d = null; failed3d = true; if (FORCE_3D) { obs3dActive = false; notify3d(); } });
+    const pick = JSON.stringify(wanted3d);
+    if (!on || loading3d || (nyra3d && shown3d === pick)) return;
+    loading3d = Promise.all([import('./avatar3d/vrm.js'), fetch('avatar3d/avatar-models.json', { cache: 'no-cache' }).then(r => r.json())])
+      .then(([vrm, models]) => {
+        const model = models.find(m => m.id === wanted3d?.model) || models[0];
+        const outfit = model.outfits.find(o => o.id === wanted3d?.outfit) || model.outfits[0];
+        return vrm.start(document.getElementById('stage3d'), `avatar3d/${outfit.file}`, face, () => avatar.className, model.id);
+      })
+      .then(ctl => { // el anterior se va recién cuando el nuevo ya dibujó: el cambio no deja la pantalla vacía
+        const before = nyra3d;
+        nyra3d = ctl;
+        if (before) requestAnimationFrame(() => requestAnimationFrame(() => before.stop()));
+      })
+      .catch(err => {
+        if (nyra3d) { console.warn('No cargó el modelo elegido, sigue el anterior:', err); return; }
+        console.warn('El avatar 3D no cargó, sigo en 2D:', err); document.body.classList.remove('mode3d'); failed3d = true; if (FORCE_3D) { obs3dActive = false; notify3d(); }
+      })
+      .finally(() => { shown3d = pick; loading3d = null; if (document.body.classList.contains('mode3d')) set3d(true); }); // por si eligieron otro mientras cargaba
   }
-  if (FORCE_3D) set3d(true);
+  if (FORCE_3D) document.body.classList.add('mode3d'); // el modelo se carga con el primer live_state, que dice cuál
 
   let mood = 50;
   const idleEmotion = () => getMoodState(mood).baseEmotion;
@@ -354,6 +368,7 @@
     if (m.type === 'live_state') {
       mood = m.mood;
       document.body.classList.toggle('no-float', m.float === false);
+      wanted3d = m.avatarModel;
       set3d(FORCE_3D || m.avatar3d === true);
       // Fondo elegido en el panel ("none" = transparente, para usar el fondo de OBS/TikTok Studio)
       document.body.style.background = m.background && m.background !== 'none'

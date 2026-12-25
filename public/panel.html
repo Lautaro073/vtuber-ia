@@ -171,6 +171,11 @@
 
   .preview { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: var(--bg2); border: 1px solid var(--border); }
   .preview video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .model-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg2); text-align: left; cursor: pointer; }
+  .model-item:hover { border-color: #46518f; }
+  .model-item[aria-pressed="true"] { background: #132a33; border-color: #1f5560; }
+  .model-item > span:first-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .model-preview { width: 100%; height: auto; aspect-ratio: 1; border-radius: 12px; border: 1px solid var(--border); background: radial-gradient(circle at 50% 38%, #232a4d, var(--bg2) 72%); object-fit: contain; display: block; }
   .src { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px; border-radius: 10px; background: var(--bg2); }
   .src code { font: 500 13px 'JetBrains Mono', monospace; color: var(--cyan-soft); flex: 1 1 180px; }
 
@@ -217,6 +222,7 @@
     <button class="nav" type="button" data-sec="pron" onclick="switchTab('pron')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7"/></svg>Pronunciación</button>
     <button class="nav" type="button" data-sec="memoria" onclick="switchTab('memoria')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/></svg>Memoria y enseñar</button>
     <button class="nav" type="button" data-sec="avatar" onclick="switchTab('avatar')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Avatar y OBS</button>
+    <button class="nav" type="button" data-sec="modelos" onclick="switchTab('modelos')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3L3 6l2 5 2-1v11h10V10l2 1 2-5-5-3a4 4 0 0 1-8 0z"/></svg>Modelos</button>
     <button class="nav" type="button" data-sec="alertas" onclick="switchTab('alertas')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg>Alertas</button>
     <button class="nav" type="button" data-sec="moderacion" onclick="switchTab('moderacion')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/></svg>Moderación y pibes</button>
   </nav>
@@ -888,7 +894,7 @@
     <section class="section" id="tab-avatar" aria-labelledby="h-avatar">
       <div class="page-head"><div><h1 id="h-avatar">Avatar y OBS</h1><p class="sub">Cómo se ve NYRA en pantalla y qué poner en OBS o TikTok LIVE Studio.</p></div></div>
       <section class="card" aria-labelledby="h-av">
-        <h2 class="h" id="h-av">Avatar</h2>
+        <div class="card-head"><h2 class="h" id="h-av">Avatar</h2><button class="btn btn-sm" type="button" onclick="switchTab('modelos')">Elegir modelo 3D</button></div>
         <label class="switch-row"><span>Avatar 3D (modelo VRoid, con gestos) en vez del 2D</span><input type="checkbox" class="switch" id="liveAvatar3d" onchange="setAvatar3d(this.checked)"></label>
         <label class="switch-row"><span>Flotar (respira y se balancea al hablar o pensar)</span><input type="checkbox" class="switch" id="liveFloat" onchange="setFloat(this.checked)"></label>
         <div class="field" style="max-width:420px">
@@ -907,6 +913,24 @@
         <div class="src"><strong style="flex:0 0 130px">Alertas y metas</strong><code>localhost:3000/overlay</code><span class="sub">720 × 1280</span><button class="btn btn-sm" type="button" onclick="copyUrl('/overlay')">Copiar</button><a class="btn btn-sm" href="/overlay" target="_blank" rel="noopener">Abrir</a></div>
         <p class="sub">La voz de NYRA sale por la fuente del avatar: en OBS activá "Controlar audio vía OBS".</p>
       </section>
+    </section>
+
+    <!-- ═════════ MODELOS ═════════ -->
+    <section class="section" id="tab-modelos" aria-labelledby="h-modelos">
+      <div class="page-head"><div><h1 id="h-modelos">Modelos</h1><p class="sub">Qué versión de NYRA sale en pantalla y con qué ropa. OBS la cambia al instante, sin recargar la fuente.</p></div></div>
+      <div class="row">
+        <section class="card" style="flex:1 1 320px" aria-labelledby="h-modlist">
+          <h2 class="h" id="h-modlist">Versiones</h2>
+          <div class="list" id="modelList"><span class="empty">Cargando…</span></div>
+          <div class="field" id="outfitField" hidden><span class="label" id="outfitLabel">ROPA</span><div class="inline" id="outfitList" role="group" aria-labelledby="outfitLabel"></div></div>
+        </section>
+        <section class="card" style="flex:1 1 320px;max-width:460px" aria-labelledby="modelName">
+          <div class="card-head"><h2 class="h" id="modelName">Vista previa</h2><span class="chip" id="modelOutfit" hidden></span></div>
+          <img class="model-preview" id="modelPreview" alt="" width="640" height="640" hidden>
+          <button class="btn btn-cyan" type="button" id="modelUse" onclick="useModel()" disabled>Usar en el directo</button>
+          <p class="sub" id="modelHint" hidden>Ahora OBS muestra el avatar 2D: el modelo se ve cuando prendas el 3D en «Avatar y OBS».</p>
+        </section>
+      </div>
     </section>
 
     <!-- ═════════ ALERTAS ═════════ -->
@@ -1028,6 +1052,7 @@
     if (name === 'chat') scrollBottom();
     if (name === 'arena') loadArena();
     if (name === 'overlay') loadOverlayCfg();
+    if (name === 'modelos') loadModels();
     if (name === 'directo' && typeof loadGestures === 'function') loadGestures();
   }
   function memTab(name) {
@@ -1977,6 +2002,47 @@
     finally { if (btn) { btn.disabled = false; btn.textContent = 'Conectar'; } }
   }
 
+  // ─ Modelos: versiones 3D y ropa (lo que se suma a avatar3d/avatar-models.json aparece solo) ─
+  let _models = [], _modelLive, _modelPick = null, _live3d, _has3d = false; // en vivo / la que estás mirando
+  const findModel = pick => {
+    const model = _models.find(m => m.id === pick?.model) || _models[0];
+    return { model, outfit: model.outfits.find(o => o.id === pick?.outfit) || model.outfits[0] };
+  };
+  async function loadModels() {
+    try { _models = await fetch('/avatar3d/avatar-models.json', { cache: 'no-cache' }).then(r => r.json()); renderModels(); }
+    catch { document.getElementById('modelList').innerHTML = '<span class="empty">No se pudo leer la lista de modelos.</span>'; }
+  }
+  function renderModels() {
+    if (!_models.length) return;
+    const live = findModel(_modelLive), now = findModel(_modelPick || _modelLive);
+    const inUse = now.model === live.model && now.outfit === live.outfit;
+    document.getElementById('modelList').innerHTML = _models.map(m =>
+      `<button class="model-item" type="button" data-m="${esc(m.id)}" aria-pressed="${m === now.model}" onclick="pickModel(this.dataset.m)">
+        <span><strong>${esc(m.name)}</strong><span class="sub">${esc(m.detail)}</span></span>${m === live.model ? '<span class="chip"><span class="dot" style="background:var(--lime)"></span>En uso</span>' : ''}</button>`).join('');
+    document.getElementById('outfitField').hidden = now.model.outfits.length < 2;
+    document.getElementById('outfitList').innerHTML = now.model.outfits.map(o =>
+      `<button class="chip" type="button" data-o="${esc(o.id)}" aria-pressed="${o === now.outfit}" onclick="pickModel('${esc(now.model.id)}', this.dataset.o)">${esc(o.name)}</button>`).join('');
+    document.getElementById('modelName').textContent = now.model.name;
+    const outfit = document.getElementById('modelOutfit'), img = document.getElementById('modelPreview'), use = document.getElementById('modelUse');
+    outfit.textContent = now.outfit.name; outfit.hidden = false;
+    img.src = `/avatar3d/${now.outfit.preview}`; img.alt = `NYRA ${now.model.name}, ${now.outfit.name}`; img.hidden = false;
+    use.disabled = inUse; use.textContent = inUse ? 'En uso' : 'Usar en el directo'; use.classList.toggle('btn-cyan', !inUse);
+    document.getElementById('modelHint').hidden = _live3d === true || _has3d;
+  }
+  // Si volvés a la versión en uso, arranca con la ropa que tiene puesta
+  function pickModel(model, outfit) {
+    _modelPick = { model, outfit: outfit || (model === _modelLive?.model ? _modelLive.outfit : undefined) };
+    renderModels();
+    document.querySelector(outfit ? `#outfitList [data-o="${CSS.escape(outfit)}"]` : `#modelList [data-m="${CSS.escape(model)}"]`)?.focus();
+  }
+  async function useModel() {
+    const { model, outfit } = findModel(_modelPick || _modelLive);
+    const r = await postJSON('/api/live/avatar-model', { model: model.id, outfit: outfit.id });
+    if (!r.ok) return toast(`Error: ${r.error}`);
+    _modelLive = r.avatarModel; renderModels();
+    toast(`✓ NYRA ${model.name} · ${outfit.name}`);
+  }
+
   // ─ Live: metas y tribunal ─
   let _goalsLoaded = false;
   function renderLive(s) {
@@ -1994,6 +2060,10 @@
     document.getElementById('liveBackground').value = s.background || 'none';
     document.getElementById('liveFloat').checked = s.float !== false;
     document.getElementById('liveAvatar3d').checked = s.avatar3d === true;
+    if (JSON.stringify(s.avatarModel) !== JSON.stringify(_modelLive) || s.avatar3d !== _live3d) { // no redibujar en cada cambio de humor
+      _modelLive = s.avatarModel; _live3d = s.avatar3d;
+      renderModels();
+    }
     const t = s.tribunal;
     document.getElementById('tribStatus').textContent = document.getElementById('directoTrib').textContent = t
       ? `⚖ "${t.topic}" — A (${t.a}): ${t.total.a} [${t.votes.a} votos] · B (${t.b}): ${t.total.b} [${t.votes.b} votos]`
@@ -2777,6 +2847,7 @@
       const r = await fetch('/api/gestures').then(r => r.json());
       if (!r.ok) return;
       // 3D = interruptor prendido o algún /obs?3d abierto (OBS puede usar esa URL aparte)
+      if (_has3d !== r.has3d) { _has3d = r.has3d; renderModels(); }
       document.getElementById('gestState').textContent = r.has3d ? 'avatar 3D conectado' : 'sin avatar 3D';
       document.getElementById('gestHint').textContent = r.has3d
         ? 'Tocá una y NYRA la hace ahora en pantalla. Las animaciones nuevas aparecen solas.'

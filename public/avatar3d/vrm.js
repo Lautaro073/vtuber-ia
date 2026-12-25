@@ -36,26 +36,50 @@ const EMOTION = { happy: 'happy', sad: 'sad', angry: 'angry', surprised: 'surpri
 const VISEME = { a: ['aa', 0.9], ei: ['ee', 0.75], o: ['oh', 0.9], u: ['ou', 0.85], fv: ['ih', 0.4], l: ['ih', 0.5] };
 const VISEME_SHAPES = ['aa', 'ee', 'ih', 'oh', 'ou'];
 const BASE_EMOS = ['happy', 'sad', 'angry', 'surprised', 'relaxed'];
-// Ojos y cejas separados de la boca por emoción: si no, Fcl_ALL_Surprised/Angry/Sorrow/Fun se suma a aa/oh al hablar y rompe la boca
-const SPLIT_EXPR = {
-  happy: { eyes: [['Fcl_EYE_Joy', 0.3], ['Fcl_BRW_Joy', 0.6]], mouth: [['Fcl_MTH_Fun', 0.65]] },
-  sad: { eyes: [['Fcl_EYE_Sorrow', 1], ['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 0.8]] },
-  angry: { eyes: [['Fcl_EYE_Angry', 1], ['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.8]] },
-  surprised: { eyes: [['Fcl_EYE_Surprised', 1], ['Fcl_BRW_Surprised', 1]], mouth: [['Fcl_MTH_Surprised', 0.7]] },
-  relaxed: { eyes: [['Fcl_EYE_Fun', 1], ['Fcl_BRW_Fun', 1]], mouth: [['Fcl_MTH_Fun', 0.55]] },
-  wink: { eyes: [['Fcl_EYE_Joy_R', 1], ['Fcl_BRW_Joy', 0.45]], mouth: [['Fcl_MTH_Fun', 0.45]] },
-  smirk: { eyes: [['Fcl_EYE_Fun', 0.45], ['Fcl_EYE_Close_L', 0.34], ['Fcl_BRW_Joy', 0.72]], mouth: [['Fcl_MTH_Fun', 0.95], ['Fcl_MTH_Up', 0.35], ['Fcl_MTH_SkinFung_R', 1.0]] },
-  sideeye: { eyes: [['Fcl_EYE_Angry', 0.55], ['Fcl_EYE_Close', 0.14], ['Fcl_BRW_Angry', 0.68]], mouth: [['Fcl_MTH_Down', 0.75], ['Fcl_MTH_Small', 0.30]] },
-  sigh: { eyes: [['Fcl_EYE_Close', 0.78], ['Fcl_BRW_Sorrow', 0.45]], mouth: [['Fcl_MTH_Small', 0.25]] },
-  shrug: { eyes: [['Fcl_BRW_Surprised', 0.58], ['Fcl_EYE_Natural', 0.3]], mouth: [['Fcl_MTH_Fun', 0.3]] },
-  blast: { eyes: [['Fcl_EYE_Angry', 1], ['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.7], ['Fcl_MTH_A', 0.55]] }, // grito del rayo
-  shh: { eyes: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] }, // serena y canchera: cejas firmes, boca cerrada
-  verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22], ['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_Fun', 0.45], ['Fcl_MTH_Up', 0.24], ['Fcl_MTH_SkinFung_R', 0.88]] },
-  serious: { eyes: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.30], ['Fcl_EYE_Sorrow', 0.28], ['Fcl_EYE_Close', 0.08]], mouth: [['Fcl_MTH_Down', 0.55], ['Fcl_MTH_Small', 0.28]] }, // seria y preocupada al frente (empática, sin enojo)
+// Lo propio de cada versión de avatar-models.json: cómo se arma cada emoción con sus formas de cara, a qué altura encuadra
+// (metros por debajo de la cabeza) y dónde tiene los iris. Una versión sin entrada acá usa la de la clásica.
+// Ojos, cejas y boca van separados: al hablar mandan los visemas en la boca, y al parpadear los ojos sueltan su forma
+// (si no, los párpados se pasaban de cerrados) pero las cejas no se mueven.
+const FACES = {
+  clasica: { aim: 0.18, iris: [0.042, 0.063, 0.08], expr: {
+    happy: { eyes: [['Fcl_EYE_Joy', 0.3]], brows: [['Fcl_BRW_Joy', 0.6]], mouth: [['Fcl_MTH_Fun', 0.65]] },
+    sad: { eyes: [['Fcl_EYE_Sorrow', 1]], brows: [['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 0.8]] },
+    angry: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.8]] },
+    surprised: { eyes: [['Fcl_EYE_Surprised', 1]], brows: [['Fcl_BRW_Surprised', 1]], mouth: [['Fcl_MTH_Surprised', 0.7]] },
+    relaxed: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Fun', 1]], mouth: [['Fcl_MTH_Fun', 0.55]] },
+    wink: { eyes: [['Fcl_EYE_Joy_R', 1]], brows: [['Fcl_BRW_Joy', 0.45]], mouth: [['Fcl_MTH_Fun', 0.45]] },
+    smirk: { eyes: [['Fcl_EYE_Fun', 0.45], ['Fcl_EYE_Close_L', 0.34]], brows: [['Fcl_BRW_Joy', 0.72]], mouth: [['Fcl_MTH_Fun', 0.95], ['Fcl_MTH_Up', 0.35], ['Fcl_MTH_SkinFung_R', 1.0]] },
+    sideeye: { eyes: [['Fcl_EYE_Angry', 0.55], ['Fcl_EYE_Close', 0.14]], brows: [['Fcl_BRW_Angry', 0.68]], mouth: [['Fcl_MTH_Down', 0.75], ['Fcl_MTH_Small', 0.30]] },
+    sigh: { eyes: [['Fcl_EYE_Close', 0.78]], brows: [['Fcl_BRW_Sorrow', 0.45]], mouth: [['Fcl_MTH_Small', 0.25]] },
+    shrug: { eyes: [['Fcl_EYE_Natural', 0.3]], brows: [['Fcl_BRW_Surprised', 0.58]], mouth: [['Fcl_MTH_Fun', 0.3]] },
+    blast: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.7], ['Fcl_MTH_A', 0.55]] }, // grito del rayo
+    shh: { eyes: [], brows: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] }, // serena y canchera: cejas firmes, boca cerrada
+    verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22]], brows: [['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_Fun', 0.45], ['Fcl_MTH_Up', 0.24], ['Fcl_MTH_SkinFung_R', 0.88]] },
+    serious: { eyes: [['Fcl_EYE_Sorrow', 0.28], ['Fcl_EYE_Close', 0.08]], brows: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.30]], mouth: [['Fcl_MTH_Down', 0.55], ['Fcl_MTH_Small', 0.28]] }, // seria y preocupada al frente (empática, sin enojo)
+  } },
+  // estilo anime: párpados y boca de malla, y cejas que se ven a través del flequillo (scripts/blender/nyra_anime)
+  tinta: { aim: 0.152, iris: [0.043, 0.066, 0.084], inkOverHair: true, expr: {
+    happy: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 0.8]], mouth: [['Fcl_MTH_Fun', 1]] },
+    sad: { eyes: [['Fcl_EYE_Sorrow', 1]], brows: [['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 1]] },
+    angry: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 1]] },
+    surprised: { eyes: [['Fcl_EYE_Surprised', 1]], brows: [['Fcl_BRW_Surprised', 1]], mouth: [['Fcl_MTH_Surprised', 1]] },
+    relaxed: { eyes: [['Fcl_EYE_Fun', 0.45]], brows: [['Fcl_BRW_Fun', 1]], mouth: [['Fcl_MTH_Fun', 0.45]] },
+    wink: { eyes: [['Fcl_EYE_Joy_R', 1], ['Fcl_EYE_Fun', 0.3]], brows: [['Fcl_BRW_Joy', 0.45]], mouth: [['Fcl_MTH_Fun', 0.9]] },
+    smirk: { eyes: [['Fcl_EYE_Fun', 0.45], ['Fcl_EYE_Close_L', 0.3]], brows: [['Fcl_BRW_Joy', 0.6]], mouth: [['Fcl_MTH_SkinFung_R', 1]] },
+    sideeye: { eyes: [['Fcl_EYE_Angry', 0.55], ['Fcl_EYE_Close', 0.14]], brows: [['Fcl_BRW_Angry', 0.68]], mouth: [['Fcl_MTH_Down', 0.9], ['Fcl_MTH_Small', 0.3]] },
+    sigh: { eyes: [['Fcl_EYE_Close', 1]], brows: [['Fcl_BRW_Sorrow', 0.45]], mouth: [['Fcl_MTH_U', 0.5]] },
+    shrug: { eyes: [['Fcl_EYE_Natural', 0.5]], brows: [['Fcl_BRW_Surprised', 0.58]], mouth: [['Fcl_MTH_Fun', 0.3]] },
+    blast: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.4], ['Fcl_MTH_A', 0.8]] }, // grito del rayo
+    shh: { eyes: [], brows: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] }, // serena y canchera: cejas firmes, boca cerrada
+    verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22]], brows: [['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_SkinFung_R', 0.75]] },
+    serious: { eyes: [['Fcl_EYE_Sorrow', 0.28], ['Fcl_EYE_Close', 0.08]], brows: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.3]], mouth: [['Fcl_MTH_Down', 0.7], ['Fcl_MTH_Small', 0.28]] }, // seria y preocupada al frente (empática, sin enojo)
+  } },
 };
-const EMO_EYES = Object.keys(SPLIT_EXPR).map(k => `${k}Eyes`);
-const EMO_MOUTHS = Object.keys(SPLIT_EXPR).map(k => `${k}Mouth`);
-const SHAPES = [...BASE_EMOS, ...EMO_EYES, ...EMO_MOUTHS, ...VISEME_SHAPES, 'blink'];
+const EMOS = Object.keys(FACES.clasica.expr);
+const EMO_EYES = EMOS.map(k => `${k}Eyes`);
+const EMO_BROWS = EMOS.map(k => `${k}Brows`);
+const EMO_MOUTHS = EMOS.map(k => `${k}Mouth`);
+const SHAPES = [...BASE_EMOS, ...EMO_EYES, ...EMO_BROWS, ...EMO_MOUTHS, ...VISEME_SHAPES, 'blink'];
 
 // Dedos: curl 0 = mano abierta, ~1.2 = puño. En pose T la palma mira abajo: se cierran girando en z
 function hand(side, curl, thumb = curl * 0.6, fingers = ['Index', 'Middle', 'Ring', 'Little']) {
@@ -582,9 +606,6 @@ function createSixSevenFx(scene) {
 
 // Rayo de los ojos del meme "proyectarse", verde lima como las puntas del pelo (genérico: sin visor ni arte ajeno)
 const BEAM_ON = [0.47, 4.25]; // segundos: sale con la explosión (f=14) / se corta
-// Centro de cada iris en el marco del hueso crudo de la cabeza (J_Bip_C_Head), medido con un raycast a la malla
-// EyeIris. No sirven los huesos de los ojos: quedan 2,5 cm hacia adentro y 6 cm atrás, y el rayo salía de entre los ojos
-const IRIS_LOCAL = [new THREE.Vector3(0.042, 0.063, 0.08), new THREE.Vector3(-0.042, 0.063, 0.08)];
 function createBeamFx(scene) {
   const group = new THREE.Group();
   group.visible = false;
@@ -747,8 +768,82 @@ function createPadoruFx(scene) {
   };
 }
 
-export async function start(container, url, face, getState) {
-  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+// Cejas y delineado que se adivinan a través del flequillo, como en el anime: se redibujan suaves solo donde lo que se ve
+// adelante es pelo (stencil), y se apagan cuando ella no mira a cámara (si no, se verían a través de la nuca)
+function createInkOverHair(vrm) {
+  const mat = new THREE.MeshBasicMaterial({ color: 0x4a2f55, transparent: true, opacity: 0, depthFunc: THREE.GreaterDepth, depthWrite: false, side: THREE.DoubleSide,
+    stencilWrite: true, stencilFunc: THREE.EqualStencilFunc, stencilRef: 1 });
+  const ink = [];
+  vrm.scene.traverse(o => {
+    if (!o.isMesh) return;
+    const mats = [].concat(o.material);
+    for (const m of mats) Object.assign(m, { stencilWrite: true, stencilRef: /HAIR/i.test(m.name) ? 1 : 0, stencilZPass: THREE.ReplaceStencilOp });
+    if (o.isSkinnedMesh && mats.some(m => /FaceBrow|FaceEyeline/.test(m.name))) ink.push(o);
+  });
+  for (const o of ink) {
+    const c = new THREE.SkinnedMesh(o.geometry, mat);
+    c.bind(o.skeleton, o.bindMatrix);
+    c.morphTargetInfluences = o.morphTargetInfluences; // el mismo arreglo: sigue las expresiones sola
+    c.frustumCulled = false;
+    c.renderOrder = 5;
+    o.parent.add(c);
+  }
+  const head = vrm.humanoid.getNormalizedBoneNode('head');
+  const fwd = new THREE.Vector3(), at = new THREE.Vector3(), to = new THREE.Vector3(), q = new THREE.Quaternion();
+  return camera => {
+    fwd.set(0, 0, 1).applyQuaternion(head.getWorldQuaternion(q));
+    to.copy(camera.position).sub(head.getWorldPosition(at)).normalize();
+    mat.opacity = 0.5 * smooth((fwd.dot(to) - 0.5) / 0.35);
+  };
+}
+
+// Inercia: cada hueso persigue la pose del cuadro con un resorte (segundo orden): los movimientos bruscos se pasan apenas y
+// vuelven, y una pose sostenida se alcanza exacta. Si un gesto corta a otro, cut() mezcla desde donde estaba en vez de saltar.
+// f: rapidez en Hz; z: freno (1 = sin rebote)
+const CUT = 0.42;
+function createFollow(f, z) {
+  const w = 2 * Math.PI * f, k1 = 2 * z / w, k2 = 1 / (w * w), k3 = z / w;
+  const y = new THREE.Quaternion(), last = new THREE.Quaternion(), step = new THREE.Quaternion();
+  const vel = new THREE.Vector3(), err = new THREE.Vector3(), rate = new THREE.Vector3(), axis = new THREE.Vector3();
+  const from = new THREE.Quaternion();
+  let on = false, since = CUT;
+  const log = (to, start, out) => { // giro de start a to como vector (eje por ángulo), por el camino corto
+    step.copy(start).invert().premultiply(to);
+    if (step.w < 0) step.set(-step.x, -step.y, -step.z, -step.w);
+    const s = Math.hypot(step.x, step.y, step.z);
+    return out.set(step.x, step.y, step.z).multiplyScalar(s < 1e-6 ? 2 : 2 * Math.atan2(s, step.w) / s);
+  };
+  const run = (node, dt) => {
+    const to = node.quaternion;
+    if (!on) { y.copy(to); last.copy(to); on = true; }
+    if (dt <= 0) { to.copy(y); return; }
+    if (since < CUT) { since += dt; step.copy(to); to.copy(from).slerp(step, smooth(since / CUT)); }
+    log(to, last, rate).divideScalar(dt).clampLength(0, 14); // tope: un salto de pose no se adelanta
+    last.copy(to);
+    log(to, y, err);
+    const k = Math.max(k2, dt * dt / 2 + dt * k1 / 2, dt * k1); // estable aunque se pierdan cuadros
+    vel.addScaledVector(err.addScaledVector(rate, k3).addScaledVector(vel, -k1), dt / k);
+    const a = vel.length() * dt;
+    if (a > 1e-7) y.premultiply(step.setFromAxisAngle(axis.copy(vel).normalize(), a)).normalize();
+    to.copy(y);
+  };
+  run.cut = () => { from.copy(y); since = 0; };
+  return run;
+}
+// Torso y cabeza más pesados, brazos y manos más ligeros, dedos casi al instante
+const FOLLOW = name => /Index|Middle|Ring|Little|Thumb/.test(name) ? [5, 0.9] : /Arm|Hand/.test(name) ? [3.4, 0.8] : /Leg|Foot|Toes|hips/.test(name) ? [3.6, 1] : [2.8, 0.85];
+
+const CODE_GESTURES = { ...GESTURES }; // como están escritos acá, sin los .vrma
+
+// modelId: versión de avatar-models.json. Devuelve gesture(nombre) para animarla y stop() para sacarla cuando entra otra
+export async function start(container, url, face, getState, modelId) {
+  const look = FACES[modelId] || FACES.clasica;
+  // Centro de cada iris en el marco del hueso crudo de la cabeza (J_Bip_C_Head), medido con un raycast a la malla
+  // EyeIris. No sirven los huesos de los ojos: quedan 2,5 cm hacia adentro y 6 cm atrás, y el rayo salía de entre los ojos
+  const irisLocal = [1, -1].map(side => new THREE.Vector3(side * look.iris[0], look.iris[1], look.iris[2]));
+  // Los .vrma quedan atados a los huesos del modelo que los cargó: al entrar otro, sus gestos arrancan de nuevo en código
+  for (const name in CLIPS) if (CODE_GESTURES[name]) GESTURES[name] = CODE_GESTURES[name]; else delete GESTURES[name];
+  const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, stencil: true });
   renderer.setPixelRatio(window.devicePixelRatio);
   container.appendChild(renderer.domElement);
 
@@ -766,6 +861,8 @@ export async function start(container, url, face, getState) {
   VRMUtils.combineSkeletons(gltf.scene);
   VRMUtils.rotateVRM0(vrm); // VRM 0.x mira para el otro lado; en 1.0 no hace nada
   vrm.scene.traverse(o => { o.frustumCulled = false; });
+  // Los trazos dibujados en las texturas se ven de costado casi siempre: sin anisotropía quedaban borrosos
+  vrm.scene.traverse(o => { for (const m of [].concat(o.material || [])) for (const k of ['map', 'shadeMultiplyTexture']) if (m[k]) m[k].anisotropy = 8; });
   scene.add(vrm.scene);
 
   // Separar ojos/cejas de la boca en cada emoción (al hablar solo los visemas mueven los labios; en silencio queda el gesto completo)
@@ -787,9 +884,10 @@ export async function start(container, url, face, getState) {
     return true;
   };
   const splitReady = new Set();
-  for (const [emo, { eyes, mouth }] of Object.entries(SPLIT_EXPR)) {
-    if (registerSplitExpr(`${emo}Eyes`, eyes)) {
+  for (const [emo, { eyes, brows, mouth }] of Object.entries(look.expr)) {
+    if (registerSplitExpr(`${emo}Brows`, brows)) {
       splitReady.add(emo);
+      registerSplitExpr(`${emo}Eyes`, eyes);
       registerSplitExpr(`${emo}Mouth`, mouth);
     }
   }
@@ -814,6 +912,7 @@ export async function start(container, url, face, getState) {
       } };
     }).catch(err => console.warn(`No cargó ${file}, sigue el gesto en código:`, err));
   }
+  const inkOverHair = look.inkOverHair && createInkOverHair(vrm);
   const baseTurn = vrm.scene.rotation.y;
   const hipsHome = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
 
@@ -854,7 +953,7 @@ export async function start(container, url, face, getState) {
   vrm.update(0);
   const head = new THREE.Vector3();
   bone('head').getWorldPosition(head);
-  const aim = new THREE.Vector3(0, head.y - 0.18, 0);
+  const aim = new THREE.Vector3(0, head.y - look.aim, 0);
   camera.position.set(0, aim.y + 0.03, 2.4);
   camera.lookAt(aim);
   // Plano de cámara de algunos gestos (proyectarse): se aleja y gira hasta quedar de perfil, y vuelve al encuadre de busto
@@ -900,13 +999,18 @@ export async function start(container, url, face, getState) {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
   };
-  new ResizeObserver(resize).observe(container);
+  const sizing = new ResizeObserver(resize);
+  sizing.observe(container);
   resize();
 
   const weights = Object.fromEntries(SHAPES.map(s => [s, 0]));
   let nextBlink = 2, blinkUntil = 0, nextGlance = 3, voice = 0;
   const wob = (t, a, b) => Math.sin(t * a) * 0.6 + Math.sin(t * b + 1.3) * 0.4; // ruido suave: dos senos que no se repiten igual
   let current = null; // { g, t0 }
+  const follow = Object.fromEntries([...Object.keys(REST), 'hips', 'spine', 'chest', 'upperChest', 'neck', 'head'].map(n => [n, createFollow(...FOLLOW(n))]));
+  const hipsCut = new THREE.Vector3();
+  let sinceCut = CUT, beat = 0, voiceFast = 0, nextAccent = 0, talked = false;
+  const accent = [0, 0, 0]; // pose de la cabeza al hablar: cambia cada frase corta, no oscila pareja
   const clock = new THREE.Clock();
 
   renderer.setAnimationLoop(() => {
@@ -931,17 +1035,18 @@ export async function start(container, url, face, getState) {
     if (v) target[v[0]] = v[1];
     if (emo) {
       if (splitReady.has(emo)) {
-        target[`${emo}Eyes`] = emoWeight;
+        target[`${emo}Eyes`] = target[`${emo}Brows`] = emoWeight;
         if (!talking && !v) target[`${emo}Mouth`] = emoWeight; // boca emocional solo en reposo; al hablar mandan los visemas
       } else if (BASE_EMOS.includes(emo)) {
         target[emo] = emoWeight;
       }
     }
     if (t > nextBlink) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; }
-    // la cara feliz completa (fallback sin happyEyes), el guiño, el smirk/verdict asimétrico, el suspiro, mirar de reojo y mirar seria controlan ojos: no parpadear encima
-    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.smirkEyes < 0.1 && target.verdictEyes < 0.1 && target.sighEyes < 0.1 && target.sideeyeEyes < 0.1 && target.blastEyes < 0.1 && target.seriousEyes < 0.1 ? 1 : 0;
+    // el guiño y el suspiro ya cierran los ojos (y la cara feliz completa, si el modelo no trae las formas sueltas)
+    target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.sighEyes < 0.1 ? 1 : 0;
     for (const s of SHAPES) {
-      const speed = s === 'blink' ? 40 : (s.length === 2 || s.endsWith('Mouth') || s === 'winkEyes') ? 25 : 8; // boca y guiño rápidos; emociones suaves
+      const speed = s === 'blink' ? (target.blink ? 42 : 17) // cierra de golpe y abre más lento
+        : (s.length === 2 || s === 'winkEyes') ? 25 : s.endsWith('Mouth') ? 14 : s.endsWith('Brows') ? 11 : 8; // boca y guiño rápidos; las cejas se adelantan a los ojos
       weights[s] += (target[s] - weights[s]) * Math.min(1, dt * speed);
     }
     // Tope de apertura total: evitar que dos visemas en transición o una emoción residual sumen más de 1.0 y rompan la boca
@@ -954,25 +1059,50 @@ export async function start(container, url, face, getState) {
     const mouthBudget = Math.max(0, 1 - visemeSum);
     for (const s of EMO_MOUTHS) weights[s] = Math.min(weights[s], mouthBudget);
     for (const s of BASE_EMOS) weights[s] = splitReady.has(s) ? 0 : Math.min(weights[s], mouthBudget);
-    for (const s of SHAPES) vrm.expressionManager.setValue(s, weights[s]);
+    for (const s of SHAPES) vrm.expressionManager.setValue(s, s.endsWith('Eyes') ? weights[s] * (1 - weights.blink) : weights[s]);
 
     // Cuerpo vivo sin animaciones: respira, se reparte el peso, la cabeza deriva y sigue la voz, la mirada se escapa
     const k = still ? 0 : 1;
     const talk = state.includes('speaking'), think = state.includes('thinking');
     voice += ((talk ? visemeSum : 0) - voice) * Math.min(1, dt * 6); // apertura de boca suavizada = energía de la voz
-    const spineRest = [k * Math.sin(t * 1.6) * 0.015, 0, 0];
-    const uchestRest = [k * Math.sin(t * 1.6 - 0.4) * 0.012, 0, 0];
-    const chestRest = [0, 0, k * Math.sin(t * 0.7) * 0.012];
-    const neckRest = [k * voice * 0.07, 0, 0];
-    bone('hips').rotation.z = k * wob(t, 0.23, 0.37) * 0.018; // cambia el peso de pierna, lento
+    // golpe de voz: cuánto sube de repente la apertura de la boca; marca el acento con la cabeza y los hombros
+    voiceFast += ((talk ? visemeSum : 0) - voiceFast) * Math.min(1, dt * 16);
+    beat += (Math.max(0, voiceFast - voice) - beat) * Math.min(1, dt * 10);
+    if (t > nextAccent || talk !== talked) {
+      talked = talk;
+      accent[0] = talk ? (Math.random() - 0.35) * 0.07 : 0; accent[1] = talk ? (Math.random() - 0.5) * 0.17 : 0; accent[2] = talk ? (Math.random() - 0.5) * 0.12 : 0;
+      nextAccent = t + 0.7 + Math.random() * 1.5;
+    }
+    // respiración: entra más rápido de lo que sale y sube del pecho a los hombros
+    const br = (t * 0.26) % 1, air = c => { const q = (c + 1) % 1; return q < 0.4 ? smooth(q / 0.4) : 1 - smooth((q - 0.4) / 0.6); };
+    const breath = k * air(br), breathLate = k * air(br - 0.07), say = k * voice, hit = k * beat;
+    // peso de una pierna a la otra: el torso compensa y los brazos llegan un poco después
+    const sway = k * wob(t, 0.31, 0.47), swayLate = k * wob(t - 0.45, 0.31, 0.47), drift = k * wob(t, 0.19, 0.29);
+    const spineRest = [-0.010 * breath + 0.02 * say, drift * 0.022, -sway * 0.020];
+    const chestRest = [-0.016 * breath + 0.03 * hit, drift * 0.012, -sway * 0.012];
+    const uchestRest = [-0.016 * breathLate, 0, -swayLate * 0.008];
+    const neckRest = [0.05 * say + 0.012 * breathLate, 0, 0];
+    const hipZ = sway * 0.020, hipX = sway * 0.014; // las piernas giran al revés para no patinar
+    bone('hips').rotation.set(0, 0, hipZ);
     bone('hips').position.copy(hipsHome); // un gesto que la bajó (arrodillarse) no la deja abajo si se corta
+    bone('hips').position.x += hipX;
+    const legRest = [0, 0, -hipZ - hipX / 0.86];
+    const shrug = 0.040 * breathLate + 0.05 * hit;
+    const alive = { // brazos colgando que respiran y se balancean, nunca clavados
+      leftShoulder: [0, 0, shrug], rightShoulder: [0, 0, -shrug],
+      leftUpperArm: [REST.leftUpperArm[0] + drift * 0.03, 0, REST.leftUpperArm[2] + swayLate * 0.028 + 0.012 * breath],
+      rightUpperArm: [REST.rightUpperArm[0] - drift * 0.03, 0, REST.rightUpperArm[2] + swayLate * 0.028 - 0.012 * breath],
+      leftLowerArm: [0, -0.05 - 0.03 * swayLate - 0.05 * say, REST.leftLowerArm[2]], rightLowerArm: [0, 0.05 - 0.03 * swayLate + 0.05 * say, REST.rightLowerArm[2]],
+      leftHand: [0, 0, k * wob(t - 0.6, 0.37, 0.53) * 0.05], rightHand: [0, 0, k * wob(t - 0.8, 0.41, 0.59) * 0.05],
+      leftUpperLeg: legRest, rightUpperLeg: legRest,
+    };
     const headRest = bone('head').userData.rest ??= [0, 0, 0];
     const headTo = [
-      k * (wob(t, 0.41, 0.67) * 0.025 + (think ? -0.06 : 0)),
-      k * wob(t, 0.29, 0.53) * (talk ? 0.09 : 0.05), // al hablar gira más
-      think ? 0.14 : k * Math.sin(t * 0.5) * 0.03,
+      k * (wob(t, 0.41, 0.67) * 0.030 + (think ? -0.06 : 0) + accent[0] + beat * 0.16),
+      k * (wob(t, 0.29, 0.53) * 0.065 + accent[1]),
+      think ? 0.14 : k * (Math.sin(t * 0.5) * 0.030 + sway * 0.018 + accent[2]),
     ];
-    for (let i = 0; i < 3; i++) headRest[i] += (headTo[i] - headRest[i]) * Math.min(1, dt * 4);
+    for (let i = 0; i < 3; i++) headRest[i] += (headTo[i] - headRest[i]) * Math.min(1, dt * 7);
     // Mirada: casi siempre a cámara, con escapes cortos; pensando mira arriba a un costado; un gesto puede fijarla
     if (t > nextGlance) {
       const away = think || Math.random() < 0.3;
@@ -990,13 +1120,15 @@ export async function start(container, url, face, getState) {
     }
 
     // Gesto encima del reposo
-    const base = { ...REST, spine: spineRest, chest: chestRest, upperChest: uchestRest, neck: neckRest, head: headRest };
+    const base = { ...REST, ...alive, spine: spineRest, chest: chestRest, upperChest: uchestRest, neck: neckRest, head: headRest };
     const pose = g && !g.clip ? { ...g.pose(fxP, name => base[name]), ...(g.walk ? walkPose(p) : {}) } : {};
     for (const [name, rest] of Object.entries(base)) {
       const to = pose[name] || rest;
       bone(name)?.rotation.set(...rest.map((r, i) => r + (to[i] - r) * env));
     }
-    if (g?.clip) g.clip(p, Math.min(1, p / 0.2, (g.dur - p) / 0.2)); // entra y sale suave sobre la pose en código
+    if (g?.clip) g.clip(p, smooth(Math.min(p / 0.35, (g.dur - p) / 0.35))); // entra y sale suave sobre la pose en código
+    for (const n in follow) { const b = bone(n); if (b) follow[n](b, dt); }
+    if (sinceCut < CUT) { sinceCut += dt; bone('hips').position.lerpVectors(hipsCut, bone('hips').position, smooth(sinceCut / CUT)); }
     cup.visible = !!g?.cup && (g.cupAt ? g.cupAt(fxP) : env > 0.5);
     const walk = g?.walk ? walkOff(p) : { turn: 0, x: 0 };
     vrm.scene.rotation.y = baseTurn + walk.turn;
@@ -1043,17 +1175,36 @@ export async function start(container, url, face, getState) {
     padoruFx.update(!!g?.padoru, p, vrm.scene, padoruCenter);
     if (g?.beam && rawHead) {
       rawHead.updateWorldMatrix(true, false);
-      IRIS_LOCAL.forEach((v, i) => eyePos[i].copy(v).applyMatrix4(rawHead.matrixWorld));
+      irisLocal.forEach((v, i) => eyePos[i].copy(v).applyMatrix4(rawHead.matrixWorld));
     }
     beamFx.update(!!g?.beam && !!rawHead, p, bone('head'), eyePos);
-    const cs = g?.camShot ? g.camShot(p) : 0;
-    if (g?.camShot || camShotPrev) camShot(cs);
-    camShotPrev = g?.camShot ? 1 : 0;
+    const cs = g?.camShot ? g.camShot(p) : Math.max(0, camShotPrev - dt / CUT); // si lo cortan, la cámara vuelve andando
+    if (cs || camShotPrev) camShot(cs);
+    camShotPrev = cs;
+    if (inkOverHair) inkOverHair(camera);
     renderer.render(scene, camera);
   });
 
   return {
     gestures: Object.keys(GESTURES),
-    gesture(name) { if (GESTURES[name]) current = { g: GESTURES[name], t0: clock.elapsedTime }; },
+    gesture(name) {
+      if (!GESTURES[name]) return;
+      if (current) { // venía haciendo otro: sigue desde esa pose
+        for (const n in follow) follow[n].cut();
+        hipsCut.copy(bone('hips').position);
+        sinceCut = 0;
+      }
+      current = { g: GESTURES[name], t0: clock.elapsedTime };
+    },
+    stop() {
+      renderer.setAnimationLoop(null);
+      sizing.disconnect();
+      padoruFx.update(false, 0, vrm.scene, padoruCenter); // si estaba en medio de un meme, que no siga la canción
+      beamFx.update(false, 0, bone('head'), eyePos);
+      VRMUtils.deepDispose(vrm.scene);
+      renderer.dispose();
+      renderer.forceContextLoss(); // libera la memoria de video ya, sin esperar al recolector
+      renderer.domElement.remove();
+    },
   };
 }

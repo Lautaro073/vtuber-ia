@@ -37,6 +37,7 @@ import { diceNote, rouletteNote, TRIVIA_RE, TRIVIA, isTriviaAnswer, nextTriviaLe
 import { Versus } from "./lib/versus.js";
 import { Arena, creatureFor, fuzzyMatch, POSES as ARENA_POSES, validateSprite } from "./lib/arena.js";
 import { runRoyale } from "./public/arena-sim.js"; // la misma simulación que dibuja el overlay
+import { findAvatarModel } from "./lib/avatar-models.js";
 // Si le preguntan por los bichitos / la arena, NYRA sabe qué son (antes respondía "parecen bichitos del fondo")
 const ARENA_ASK_RE = /bichit|criatur|arena|royale|pvp|pele[ae]|duelo|mascot|pok[eé]m|monstru|animalit|personajit|mi bicho|tu bicho/i;
 function arenaNote(username) {
@@ -1025,6 +1026,7 @@ class LiveEvents {
     this.background = "none"; // fondo del avatar en el OBS
     this.float = true;        // animación de flotar/balancearse del avatar
     this.avatar3d = false;    // OBS muestra el modelo VRoid en vez del 2D
+    this.avatarModel = null;  // { model, outfit } de avatar-models.json; null = el primero
     this.title = "";          // tema del directo (lo pone el streamer en el panel)
     if (existsSync(this.filePath)) {
       try { Object.assign(this, JSON.parse(readFileSync(this.filePath, "utf8"))); } catch { }
@@ -1037,10 +1039,17 @@ class LiveEvents {
     }, LIVE.moodDecayMs).unref();
   }
 
-  _save() { writeFileSync(this.filePath, JSON.stringify({ goals: this.goals, progress: this.progress, background: this.background, float: this.float, avatar3d: this.avatar3d, title: this.title }, null, 2)); }
+  _save() { writeFileSync(this.filePath, JSON.stringify({ goals: this.goals, progress: this.progress, background: this.background, float: this.float, avatar3d: this.avatar3d, avatarModel: this.avatarModel, title: this.title }, null, 2)); }
 
   setFloat(on) { this.float = !!on; this._save(); this.broadcast(); }
   setAvatar3d(on) { this.avatar3d = !!on; this._save(); this.broadcast(); }
+  setAvatarModel(pick) {
+    const found = findAvatarModel(JSON.parse(readFileSync(join(__dirname, "public/avatar3d/avatar-models.json"), "utf8")), pick);
+    if (!found) return false;
+    this.avatarModel = found;
+    this._save(); this.broadcast();
+    return true;
+  }
 
   setTitle(t) { this.title = cleanUntrusted(String(t || ""), 200); this._save(); this.broadcast(); }
 
@@ -1154,6 +1163,7 @@ class LiveEvents {
       background: this.background,
       float: this.float,
       avatar3d: this.avatar3d,
+      avatarModel: this.avatarModel,
       title: this.title,
       tribunal: t ? { topic: t.topic, a: t.a, b: t.b, ...this.score() } : null,
       // Comandos que el overlay muestra solo si están activos desde el panel
@@ -5186,6 +5196,12 @@ app.post("/api/live/avatar3d", (req, res) => {
   if (typeof req.body?.avatar3d !== "boolean") return res.status(400).json({ error: "avatar3d debe ser true o false" });
   live.setAvatar3d(req.body.avatar3d);
   res.json({ ok: true, avatar3d: live.avatar3d });
+});
+
+// Versión 3D y ropa (pestaña Modelos): OBS la cambia sin recargar la fuente
+app.post("/api/live/avatar-model", (req, res) => {
+  if (!live.setAvatarModel(req.body)) return res.status(400).json({ error: "Ese modelo o esa ropa no están en el catálogo" });
+  res.json({ ok: true, avatarModel: live.avatarModel });
 });
 
 app.post("/api/live/background", (req, res) => {
