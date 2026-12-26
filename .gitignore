@@ -77,6 +77,14 @@ nyra_orders.json
 # lo que NYRA aprendió de los pibes y la comunidad (datos de terceros)
 nyra_evolution.json
 
+# memoria, opiniones, conocimiento y filtros de NYRA: cambian solos en cada directo.
+# Versionados, un `git pull --autostash` se los llevó y no los devolvió (11/12/2026)
+/nyra_memory.json
+/nyra_personality.json
+/nyra_chat_learning.json
+/knowledge.json
+/filters.json
+
 # transcripciones de Discord para pulir Whisper y animaciones que le faltaron
 logs/
 nyra_wishes.json
