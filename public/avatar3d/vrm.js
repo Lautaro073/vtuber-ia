@@ -74,12 +74,33 @@ const FACES = {
     verdict: { eyes: [['Fcl_EYE_Angry', 0.44], ['Fcl_EYE_Close_L', 0.22]], brows: [['Fcl_BRW_Angry', 0.56]], mouth: [['Fcl_MTH_SkinFung_R', 0.75]] },
     serious: { eyes: [['Fcl_EYE_Sorrow', 0.28], ['Fcl_EYE_Close', 0.08]], brows: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.3]], mouth: [['Fcl_MTH_Down', 0.7], ['Fcl_MTH_Small', 0.28]] }, // seria y preocupada al frente (empática, sin enojo)
   } },
+  // modelada desde cero (scripts/blender/nyra_cero). air: el buzo es grueso y con la respiración de las otras casi no se notaba.
+  // eyeMax: tope en grados al mirar de reojo (adentro, afuera); con los 13 y 16 de las otras el iris se le iba del ojo.
+  // glance: con qué frecuencia se le escapa la mirada a un costado (0.3 las otras). lips: boca con inercia que abre según el
+  // volumen de la voz; talk: lo que queda de la emoción en las comisuras mientras habla
+  cero: { aim: 0.145, iris: [0.044, 0.064, 0.091], inkOverHair: true, air: 1.7, eyeMax: [8, 8], glance: 0.55, lips: true, expr: {
+    happy: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 0.9]], mouth: [['Fcl_MTH_Joy', 0.75]], talk: [['Fcl_MTH_Fun', 0.75]] },
+    sad: { eyes: [['Fcl_EYE_Sorrow', 1]], brows: [['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 1]], talk: [['Fcl_MTH_Sorrow', 0.7]] },
+    angry: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 1]], talk: [['Fcl_MTH_Angry', 0.6]] },
+    surprised: { eyes: [['Fcl_EYE_Surprised', 1]], brows: [['Fcl_BRW_Surprised', 1]], mouth: [['Fcl_MTH_Surprised', 1]] },
+    relaxed: { eyes: [['Fcl_EYE_Natural', 0.8]], brows: [['Fcl_BRW_Fun', 1]], mouth: [['Fcl_MTH_Fun', 0.45]] },
+    wink: { eyes: [['Fcl_EYE_Joy_R', 1]], brows: [['Fcl_BRW_Joy', 0.6]], mouth: [['Fcl_MTH_Joy', 0.8]] },
+    smirk: { eyes: [['Fcl_EYE_Natural', 0.7], ['Fcl_EYE_Fun', 0.3]], brows: [['Fcl_BRW_Joy', 0.5]], mouth: [['Fcl_MTH_SkinFung_R', 1]] },
+    sideeye: { eyes: [['Fcl_EYE_Angry', 0.5], ['Fcl_EYE_Natural', 0.6]], brows: [['Fcl_BRW_Angry', 0.7]], mouth: [['Fcl_MTH_Down', 0.9], ['Fcl_MTH_Small', 0.3]] },
+    sigh: { eyes: [['Fcl_EYE_Close', 1]], brows: [['Fcl_BRW_Sorrow', 0.5]], mouth: [['Fcl_MTH_U', 0.5]] },
+    shrug: { eyes: [['Fcl_EYE_Natural', 0.7]], brows: [['Fcl_BRW_Surprised', 0.6]], mouth: [['Fcl_MTH_Sorrow', 0.6]] },
+    blast: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 0.4], ['Fcl_MTH_A', 0.9]] }, // grito del rayo
+    shh: { eyes: [], brows: [['Fcl_BRW_Angry', 0.32]], mouth: [['Fcl_MTH_Small', 0.35]] },
+    verdict: { eyes: [['Fcl_EYE_Angry', 0.5], ['Fcl_EYE_Natural', 0.3]], brows: [['Fcl_BRW_Angry', 0.6]], mouth: [['Fcl_MTH_SkinFung_R', 0.8]] },
+    serious: { eyes: [['Fcl_EYE_Sorrow', 0.3], ['Fcl_EYE_Natural', 0.4]], brows: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.3]], mouth: [['Fcl_MTH_Down', 0.7], ['Fcl_MTH_Small', 0.28]] },
+  } },
 };
 const EMOS = Object.keys(FACES.clasica.expr);
 const EMO_EYES = EMOS.map(k => `${k}Eyes`);
 const EMO_BROWS = EMOS.map(k => `${k}Brows`);
 const EMO_MOUTHS = EMOS.map(k => `${k}Mouth`);
-const SHAPES = [...BASE_EMOS, ...EMO_EYES, ...EMO_BROWS, ...EMO_MOUTHS, ...VISEME_SHAPES, 'blink'];
+const EMO_TALK = EMOS.map(k => `${k}Talk`);
+const SHAPES = [...BASE_EMOS, ...EMO_EYES, ...EMO_BROWS, ...EMO_MOUTHS, ...EMO_TALK, ...VISEME_SHAPES, 'blink'];
 
 // Dedos: curl 0 = mano abierta, ~1.2 = puño. En pose T la palma mira abajo: se cierran girando en z
 function hand(side, curl, thumb = curl * 0.6, fingers = ['Index', 'Middle', 'Ring', 'Little']) {
@@ -884,11 +905,12 @@ export async function start(container, url, face, getState, modelId) {
     return true;
   };
   const splitReady = new Set();
-  for (const [emo, { eyes, brows, mouth }] of Object.entries(look.expr)) {
+  for (const [emo, { eyes, brows, mouth, talk = [] }] of Object.entries(look.expr)) {
     if (registerSplitExpr(`${emo}Brows`, brows)) {
       splitReady.add(emo);
       registerSplitExpr(`${emo}Eyes`, eyes);
       registerSplitExpr(`${emo}Mouth`, mouth);
+      registerSplitExpr(`${emo}Talk`, talk);
     }
   }
 
@@ -967,13 +989,14 @@ export async function start(container, url, face, getState, modelId) {
     camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.2 - drop, Math.cos(th) * r);
     camera.lookAt(camTarget.set(0, aim.y + c * 0.22 - drop, c * 0.35)); // corrido hacia donde va el rayo
   };
-  const gaze = new THREE.Object3D(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3();
+  const gaze = new THREE.Object3D(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3(), dart = new THREE.Vector3();
   gaze.position.copy(camera.position);
   scene.add(gaze);
   vrm.lookAt.target = gaze;
   const lookApplier = vrm.lookAt?.applier;
   const innerEyeScale = lookApplier?.rangeMapHorizontalInner?.outputScale ?? 8;
   const outerEyeScale = lookApplier?.rangeMapHorizontalOuter?.outputScale ?? 12;
+  const [innerEyeMax, outerEyeMax] = look.eyeMax ?? [13, 16];
 
   // Micro-brisa asíncrona por mechón sobre SpringBones de pelo (como en anime 2D / Live2D: nunca queda congelado en 0)
   const hairJoints = [];
@@ -1004,7 +1027,16 @@ export async function start(container, url, face, getState, modelId) {
   resize();
 
   const weights = Object.fromEntries(SHAPES.map(s => [s, 0]));
-  let nextBlink = 2, blinkUntil = 0, nextGlance = 3, voice = 0;
+  let nextBlink = 2, blinkUntil = 0, nextGlance = 3, nextDart = 0, voice = 0;
+  // Labios: cada sonido entra y sale con un resorte sin rebote (nunca salta de una forma a otra) y no se repite igual
+  face.lips = Boolean(look.lips); // obs.html prepara el volumen solo si este modelo lo usa
+  const lipVel = Object.fromEntries(VISEME_SHAPES.map(s => [s, 0]));
+  let lipWas = '', lipK = 1, loud = 0.9;
+  const lip = (s, to, dt) => {
+    const w = to > weights[s] ? 32 : 38, e = Math.exp(-w * dt), d = weights[s] - to, c = lipVel[s] + w * d;
+    weights[s] = to + (d + c * dt) * e;
+    lipVel[s] = (lipVel[s] - w * c * dt) * e;
+  };
   const wob = (t, a, b) => Math.sin(t * a) * 0.6 + Math.sin(t * b + 1.3) * 0.4; // ruido suave: dos senos que no se repiten igual
   let current = null; // { g, t0 }
   const follow = Object.fromEntries([...Object.keys(REST), 'hips', 'spine', 'chest', 'upperChest', 'neck', 'head'].map(n => [n, createFollow(...FOLLOW(n))]));
@@ -1031,12 +1063,19 @@ export async function start(container, url, face, getState, modelId) {
     const emo = g?.expr || EMOTION[face.emo];
     const emoWeight = g?.expr ? (g.exprAt ? g.exprAt(fxP) : 1) : (face.emo === 'thinking' ? 0.4 : 1);
     const talking = state.includes('speaking');
-    const v = VISEME[face.mouth];
+    const heard = look.lips ? face.voice?.() : null; // obs.html: qué forma y con cuánto volumen (1 = fuerte) está sonando
+    const mouth = heard ? heard.mouth : face.mouth, v = VISEME[mouth];
     if (v) target[v[0]] = v[1];
+    if (look.lips) {
+      if (mouth !== lipWas) { lipWas = mouth; lipK = 0.85 + Math.random() * 0.25; }
+      loud += ((heard ? Math.min(1.2, 0.4 + heard.level * 0.8) : 0.9) - loud) * Math.min(1, dt * 24);
+      if (v) target[v[0]] *= loud * lipK;
+    }
     if (emo) {
       if (splitReady.has(emo)) {
         target[`${emo}Eyes`] = target[`${emo}Brows`] = emoWeight;
         if (!talking && !v) target[`${emo}Mouth`] = emoWeight; // boca emocional solo en reposo; al hablar mandan los visemas
+        else target[`${emo}Talk`] = emoWeight;
       } else if (BASE_EMOS.includes(emo)) {
         target[emo] = emoWeight;
       }
@@ -1045,6 +1084,7 @@ export async function start(container, url, face, getState, modelId) {
     // el guiño y el suspiro ya cierran los ojos (y la cara feliz completa, si el modelo no trae las formas sueltas)
     target.blink = t < blinkUntil && weights.happy < 0.3 && target.winkEyes < 0.1 && target.sighEyes < 0.1 ? 1 : 0;
     for (const s of SHAPES) {
+      if (look.lips && s in lipVel) { lip(s, target[s], dt); continue; }
       const speed = s === 'blink' ? (target.blink ? 42 : 17) // cierra de golpe y abre más lento
         : (s.length === 2 || s === 'winkEyes') ? 25 : s.endsWith('Mouth') ? 14 : s.endsWith('Brows') ? 11 : 8; // boca y guiño rápidos; las cejas se adelantan a los ojos
       weights[s] += (target[s] - weights[s]) * Math.min(1, dt * speed);
@@ -1075,7 +1115,7 @@ export async function start(container, url, face, getState, modelId) {
     }
     // respiración: entra más rápido de lo que sale y sube del pecho a los hombros
     const br = (t * 0.26) % 1, air = c => { const q = (c + 1) % 1; return q < 0.4 ? smooth(q / 0.4) : 1 - smooth((q - 0.4) / 0.6); };
-    const breath = k * air(br), breathLate = k * air(br - 0.07), say = k * voice, hit = k * beat;
+    const kAir = k * (look.air ?? 1), breath = kAir * air(br), breathLate = kAir * air(br - 0.07), say = k * voice, hit = k * beat;
     // peso de una pierna a la otra: el torso compensa y los brazos llegan un poco después
     const sway = k * wob(t, 0.31, 0.47), swayLate = k * wob(t - 0.45, 0.31, 0.47), drift = k * wob(t, 0.19, 0.29);
     const spineRest = [-0.010 * breath + 0.02 * say, drift * 0.022, -sway * 0.020];
@@ -1105,18 +1145,20 @@ export async function start(container, url, face, getState, modelId) {
     for (let i = 0; i < 3; i++) headRest[i] += (headTo[i] - headRest[i]) * Math.min(1, dt * 7);
     // Mirada: casi siempre a cámara, con escapes cortos; pensando mira arriba a un costado; un gesto puede fijarla
     if (t > nextGlance) {
-      const away = think || Math.random() < 0.3;
+      const away = think || Math.random() < (look.glance ?? 0.3);
       glance.set(away ? (Math.random() - 0.5) * (think ? 1.2 : 0.5) : 0, away ? (think ? 0.45 : (Math.random() - 0.5) * 0.25) : 0, 0);
       nextGlance = t + (away ? 0.6 + Math.random() * 0.9 : 1.5 + Math.random() * 3);
       if (away && Math.random() < 0.4 && t > blinkUntil + 0.5) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; } // se parpadea al mover los ojos
     }
+    // los ojos nunca quedan clavados: saltitos de un par de grados alrededor de lo que miran
+    if (t > nextDart) { dart.set((Math.random() - 0.5) * 0.18, (Math.random() - 0.5) * 0.10, 0); nextDart = t + 0.35 + Math.random() * 1.1; }
     const gOff = g?.gazeAt?.(fxP);
-    gazeTo.copy(camHome).add(gOff ? new THREE.Vector3(...gOff) : glance);
+    gazeTo.copy(camHome).add(gOff ? new THREE.Vector3(...gOff) : glance).addScaledVector(dart, gOff || still ? 0 : 1);
     gaze.position.lerp(gazeTo, Math.min(1, dt * 18)); // los ojos saltan rápido
     const eyeBoost = g?.eyeBoost ? g.eyeBoost(fxP) : 0;
     if (lookApplier?.rangeMapHorizontalInner && lookApplier?.rangeMapHorizontalOuter) {
-      lookApplier.rangeMapHorizontalInner.outputScale = innerEyeScale + (13 - innerEyeScale) * eyeBoost;
-      lookApplier.rangeMapHorizontalOuter.outputScale = outerEyeScale + (16 - outerEyeScale) * eyeBoost;
+      lookApplier.rangeMapHorizontalInner.outputScale = innerEyeScale + (innerEyeMax - innerEyeScale) * eyeBoost;
+      lookApplier.rangeMapHorizontalOuter.outputScale = outerEyeScale + (outerEyeMax - outerEyeScale) * eyeBoost;
     }
 
     // Gesto encima del reposo

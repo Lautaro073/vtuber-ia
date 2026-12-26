@@ -1,0 +1,51 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0}#e{width:720px;height:900px}</style><body class="mode3d"><div id=e></div><img src="/espera" width=1 height=1>
+<script>
+// Reloj a mano: cada cuadro avanza lo mismo aunque la máquina vaya lenta, así el movimiento es siempre igual
+let semilla = 7; Math.random = () => (semilla = semilla * 16807 % 2147483647) / 2147483647; // que cada video salga igual
+let T = 0; const cola = []; performance.now = () => T; Date.now = () => T;
+window.requestAnimationFrame = f => cola.push(f);
+const paso = ms => { T += ms; cola.splice(0).forEach(f => f(T)); };
+const manda = (ruta, body) => fetch(ruta, { method: 'POST', body }), falla = m => manda('/listo', 'ERROR ' + m);
+addEventListener('error', e => falla(e.message)); addEventListener('unhandledrejection', e => falla(e.reason?.stack || e.reason));
+</script>
+<script type="importmap">{"imports":{"three":"/nm/three/build/three.module.js","three/addons/":"/nm/three/examples/jsm/","@pixiv/three-vrm":"/nm/@pixiv/three-vrm/lib/three-vrm.module.min.js","@pixiv/three-vrm-animation":"/nm/@pixiv/three-vrm-animation/lib/three-vrm-animation.module.min.js"}}</script>
+<script type="module">
+// El visor real (public/avatar3d/vrm.js) con el modelo nuevo. lamina.py le agrega solo los accesos __cam, __vrm y __scene
+const plan = await (await fetch('/vistas')).json();
+const { start } = await import('/avatar3d/vrm.js');
+const face = { emo: 'neutral', mouth: 'closed' }, FRASE = ['a', 'l', 'ei', 'o', 'mbp', 'a', 'u', 'ei', 'fv', 'o', 'a', 'closed'];
+let estado = 'avatar idle';
+// voz: { texto, muestras (int16), hz }. La boca sale de la misma cuenta que usa obs.html con el audio de verdad
+const obs = await (await fetch('/obs.html')).text(), saca = n => obs.match(new RegExp(`function ${n}[\\s\\S]*?\\n  }`))[0];
+const voiceTrack = new Function(`${saca('charToViseme')}\n${saca('voiceTrack')}\nreturn voiceTrack`)();
+const ctl = await start(document.getElementById('e'), '/modelo.vrm', face, () => estado, plan[0]?.modelo || 'cero');
+await new Promise(r => setTimeout(r, 1500)); // que carguen los .vrma
+__scene.background = new __THREE.Color('#b2abb7');
+const lienzo = document.querySelector('canvas'), copia = Object.assign(document.createElement('canvas'), { width: lienzo.width, height: lienzo.height }), c2 = copia.getContext('2d');
+for (let i = 0; i < 45; i++) paso(33.3); // se asienta
+const cab = __vrm.humanoid.getNormalizedBoneNode('head'), punto = new __THREE.Vector3(), q = new __THREE.Vector3(), centro = new __THREE.Vector3();
+const colisiones = __vrm.springBoneManager ? [...__vrm.springBoneManager.colliderGroups][0]?.colliders || [] : [], juntas = [...(__vrm.springBoneManager?.joints || [])];
+let peor = 1, quien = '', k = 0, mov = 0;
+const reposo = new Map();
+for (const e of plan) {
+  if (e.gesto) ctl.gesture(e.gesto);
+  face.emo = e.emo || 'neutral'; estado = e.habla || e.voz ? 'avatar speaking' : e.piensa ? 'avatar thinking' : 'avatar idle';
+  const t0 = T, pista = e.voz && voiceTrack(Float32Array.from(e.voz.muestras, x => x / 32768), e.voz.hz, e.voz.texto);
+  face.voice = pista ? () => pista((T - t0) / 1000) : null;
+  for (let i = 0; i < e.cuadros; i++) {
+    const a = ((e.yaw || 0) + (e.gira || 0) * i / e.cuadros) * Math.PI / 180, d = e.dist || 1.75, y = e.alto || 1.46;
+    const h = (e.pitch || 0) * Math.PI / 180, c = e.hueso ? __vrm.humanoid.getRawBoneNode(e.hueso).getWorldPosition(new __THREE.Vector3()) : new __THREE.Vector3(0, y, -.03); // hueso: primer plano de una mano, un codo…
+    __cam.position.set(c.x - Math.sin(a) * Math.cos(h) * d, c.y + Math.sin(h) * d + (e.sube || 0), c.z + Math.cos(a) * Math.cos(h) * d); __cam.lookAt(c);
+    face.mouth = e.boca || (e.habla ? FRASE[(i / 3.4 | 0) % FRASE.length] : 'closed');
+    if (e.sacude) __vrm.scene.rotation.y = 0;
+    window.__cabeza = e.sacude ? [0, Math.sin(i / 30 * Math.PI * 2 * e.sacude) * .55, 0] : null;
+    paso(33.3);
+    c2.drawImage(lienzo, 0, 0);
+    // cuánto se acerca cada junta del pelo a la cabeza (negativo = se mete)
+    for (const j of juntas) if (j.child) { j.child.getWorldPosition(punto); for (const c of colisiones) { const r = c.shape.radius; q.copy(c.shape.offset); c.localToWorld(q); const l = punto.distanceTo(q) - r; if (l < peor) { peor = l; quien = j.bone.name; } } }
+    if (e.graba !== false) await manda('/imagen?n=' + String(k++).padStart(4, '0'), await new Promise(r => copia.toBlob(r, 'image/jpeg', .93)));
+  }
+}
+await manda('/nota', `juntas ${juntas.length}; lo más cerca de la piel ${(peor * 1000).toFixed(1)} mm (${quien})`);
+await manda('/listo', 'ok');
+</script>

@@ -268,7 +268,40 @@
     return 'closed';                                               // espacios y puntuación
   }
   let lipTimer = null;
-  function startLipsync(text, durationMs) {
+  // Boca 3D con volumen (face.lips): el sonido dice cuánto abre y cuándo calla; el texto se reparte solo en lo que tiene voz,
+  // así las pausas no gastan letras. Se adelanta 80 ms porque los labios se arman antes del sonido.
+  function voiceTrack(samples, rate, text) {
+    const n = Math.round(rate * 0.02), raw = [], voiced = [0];
+    for (let i = 0; i < samples.length; i += n) {
+      const end = Math.min(i + n, samples.length);
+      let sum = 0;
+      for (let j = i; j < end; j++) sum += samples[j] * samples[j];
+      raw.push(Math.sqrt(sum / (end - i)));
+    }
+    const level = raw.map((v, i) => ((raw[i - 1] ?? 0) + v + (raw[i + 1] ?? 0)) / 3);
+    const loud = [...level].sort((a, b) => a - b)[Math.floor(level.length * 0.9)] || 1, on = level.map(v => v > loud * 0.12);
+    for (const v of on) voiced.push(voiced[voiced.length - 1] + (v ? 1 : 0));
+    let prev = 'ei', from = 0;
+    const shapes = [], cuts = []; // forma de cada letra y en qué letra termina cada frase; los números se leen
+    for (const part of text.replace(/\d/g, d => 'cero uno dos tres cuatro cinco seis siete ocho nueve'.split(' ')[d]).split(/[.,;:!?¡¿…\n]+/)) {
+      for (const c of part.match(/\p{L}/gu) ?? []) { prev = charToViseme(c, prev); shapes.push(prev === 'closed' ? prev = 'ei' : prev); }
+      if (shapes.length > (cuts[cuts.length - 1] ?? 0)) cuts.push(shapes.length);
+    }
+    // cada signo de puntuación va con uno de los silencios más largos; si no hay para todos, se reparte todo junto
+    const gaps = [];
+    on.forEach((v, i) => { if (v) { if (i - from > 5 && voiced[i]) gaps.push([i - from, voiced[i]]); from = i + 1; } });
+    const total = voiced[voiced.length - 1];
+    let marks = [...gaps.sort((a, b) => b[0] - a[0]).slice(0, cuts.length - 1).map(g => g[1]).sort((a, b) => a - b), total];
+    const fits = marks.length === cuts.length && marks.every((m, k) => { const r = (m - (marks[k - 1] ?? 0)) / total / ((cuts[k] - (cuts[k - 1] ?? 0)) / shapes.length); return r > 0.45 && r < 2.2; });
+    if (!fits) { marks = [total]; cuts.splice(0, cuts.length, shapes.length); }
+    return sec => {
+      const i = Math.floor((sec + 0.08) / 0.02);
+      if (!shapes.length || !on[i]) return { mouth: 'closed', level: 0 };
+      const k = marks.findIndex(m => voiced[i] < m), m0 = marks[k - 1] ?? 0, c0 = cuts[k - 1] ?? 0;
+      return { mouth: shapes[c0 + Math.floor((voiced[i] - m0) / (marks[k] - m0) * (cuts[k] - c0))], level: level[i] / loud };
+    };
+  }
+  function startLipsync(text, durationMs, url) {
     stopLipsync();
     const chars = [...text];
     if (!chars.length) return;
@@ -281,8 +314,15 @@
       prev = charToViseme(chars[idx], prev);
       setFace({ mouth: prev });
     }, 60);
+    if (!face.lips || !url) return;
+    const mine = lipTimer;
+    fetch(url).then(r => r.arrayBuffer()).then(b => _getCtx().decodeAudioData(b)).then(a => {
+      if (lipTimer !== mine) return; // ya terminó de hablar
+      const track = voiceTrack(a.getChannelData(0), a.sampleRate, text);
+      face.voice = () => track((performance.now() - t0) / 1000);
+    }).catch(e => console.warn('Sin volumen para la boca, sigue solo el texto:', e));
   }
-  function stopLipsync() { clearInterval(lipTimer); lipTimer = null; setFace({ mouth: 'closed' }); }
+  function stopLipsync() { clearInterval(lipTimer); lipTimer = null; setFace({ mouth: 'closed', voice: null }); }
   // Streaming PCM: la boca sigue al audio que REALMENTE suena (nivel del worklet); el texto solo elige la forma.
   // En un corte el nivel es 0 → boca cerrada. La duración total recién se conoce al final: hasta ahí, estimada.
   function startLipsyncStream(text, sess) {
@@ -290,6 +330,7 @@
     const chars = [...text];
     if (!chars.length) return;
     let prev = 'closed';
+    face.voice = () => ({ mouth: face.mouth, level: sess.level / 0.15 }); // 0,15: RMS de su voz cuando habla fuerte
     lipTimer = setInterval(() => {
       if (sess.closed) return stopLipsync();
       if (sess.level < 0.015) { prev = 'closed'; return setFace({ mouth: 'closed' }); }
@@ -412,7 +453,7 @@
   function onAudioStart(durationSec) {
     clearTimeout(idleTimer);
     setState('speaking');
-    startLipsync(lastText, durationSec * 1000);
+    startLipsync(lastText, durationSec * 1000, _currentUrl);
     if (pendingGesture && document.body.classList.contains('mode3d')) nyra3d?.gesture(pendingGesture);
     pendingGesture = null;
   }

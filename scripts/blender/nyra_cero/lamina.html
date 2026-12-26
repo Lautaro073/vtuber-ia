@@ -1,0 +1,39 @@
+<!doctype html><meta charset=utf-8><body><img src="/espera" width=1 height=1>
+<script type="importmap">{"imports":{"three":"/nm/three/build/three.module.js","three/addons/":"/nm/three/examples/jsm/","@pixiv/three-vrm":"/nm/@pixiv/three-vrm/lib/three-vrm.module.min.js"}}</script>
+<script type="module">
+// Dibuja el .vrm con las mismas librerías y la misma luz que public/avatar3d/vrm.js y manda cada vista a lamina.py
+const manda = (ruta, body) => fetch(ruta, { method: 'POST', body });
+const falla = m => manda('/listo', 'ERROR ' + m);
+addEventListener('error', e => falla(e.message)); addEventListener('unhandledrejection', e => falla(e.reason?.stack || e.reason));
+const THREE = await import('three'), { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'), { VRMLoaderPlugin } = await import('@pixiv/three-vrm');
+const vistas = await (await fetch('/vistas')).json();
+const R = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+const scene = new THREE.Scene(); scene.background = new THREE.Color('#b2abb7');
+const luz = new THREE.DirectionalLight(0xffffff, Math.PI); luz.position.set(1, 1, 1); scene.add(luz);
+const loader = new GLTFLoader(); loader.register(p => new VRMLoaderPlugin(p));
+const { vrm } = (await loader.loadAsync('/modelo.vrm')).userData; scene.add(vrm.scene);
+const pintado = new Map(), relleno = new THREE.HemisphereLight(0xffffff, 0x554466, 1.2);
+vrm.scene.traverse(o => { o.frustumCulled = false; if (o.isMesh) pintado.set(o, o.material); });
+const yeso = new THREE.MeshLambertMaterial({ color: 0xc4b6c2, side: THREE.DoubleSide });
+// La pose de reposo de vrm.js: brazos abajo y manos relajadas
+const giro = { leftUpperArm: [0, 0, -1.25], rightUpperArm: [0, 0, 1.25], leftLowerArm: [0, 0, -.15], rightLowerArm: [0, 0, .15] };
+for (const [l, q] of [['left', -1], ['right', 1]]) for (const d of ['Index', 'Middle', 'Ring', 'Little']) for (const p of ['Proximal', 'Intermediate', 'Distal']) giro[l + d + p] = [0, 0, .25 * q];
+const mirada = new THREE.Object3D(); scene.add(mirada);
+const posar = g => { for (const [h, e] of Object.entries(g)) vrm.humanoid.getNormalizedBoneNode(h)?.rotation.set(...e); };
+for (const v of vistas) {
+  posar(giro); posar(v.pose || {});
+  R.setSize(v.w, v.h, false);
+  const [x, y, z] = v.centro, yaw = v.yaw * Math.PI / 180, pit = (v.pitch || 0) * Math.PI / 180, d = v.dist || 3, H = (v.alto || 1) / 2, W = H * v.w / v.h;
+  const cam = v.fov ? new THREE.PerspectiveCamera(v.fov, v.w / v.h, .05, 20) : new THREE.OrthographicCamera(-W, W, H, -H, .01, 20);
+  cam.position.set(x - Math.sin(yaw) * Math.cos(pit) * d, y + Math.sin(pit) * d, z + Math.cos(yaw) * Math.cos(pit) * d); cam.lookAt(x, y, z); // yaw 90 = su lado derecho
+  for (const [o, m] of pintado) o.material = v.yeso ? (Array.isArray(m) ? m.map(() => yeso) : yeso) : m;
+  v.yeso ? scene.add(relleno) : scene.remove(relleno);
+  for (const [k, p] of Object.entries(v.expresion || {})) vrm.expressionManager?.setValue(k, p);
+  const formar = f => vrm.scene.traverse(o => { for (const [k, p] of Object.entries(v.formas || {})) if (o.morphTargetDictionary?.[k] !== undefined) o.morphTargetInfluences[o.morphTargetDictionary[k]] = p * f; });
+  if (v.mira) { mirada.position.set(v.mira[0], v.mira[1], v.mira[2]); vrm.lookAt.target = mirada; }
+  vrm.update(0); formar(1); R.render(scene, cam); formar(0);
+  await manda('/imagen?n=' + v.n, await new Promise(r => R.domElement.toBlob(r)));
+  for (const k of Object.keys(v.expresion || {})) vrm.expressionManager?.setValue(k, 0);
+}
+await manda('/listo', 'ok');
+</script>

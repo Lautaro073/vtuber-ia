@@ -36,5 +36,18 @@
         "preview": "previews/tinta-tapado.webp"
       }
     ]
+  },
+  {
+    "id": "cero",
+    "name": "Cero",
+    "detail": "Modelada desde cero con tus hojas: pelo en mechones grandes y ropa dibujada.",
+    "outfits": [
+      {
+        "id": "buzo",
+        "name": "Buzo y cargo",
+        "file": "NYRA_cero.vrm",
+        "preview": "previews/cero-buzo.webp"
+      }
+    ]
   }
 ]
