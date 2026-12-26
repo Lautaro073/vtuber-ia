@@ -28,6 +28,12 @@
         "name": "Chaleco y corbata",
         "file": "NYRA_tinta_chaleco.vrm",
         "preview": "previews/tinta-chaleco.webp"
+      },
+      {
+        "id": "tapado",
+        "name": "Tapado y suéter",
+        "file": "NYRA_tinta_tapado.vrm",
+        "preview": "previews/tinta-tapado.webp"
       }
     ]
   }
