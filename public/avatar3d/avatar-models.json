@@ -22,6 +22,12 @@
         "name": "Buzo y cargo",
         "file": "NYRA_tinta.vrm",
         "preview": "previews/tinta-buzo.webp"
+      },
+      {
+        "id": "chaleco",
+        "name": "Chaleco y corbata",
+        "file": "NYRA_tinta_chaleco.vrm",
+        "preview": "previews/tinta-chaleco.webp"
       }
     ]
   }
