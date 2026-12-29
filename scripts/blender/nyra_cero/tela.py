@@ -31,14 +31,14 @@ def huesos_brazo(lado):
 BRAZOS = {**huesos_brazo(1), **huesos_brazo(-1)}
 
 
-def con_medios(W):
+def con_medios(W, saltar=()):
     """En cada articulación mete el hueso que gira la mitad: lo que era mezcla directa entre un hueso y el siguiente se
     aplastaba con el brazo en alto o el codo muy doblado."""
     W = dict(W)
     for n in ('left_', 'right_'):
         for b, antes in (('upper_arm', ['hips', 'spine', 'chest', 'upper_chest', n + 'shoulder']), ('lower_arm', [n + 'upper_arm']), ('hand', [n + 'lower_arm']), ('upper_leg', ['hips']), ('lower_leg', [n + 'upper_leg'])):
             antes = [a for a in antes if a in W]
-            if n + b not in W or not antes:
+            if n + b not in W or not antes or b in saltar:
                 continue
             wa, wb = sum(W[a] for a in antes), W[n + b]
             if not (wa * wb).any():

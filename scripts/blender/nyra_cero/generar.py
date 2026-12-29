@@ -2,7 +2,9 @@
 
 blender.exe --background --python scripts/blender/nyra_cero/generar.py -- salida.vrm [tamaño del atlas del pelo] [rapido | boceto] [sin_pelo] [sin_ropa]
 """
+import json
 import os
+import struct
 import sys
 import time
 import bpy
@@ -46,12 +48,15 @@ def nombre(h):
     """Nombre de hueso que ya usan el visor y los scripts de gestos (J_Bip_…)."""
     if h.endswith('_medio'):  # gira la mitad que el hueso que acompaña
         return nombre(h[:-6]).replace('J_Bip_', 'J_Med_')
+    if h.endswith('_giro'):  # copia solo cuánto gira sobre su eje el hueso que acompaña
+        return nombre(h[:-5]).replace('J_Bip_', 'J_Rol_')
     lado, resto = (h[0].upper(), h.split('_', 1)[1]) if h.startswith(('left_', 'right_')) else ('', h)
     return f'J_Adj_{lado}_FaceEye' if resto == 'eye' else f'J_Bip_{lado}_{VROID[resto]}' if lado else f'J_Bip_{VROID[resto]}'
 
 
 MEDIOS = [f'left_{b}_medio' for b in ('upper_arm', 'lower_arm', 'hand', 'upper_leg', 'lower_leg')]
-HUESOS = {*(q for k in [*H, *MEDIOS] for q in (k, k.replace('left_', 'right_')))}
+GIROS = ['left_hand_giro', 'right_hand_giro']
+HUESOS = {*(q for k in [*H, *MEDIOS] for q in (k, k.replace('left_', 'right_'))), *GIROS}
 
 
 def esqueleto():
@@ -69,13 +74,16 @@ def esqueleto():
         e = arm.data.edit_bones.new(nombre(k))
         e.head, e.tail, e.parent = a, b, arm.data.edit_bones[nombre(p)] if p else raiz
     medios = [q for k in MEDIOS for q in (k, k.replace('left_', 'right_'))]
-    for k in medios:
-        o, e = arm.data.edit_bones[nombre(k[:-6])], arm.data.edit_bones.new(nombre(k))
+    for k in medios + GIROS:
+        o, e = arm.data.edit_bones[nombre(k.rsplit('_', 1)[0])], arm.data.edit_bones.new(nombre(k))
         e.head, e.tail, e.roll, e.parent = o.head, o.tail, o.roll, o.parent
     bpy.ops.object.mode_set(mode='OBJECT')
     for k in medios:
         c = arm.pose.bones[nombre(k)].constraints.new('COPY_ROTATION')
         c.target, c.subtarget, c.mix_mode, c.owner_space, c.target_space, c.influence = arm, nombre(k[:-6]), 'ADD', 'LOCAL', 'LOCAL', .5
+    for k in GIROS:  # el hueso apunta a lo largo del brazo: su eje Y es el del giro
+        c = arm.pose.bones[nombre(k)].constraints.new('COPY_ROTATION')
+        c.target, c.subtarget, c.use_x, c.use_z, c.mix_mode, c.owner_space, c.target_space = arm, nombre(k[:-5]), False, False, 'ADD', 'LOCAL', 'LOCAL'
     ext = arm.data.vrm_addon_extension
     ext.spec_version = '1.0'
     m = ext.vrm1.meta
@@ -96,7 +104,7 @@ def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo):
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='EDIT')
     for c in cads.values():
-        padre = arm.data.edit_bones[nombre(padre_)]
+        padre = arm.data.edit_bones[c.get('padre') or nombre(padre_)]
         J = c['juntas']
         for k, h in enumerate(c['nombre']):
             e = arm.data.edit_bones.new(h)
@@ -105,8 +113,9 @@ def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo):
             e.parent, padre = padre, e
     bpy.ops.object.mode_set(mode='OBJECT')
     sb = arm.data.vrm_addon_extension.spring_bone1
-    grupo = sb.add_collider_group()
-    grupo.vrm_name = grupo_
+    if colisiones:
+        grupo = sb.add_collider_group()
+        grupo.vrm_name = grupo_
     for h, centro, r in colisiones:
         col = sb.add_collider(bpy.context, arm)
         col.node.bone_name, col.shape_type = nombre(h), 'Sphere'
@@ -116,12 +125,13 @@ def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo):
     for g, c in cads.items():
         s = sb.add_spring()
         s.vrm_name = prefijo + g
-        s.add_collider_group().collider_group_uuid = grupo.uuid
+        if colisiones:
+            s.add_collider_group().collider_group_uuid = grupo.uuid
         for k, h in enumerate(c['nombre']):
             j = s.add_joint()
             j.node.bone_name = h
             j.stiffness, j.drag_force = c['rigidez'][min(k, len(c['rigidez']) - 1)], c['freno']
-            j.gravity_power, j.gravity_dir, j.hit_radius = .02, (0, 0, -1), radio
+            j.gravity_power, j.gravity_dir, j.hit_radius = c.get('gravedad', .02), (0, 0, -1), radio
 
 
 def imagen(nom, rgb):
@@ -222,17 +232,19 @@ def choques_ropa(cads, radio):
 
 def ropa_puesta(arm):
     import accesorios
+    import buzo_tela
     import cargo
     import ropa
     chico = 'boceto' in ARGS  # texturas mínimas, para probar la forma en segundos
     tam = 256 if chico else 2048 if 'rapido' in ARGS else 3072
-    ps = ropa.buzo()
-    cads = ropa.cadenas_cordon(ps)
-    rgb = ropa.pintar_buzo(ps, tam)
-    soltar(arm, cads, 'upper_chest', ropa.pecho(), .004, 'Pecho', '')
-    V, F, uv, N, W = ropa.juntar(ps)
+    ps, cads = buzo_tela.piezas(), buzo_tela.cadenas()
+    rgb = buzo_tela.pintar(ps, tam)
+    cordones = {k: c for k, c in cads.items() if 'Cordon' in k}
+    soltar(arm, cordones, None, ropa.pecho(), .004, 'Pecho', '')
+    soltar(arm, {k: c for k, c in cads.items() if k not in cordones}, None, [], .01, '', '')
+    V, F, uv, N, W, formas = buzo_tela.juntar(ps)
     m = material('Buzo', imagen('buzo', rgb), sombra=(220, 206, 226), corr=.35, toony=.92, contorno=.0013, col_contorno=ropa.TINTA, dos_caras=True)  # si un pliegue se da vuelta en un gesto, se ve tela y no el contorno
-    objeto('Buzo', V, F, uv, m, arm, {nombre(h) if h in HUESOS else h: w for h, w in W.items()}, N)
+    objeto('Buzo', V, F, uv, m, arm, W, N, formas)  # vrm.js mezcla las formas según hacia dónde apunta cada brazo
     for nom, ps, pintar_, t, sombra, linea in (('Cargo', cargo.cargo(), cargo.pintar_cargo, 2048, (220, 206, 226), ropa.TINTA), ('Zapatillas', accesorios.zapatillas(), accesorios.pintar, 1536, (216, 190, 200), (40, 24, 38)),
                                               ('Auriculares', accesorios.auriculares(), accesorios.pintar, 2048, (255, 255, 255), (34, 22, 36))):  # la luz y los reflejos del plástico ya van pintados
         rgb = pintar_(ps, 256 if chico and nom == 'Cargo' else t)
@@ -284,6 +296,49 @@ def cabeza(arm, sombra=None):
     objeto('Cuello', V, F, uv, m_piel, arm, {nombre('neck'): 1 - k * 0.8, cab: k * 0.8})
 
 
+def normales_de_formas(ruta, malla):
+    """El exportador no escribe hacia dónde mira la tela en cada shape key: el contorno y las sombras seguían como en la T y
+    en los pliegues aparecían manchas negras. Las agrega al archivo ya exportado."""
+    with open(ruta, 'rb') as a:
+        b = a.read()
+    n = struct.unpack('<I', b[12:16])[0]
+    j, d = json.loads(b[20:20 + n]), bytearray(b[28 + n:])
+
+    def leer(k, tipo='<f4', c=3):
+        a = j['accessors'][k]
+        out = np.zeros((a['count'], c), tipo)
+        if 'bufferView' in a:
+            v = j['bufferViews'][a['bufferView']]
+            out[:] = np.frombuffer(d, tipo, a['count'] * c, v.get('byteOffset', 0) + a.get('byteOffset', 0)).reshape(-1, c)
+        if 'sparse' in a:
+            q = a['sparse']
+            i, v = (j['bufferViews'][q[x]['bufferView']].get('byteOffset', 0) + q[x].get('byteOffset', 0) for x in ('indices', 'values'))
+            out[np.frombuffer(d, {5123: '<u2', 5125: '<u4'}[q['indices']['componentType']], q['count'], i)] = np.frombuffer(d, tipo, q['count'] * c, v).reshape(-1, c)
+        return out
+    for p in next(m for m in j['meshes'] if m['name'] == malla)['primitives']:
+        V, F = leer(p['attributes']['POSITION']), leer(p['indices'], {5123: '<u2', 5125: '<u4'}[j['accessors'][p['indices']]['componentType']], 1).reshape(-1, 3).astype(int)
+        _, w = np.unique(V.round(5), axis=0, return_inverse=True)
+        w = w.ravel()
+
+        def normales(X):
+            c = np.cross(X[F[:, 1]] - X[F[:, 0]], X[F[:, 2]] - X[F[:, 0]])
+            N = np.stack([np.bincount(w[F].ravel(), np.repeat(c[:, k], 3)) for k in range(3)], -1)
+            return (N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12))[w]
+        reposo = normales(V)
+        for t in p['targets']:
+            c = (normales(V + leer(t['POSITION'])) - reposo).astype('<f4').tobytes()
+            j['bufferViews'].append(dict(buffer=0, byteOffset=len(d), byteLength=len(c)))
+            j['accessors'].append(dict(bufferView=len(j['bufferViews']) - 1, componentType=5126, count=len(V), type='VEC3'))
+            t['NORMAL'] = len(j['accessors']) - 1
+            d += c
+    j['buffers'][0]['byteLength'] = len(d)
+    t = json.dumps(j, ensure_ascii=False).encode()
+    t += b' ' * (-len(t) % 4)
+    d += bytes(-len(d) % 4)
+    with open(ruta, 'wb') as a:
+        a.write(struct.pack('<4sII', b'glTF', 2, 28 + len(t) + len(d)) + struct.pack('<II', len(t), 0x4E4F534A) + t + struct.pack('<II', len(d), 0x004E4942) + d)
+
+
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o)
 arm = esqueleto()
@@ -308,4 +363,6 @@ if 'sin_ropa' not in ARGS:
 expresiones_vrm(arm)
 print(f'[nyra] armado en {time.time() - T0:.1f} s')
 r = bpy.ops.export_scene.vrm(filepath=SALIDA, armature_object_name=arm.name, ignore_warning=True)
+if 'sin_ropa' not in ARGS:
+    normales_de_formas(SALIDA, 'Buzo')
 print(f'[nyra] {r} {SALIDA} {os.path.getsize(SALIDA) / 1e6:.1f} MB en {time.time() - T0:.1f} s')

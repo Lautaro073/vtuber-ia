@@ -3,22 +3,26 @@ aunque se toquen. Todo en la pose T, alrededor de las articulaciones que usan lo
 import numpy as np
 from cara import suave
 from pintar import PIEL, Lienzo
-from tela import atlas, cartas, con_medios, curva, normales, rejilla, spline, superficie, unir, unit
+from tela import atlas, cartas, curva, normales, rejilla, spline, superficie, unir, unit
 
 ARRIBA = np.array([0, 0, 1.])
 # nudillo, falanges y punta; escala del grosor
 DEDOS = {'index': ([(.6086, .0058, 1.2816), (.6418, .0064, 1.2816), (.6623, .0072, 1.2810), (.6850, .0080, 1.2800)], .97), 'middle': ([(.6095, .0234, 1.2816), (.6465, .0234, 1.2816), (.6694, .0234, 1.2816), (.6930, .0234, 1.2802)], 1.),
          'ring': ([(.6087, .0390, 1.2816), (.6431, .0390, 1.2816), (.6629, .0390, 1.2816), (.6855, .0392, 1.2802)], .96), 'little': ([(.6042, .0546, 1.2816), (.6356, .0546, 1.2816), (.6538, .0546, 1.2816), (.6735, .0545, 1.2804)], .84)}
 PULGAR = np.array([(.5466, .0095, 1.2642), (.5820, -.0208, 1.2622), (.6046, -.0384, 1.2612), (.6243, -.0553, 1.2598)])
-UNA_PULGAR = unit(np.array([.22, -.30, .93]))  # hacia dónde mira la uña del pulgar
+UNA_PULGAR = unit(np.array([.20, -.62, .75]))  # el pulgar está girado respecto de los otros: su uña mira bastante al costado
 # a lo largo del dedo (nudillo = 0, articulaciones = 1 y 2, punta = 3): medio ancho, alto hacia el dorso, alto hacia la yema (mm)
-PERFIL = [(-.45, 7.0, 7.2, 7.8), (-.12, 7.6, 7.7, 8.2), (.12, 7.75, 7.6, 8.2), (.5, 7.3, 6.9, 8.0), (.88, 7.3, 7.0, 7.3), (1, 7.45, 7.2, 7.0), (1.15, 7.3, 6.9, 7.1), (1.5, 6.9, 6.3, 7.2), (1.85, 6.7, 6.2, 6.3),
-          (2, 6.75, 6.2, 6.0), (2.2, 6.6, 5.7, 6.3), (2.45, 6.1, 5.0, 6.0), (2.65, 5.2, 4.1, 5.0), (2.82, 3.8, 3.0, 3.6), (2.93, 2.3, 1.8, 2.1), (3, .2, .2, .2)]
+PERFIL = [(-.45, 7.0, 7.2, 7.8), (-.12, 7.6, 7.7, 8.2), (.12, 7.75, 7.6, 8.2), (.5, 7.3, 6.9, 8.0), (.88, 7.4, 7.0, 7.4), (1, 7.6, 7.2, 7.1), (1.15, 7.4, 6.9, 7.2), (1.5, 7.0, 6.3, 7.3), (1.85, 6.9, 6.2, 6.5),
+          (2, 7.0, 6.2, 6.2), (2.2, 6.85, 5.8, 6.4), (2.45, 6.6, 5.3, 6.3), (2.65, 6.15, 4.7, 5.8), (2.78, 5.6, 4.1, 5.1), (2.87, 4.7, 3.4, 4.1), (2.935, 3.5, 2.5, 2.9), (2.98, 2.0, 1.4, 1.6), (3, .2, .2, .2)]  # la punta termina redonda, como una yema
 _perfil = curva(PERFIL)
-PERFIL_PULGAR = curva([(0, 12.6, 11.6), (.35, 12.0, 11.4), (.7, 9.7, 9.8), (1, 8.3, 8.3), (1.5, 7.5, 7.5), (2, 7.9, 7.3), (2.3, 7.5, 6.4), (2.6, 6.4, 5.3), (2.82, 4.6, 3.8), (2.94, 2.7, 2.2), (3, .4, .4)])
+PERFIL_PULGAR = curva([(0, 14.0, 12.4), (.35, 13.6, 12.2), (.7, 11.4, 10.7), (1, 9.8, 9.2), (1.4, 8.2, 8.2), (1.75, 8.0, 7.9), (2, 8.6, 7.6), (2.25, 8.6, 6.9), (2.5, 8.0, 6.1), (2.7, 6.8, 5.0), (2.85, 5.1, 3.7), (2.94, 3.3, 2.3), (3, .4, .4)])
 # palma y muñeca por secciones: a lo largo, centro (y, z), medio ancho, medio alto
-_palma = curva([(.470, .0255, 1.2742, .0200, .0134), (.530, .0258, 1.2742, .0206, .0131), (.546, .0262, 1.2738, .0222, .0137), (.562, .0278, 1.2735, .0250, .0145), (.578, .0292, 1.2738, .0277, .0146), (.594, .0299, 1.2752, .0296, .0134),
-                (.604, .0301, 1.2766, .0296, .0116), (.612, .0302, 1.2776, .0285, .0088), (.6165, .0302, 1.2780, .0268, .0050)])
+_palma = curva([(.424, .0258, 1.2742, .0258, .0222), (.470, .0258, 1.2742, .0246, .0206), (.505, .0258, 1.2742, .0232, .0187), (.530, .0260, 1.2742, .0224, .0168), (.5431, .0263, 1.2740, .0230, .0160), (.558, .0272, 1.2736, .0256, .0153),
+                (.574, .0284, 1.2736, .0280, .0149), (.590, .0294, 1.2746, .0293, .0138), (.604, .0301, 1.2766, .0296, .0116), (.612, .0302, 1.2776, .0286, .0088), (.6165, .0302, 1.2780, .0268, .0050)])
+# hasta dónde llega la palma entre los dedos: no es una línea recta, del lado del meñique baja más de 1 cm
+BORDE = ([-.004, .006, .0146, .0312, .0390, .0468, .0560, .0620], [.6060, .6130, .6165, .6172, .6135, .6062, .6000, .5970])
+borde = lambda y: np.interp(y, *BORDE)
+ARRANQUE = {'index': -.003, 'middle': -.003, 'ring': -.0045, 'little': -.0110}
 
 
 def avance(P, J):
@@ -45,22 +49,39 @@ def campo_pulgar(P):
     return (r - 1) * m
 
 
+def campo_membrana(P):
+    """La piel entre el pulgar y el índice: una lámina que se afina hacia un borde en arco. Sin ella el pulgar parecía un dedo pegado."""
+    x, y, z = P[..., 0], P[..., 1], P[..., 2]
+    e = unit(PULGAR[1] - PULGAR[0])[:2]
+    e = e / np.linalg.norm(e)
+    v = np.stack([x - PULGAR[0][0], y - PULGAR[0][1]], -1)
+    fuera = -(v[..., 0] * -e[1] + v[..., 1] * e[0])  # más allá del eje del pulgar, hacia afuera
+    arco = np.hypot(x - .6115, y + .0235) - .0236
+    pasa = (x - .6115) * .871 - (y + .0235) * .491 + .0045  # del otro lado del arco ya no hay piel
+    d = np.max([fuera, -arco, pasa, y - .016, .550 - x, x - .6035], 0)
+    t = np.clip(-fuera / .022, 0, 1)
+    h = .0046 + .0056 * suave(arco / .022)
+    q = np.stack([d, np.abs(z - (1.2628 + .0100 * t)) - h], -1) + .003
+    return np.linalg.norm(np.maximum(q, 0), axis=-1) - .003 + np.minimum(q.max(-1), 0)
+
+
 def campo(P):
     cy, cz, a, h = _palma(P[..., 0])
     f = (((np.abs(P[..., 1] - cy) / a) ** 2.6 + (np.abs(P[..., 2] - cz) / h) ** 2.2) ** (1 / 2.4) - 1) * np.minimum(a, h)
-    f = np.maximum(np.maximum(f, P[..., 0] - .6165), .470 - P[..., 0])
-    q = (P - [.570, .0480, 1.2690]) / [.026, .0105, .0115]  # el canto carnoso del lado del meñique
+    f = np.maximum(np.maximum(f, P[..., 0] - borde(P[..., 1])), .457 - P[..., 0])  # llega hasta adentro de la manga, que se corre
+    q = (P - [.566, .0485, 1.2690]) / [.027, .0110, .0118]  # el canto carnoso del lado del meñique
     f = unir(f, (np.linalg.norm(q, axis=-1) - 1) * .0105, .010)
-    f = unir(f, campo_pulgar(P), .013)
-    for J, esc in DEDOS.values():  # arranque de cada dedo: acá se apoya el tubo
-        r = np.stack([np.maximum(np.abs(P[..., 0] - J[0][0] + .003) - .008, 0) / 1.1, (P[..., 1] - J[0][1]) / .97, P[..., 2] - J[0][2] + .0003], -1)
+    f = unir(unir(f, campo_pulgar(P), .013), campo_membrana(P), .008)
+    for nom, (J, esc) in DEDOS.items():  # arranque de cada dedo: acá se apoya el tubo
+        r = np.stack([np.maximum(np.abs(P[..., 0] - J[0][0] - ARRANQUE[nom]) - .008, 0) / 1.1, (P[..., 1] - J[0][1]) / .97, P[..., 2] - J[0][2] + .0003], -1)
         f = unir(f, np.linalg.norm(r, axis=-1) - .0073 * esc, .006)
     return f
 
 
-def aplanar(N, x):
+def aplanar(N, V):
     """Entre los dedos la luz sigue al dorso o a la palma: sin eso cada unión tenía su mancha."""
-    return unit(N * np.stack([1 - .8 * suave((x - .598) / .010)] * 2 + [np.ones(len(x))], -1))
+    k = 1 - .8 * suave((V[:, 0] - borde(V[:, 1]) + .0185) / .010)
+    return unit(N * np.stack([k, k, np.ones(len(V))], -1))
 
 
 def dedo(nom, cols=16):
@@ -89,7 +110,7 @@ def dedo(nom, cols=16):
     h = 1e-4
     G = unit(np.stack([campo(V + e) - campo(V - e) for e in np.eye(3) * h], -1))
     m = (1 - suave((x - .10) / .28))[:, None]
-    return V, F, unit(N * (1 - m) + aplanar(G, V[:, 0]) * m), uv, x
+    return V, F, unit(N * (1 - m) + aplanar(G, V) * m), uv, x
 
 
 def pesos_dedo(nom, x):
@@ -101,8 +122,10 @@ def pesos_dedo(nom, x):
 
 def piezas():
     """La mano izquierda."""
-    V, F, N = superficie(campo, (.466, -.070, 1.238), (.634, .068, 1.300), (.0027, .0022, .0021))
-    N = np.where((V[:, 1] > -.004)[:, None], aplanar(N, V[:, 0]), N)
+    V, F, N = superficie(campo, (.453, -.070, 1.238), (.634, .068, 1.300), (.0027, .0022, .0021))
+    N = np.where((V[:, 1] > -.004)[:, None], aplanar(N, V), N)
+    k = suave((.580 - V[:, 0]) / .03) * (N[:, 2] < 0)  # el hueco entre el pulgar y la muñeca hacía una manchita
+    N = unit(N * np.stack([1 - .75 * k, 1 - .35 * k, 1 + 0 * k], -1))
     W = {'left_hand': np.zeros(len(V))}
     # pulgar: se funde de a poco con la palma
     u, q, _ = avance(V, PULGAR)
@@ -128,8 +151,10 @@ def piezas():
         V, F, N, uv, x = dedo(nom)
         ps.append(dict(nom=nom, V=V, F=F, N=N, W=pesos_dedo(nom, x), uv=uv))
     for p in ps:
-        codo = 1 - suave((p['V'][:, 0] - .495) / .096)  # lo que queda dentro del puño acompaña al antebrazo
-        p['W'] = con_medios({**{h: w * (1 - codo) for h, w in p['W'].items()}, 'left_lower_arm': codo})
+        # al girar la mano gira todo el antebrazo con ella, no solo la muñeca (se retorcía y quedaba finita): de eso se ocupa
+        # un hueso que copia nada más que el giro. El doblez queda en la muñeca y lo demás, dentro del puño, sigue al antebrazo
+        codo, giro = 1 - suave((p['V'][:, 0] - .462) / .030), 1 - suave((p['V'][:, 0] - .526) / .036)
+        p['W'] = {**{h: w * (1 - codo) * (1 - giro) for h, w in p['W'].items()}, 'left_lower_arm': codo, 'left_hand_giro': (1 - codo) * giro}
         p['en_T'] = True
     return ps
 
@@ -168,17 +193,17 @@ def pintar(ps, tam):
         if p['nom'] == 'Palma':
             u, r, e = avance(x, PULGAR)
             en_pulgar = suave((.0125 - np.linalg.norm(r, axis=-1)) / .004) * (u > .9)
-            mezcla(q, ROSA, suave((.10 - n[:, 2]) / .8) * .20)
+            mezcla(q, ROSA, suave((.10 - n[:, 2]) / .8) * .20 * suave((x[:, 0] - .515) / .055))  # la muñeca, de un solo color
             mezcla(q, ROSA, suave((u - 2.2) / .7) * en_pulgar * .34)
             lado = unit(np.cross(e, UNA_PULGAR))
             una(q, np.where(en_pulgar > .5, u, 0), (r * lado).sum(-1) / PERFIL_PULGAR(u)[0] * 1000, n @ UNA_PULGAR, .74, 2.58, .32)
             for J, _ in DEDOS.values():  # nudillos apenas rosados
                 mezcla(q, ROSA, np.exp(-(((x[:, 0] - J[0][0] + .002) / .0075) ** 2 + ((x[:, 1] - J[0][1]) / .0065) ** 2)) * (n[:, 2] > 0) * .26)
-            linea[q] = 1 - suave((x[:, 0] - .604) / .004) * (x[:, 1] > .001) * (x[:, 1] < .0585)
+            linea[q] = 1 - suave((x[:, 0] - borde(x[:, 1]) + .0125) / .004) * (x[:, 1] > .001) * (x[:, 1] < .0600)
             # líneas de la palma
             L = Lienzo(np.where(q & (N[..., 2] < -.1), P[..., 0] * 1e4, -1e6), P[..., 1] * 1e4, (0, 0, 0))
             L.rgb = rgb
-            for pts in ([(6015, 30), (5930, 118), (5790, 190), (5630, 226)], [(6005, 40), (5925, 170), (5855, 330), (5800, 450)], [(6060, 150), (5985, 250), (5960, 400), (5985, 560)]):
+            for pts in ([(5985, 28), (5920, 92), (5800, 180), (5650, 225), (5510, 215)], [(5992, 32), (5965, 100), (5900, 240), (5810, 410)], [(6110, 108), (6060, 165), (6005, 300), (5975, 450), (5968, 570)]):
                 L.linea(pts, 7, (190, 128, 134), .62, 30)
             continue
         J, esc = DEDOS[p['nom']]

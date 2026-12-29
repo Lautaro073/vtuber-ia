@@ -76,9 +76,11 @@ const FACES = {
   } },
   // modelada desde cero (scripts/blender/nyra_cero). air: el buzo es grueso y con la respiración de las otras casi no se notaba.
   // eyeMax: tope en grados al mirar de reojo (adentro, afuera); con los 13 y 16 de las otras el iris se le iba del ojo.
-  // glance: con qué frecuencia se le escapa la mirada a un costado (0.3 las otras). lips: boca con inercia que abre según el
+  // glance: con qué frecuencia se le escapa la mirada a un costado (0.3 las otras). gaze: siempre a cámara. up: metros por
+  // encima de la cámara, que está más abajo que sus ojos (mirándola justo quedaba con la vista caída); follow: cuánto acompaña
+  // la mirada a la cabeza; calm: tamaño de los saltitos; aside: hasta dónde se le va cuando está quieta. lips: boca con inercia que abre según el
   // volumen de la voz; talk: lo que queda de la emoción en las comisuras mientras habla
-  cero: { aim: 0.145, iris: [0.044, 0.064, 0.091], inkOverHair: true, air: 1.7, eyeMax: [8, 8], glance: 0.55, lips: true, expr: {
+  cero: { aim: 0.145, iris: [0.044, 0.064, 0.091], inkOverHair: true, air: 1.7, eyeMax: [8, 8], glance: 0.3, gaze: { up: 0.18, follow: 0.5, calm: 0.25, aside: 0.16 }, lips: true, expr: {
     happy: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 0.9]], mouth: [['Fcl_MTH_Joy', 0.75]], talk: [['Fcl_MTH_Fun', 0.75]] },
     sad: { eyes: [['Fcl_EYE_Sorrow', 1]], brows: [['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 1]], talk: [['Fcl_MTH_Sorrow', 0.7]] },
     angry: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 1]], talk: [['Fcl_MTH_Angry', 0.6]] },
@@ -854,6 +856,42 @@ function createFollow(f, z) {
 // Torso y cabeza más pesados, brazos y manos más ligeros, dedos casi al instante
 const FOLLOW = name => /Index|Middle|Ring|Little|Thumb/.test(name) ? [5, 0.9] : /Arm|Hand/.test(name) ? [3.4, 0.8] : /Leg|Foot|Toes|hips/.test(name) ? [3.6, 1] : [2.8, 0.85];
 
+// Buzo simulado como tela (Cero): cada shape key es cómo queda la tela en una pose del brazo y acá se mezclan según hacia
+// dónde apunta. Direcciones respecto del pecho: x hacia afuera, y hacia arriba, z hacia adelante. La cuenta es la misma de
+// scripts/blender/nyra_cero/pulir_buzo.py
+const CLOTH_POSES = { BrazoAbajo: [0.3157, -0.9489, 0], BrazoArriba: [0.5, 0.866, 0], BrazoAdelante: [0, 0, 1] };
+function createCloth(vrm) {
+  let mesh = null;
+  vrm.scene.traverse(o => { if (o.morphTargetDictionary?.BrazoAbajo_L !== undefined) mesh = o; });
+  if (!mesh) return null;
+  // en los pliegues que quedan del revés el contorno se dibujaba por delante de la tela, como una mancha negra: va unos mm más atrás
+  for (const m of [].concat(mesh.material || [])) if (m.isOutline) { m.polygonOffset = true; m.polygonOffsetUnits = 2000; }
+  const poses = Object.entries(CLOTH_POSES).map(([name, d]) => [name, new THREE.Vector3(...d)]);
+  const T = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), deg = 180 / Math.PI;
+  const arms = [['left', 'L', 1], ['right', 'R', -1]].map(([n, l, side]) => ({ l, side, bones: ['Shoulder', 'UpperArm', 'LowerArm'].map(b => vrm.humanoid.getNormalizedBoneNode(n + b)) }));
+  const up = new THREE.Vector3(), low = new THREE.Vector3(), lift = new THREE.Vector3(), was = new THREE.Quaternion(), q = new THREE.Quaternion();
+  const set = (name, w) => { mesh.morphTargetInfluences[mesh.morphTargetDictionary[name]] = w; };
+  return () => {
+    for (const { l, side, bones: [sh, ua, la] } of arms) {
+      up.set(side, 0, 0).applyQuaternion(ua.quaternion).applyQuaternion(sh.quaternion);
+      low.set(side, 0, 0).applyQuaternion(la.quaternion).applyQuaternion(ua.quaternion).applyQuaternion(sh.quaternion);
+      // la clavícula sube con el brazo (12° en horizontal, 30° bien arriba) y el brazo conserva su dirección
+      const k = smooth((Math.asin(THREE.MathUtils.clamp(up.y, -1, 1)) * deg + 60) / 150) * 34 / deg;
+      const extra = k - Math.max(0, Math.asin(THREE.MathUtils.clamp(lift.set(side, 0, 0).applyQuaternion(sh.quaternion).y, -1, 1))); // lo que el gesto ya la subió cuenta
+      if (extra > 0) {
+        was.copy(sh.quaternion);
+        sh.quaternion.premultiply(q.setFromAxisAngle(Z, side * extra));
+        ua.quaternion.premultiply(was).premultiply(q.copy(sh.quaternion).invert());
+      }
+      up.x *= side; low.x *= side;
+      const near = d => 1 / Math.max(up.angleTo(d) * deg, 0.01) ** 3;
+      const w = poses.map(([, d]) => near(d)), sum = w.reduce((a, b) => a + b, near(T));
+      poses.forEach(([name], i) => set(`${name}_${l}`, w[i] / sum));
+      set(`Codo_${l}`, THREE.MathUtils.clamp((up.angleTo(low) * deg - 8.6) / 101.4, 0, 1.15));
+    }
+  };
+}
+
 const CODE_GESTURES = { ...GESTURES }; // como están escritos acá, sin los .vrma
 
 // modelId: versión de avatar-models.json. Devuelve gesture(nombre) para animarla y stop() para sacarla cuando entra otra
@@ -935,6 +973,7 @@ export async function start(container, url, face, getState, modelId) {
     }).catch(err => console.warn(`No cargó ${file}, sigue el gesto en código:`, err));
   }
   const inkOverHair = look.inkOverHair && createInkOverHair(vrm);
+  const cloth = createCloth(vrm);
   const baseTurn = vrm.scene.rotation.y;
   const hipsHome = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
 
@@ -989,7 +1028,7 @@ export async function start(container, url, face, getState, modelId) {
     camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.2 - drop, Math.cos(th) * r);
     camera.lookAt(camTarget.set(0, aim.y + c * 0.22 - drop, c * 0.35)); // corrido hacia donde va el rayo
   };
-  const gaze = new THREE.Object3D(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3(), dart = new THREE.Vector3();
+  const gaze = new THREE.Object3D(), headAim = new THREE.Vector3(), gazeTo = new THREE.Vector3(), glance = new THREE.Vector3(), dart = new THREE.Vector3();
   gaze.position.copy(camera.position);
   scene.add(gaze);
   vrm.lookAt.target = gaze;
@@ -1145,15 +1184,26 @@ export async function start(container, url, face, getState, modelId) {
     for (let i = 0; i < 3; i++) headRest[i] += (headTo[i] - headRest[i]) * Math.min(1, dt * 7);
     // Mirada: casi siempre a cámara, con escapes cortos; pensando mira arriba a un costado; un gesto puede fijarla
     if (t > nextGlance) {
-      const away = think || Math.random() < (look.glance ?? 0.3);
-      glance.set(away ? (Math.random() - 0.5) * (think ? 1.2 : 0.5) : 0, away ? (think ? 0.45 : (Math.random() - 0.5) * 0.25) : 0, 0);
+      const steady = look.gaze; // este modelo mira siempre a cámara y se distrae apenas, solo si está quieta
+      const away = think || (!(steady && (talk || g)) && Math.random() < (look.glance ?? 0.3));
+      if (steady && away && !think) glance.set((Math.random() < 0.5 ? -1 : 1) * steady.aside * (0.6 + 0.4 * Math.random()), (Math.random() - 0.35) * 0.08, 0);
+      else glance.set(away ? (Math.random() - 0.5) * (think ? 1.2 : 0.5) : 0, away ? (think ? 0.45 - (steady?.up ?? 0) : (Math.random() - 0.5) * 0.25) : 0, 0);
       nextGlance = t + (away ? 0.6 + Math.random() * 0.9 : 1.5 + Math.random() * 3);
       if (away && Math.random() < 0.4 && t > blinkUntil + 0.5) { blinkUntil = t + 0.13; nextBlink = t + 2.8 + Math.random() * 3.2; } // se parpadea al mover los ojos
     }
     // los ojos nunca quedan clavados: saltitos de un par de grados alrededor de lo que miran
     if (t > nextDart) { dart.set((Math.random() - 0.5) * 0.18, (Math.random() - 0.5) * 0.10, 0); nextDart = t + 0.35 + Math.random() * 1.1; }
     const gOff = g?.gazeAt?.(fxP);
-    gazeTo.copy(camHome).add(gOff ? new THREE.Vector3(...gOff) : glance).addScaledVector(dart, gOff || still ? 0 : 1);
+    if (look.gaze && (talk || g) && !think) glance.set(0, 0, 0); // habla o hace un gesto: vuelve a cámara
+    gazeTo.copy(camHome).add(gOff ? new THREE.Vector3(...gOff) : glance).addScaledVector(dart, gOff || still ? 0 : look.gaze?.calm ?? 1);
+    if (look.gaze) {
+      gazeTo.y += look.gaze.up;
+      const f = bone('head').getWorldDirection(headAim); // sin esto, con la cabeza apenas girada los ojos se le iban al rincón
+      if (f.z > 0.5) {
+        if (!gOff) gazeTo.x += f.x / f.z * camHome.z * look.gaze.follow; // un gesto que mira de reojo sí los quiere al costado
+        gazeTo.y += f.y / f.z * camHome.z * look.gaze.follow;
+      }
+    }
     gaze.position.lerp(gazeTo, Math.min(1, dt * 18)); // los ojos saltan rápido
     const eyeBoost = g?.eyeBoost ? g.eyeBoost(fxP) : 0;
     if (lookApplier?.rangeMapHorizontalInner && lookApplier?.rangeMapHorizontalOuter) {
@@ -1190,6 +1240,7 @@ export async function start(container, url, face, getState, modelId) {
       j.settings.gravityPower = baseGrav + amp * breezeK * (0.55 + 0.45 * Math.sin(t * 0.9 + phase));
     }
 
+    cloth?.();
     vrm.update(dt);
     if (cup.visible && g.clip && handF[0]) {
       // Con animación de Blender la taza va fija a la mano: la inclinan el brazo y la muñeca, no la taza sola.

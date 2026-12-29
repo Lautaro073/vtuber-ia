@@ -13,9 +13,9 @@ LUZ, TINTA = (108, 78, 114), (30, 19, 36)
 VIOLETAS = np.array([(31, 19, 36), (40, 26, 46), (50, 32, 56), (59, 39, 65), (69, 46, 76), (80, 53, 87), (88, 59, 95), (96, 66, 102), (104, 75, 110), (112, 83, 117)], np.float32) / 255  # la escala de la tela en las hojas, de 8 en 8 de claridad
 
 # --- Cuerpo del buzo: altura, medio ancho, adelante, atrás ------------------------------------------------------------
-CUERPO = [(.826, .120, -.092, .118), (.834, .131, -.106, .130), (.843, .143, -.121, .143), (.856, .152, -.132, .156), (.872, .157, -.139, .167), (.892, .159, -.140, .172), (.920, .158, -.136, .170),
-          (.955, .154, -.124, .160), (1.000, .148, -.108, .148), (1.060, .143, -.097, .136), (1.115, .140, -.090, .126), (1.170, .138, -.080, .117), (1.220, .132, -.068, .107), (1.250, .118, -.054, .100),
-          (1.270, .094, -.041, .094), (1.285, .073, -.030, .088), (1.300, .056, -.019, .082), (1.312, .046, -.010, .077), (1.318, .040, -.005, .074)]
+CUERPO = [(.826, .133, -.098, .121), (.834, .145, -.112, .133), (.843, .157, -.127, .146), (.856, .166, -.138, .158), (.872, .170, -.145, .168), (.892, .171, -.147, .173), (.920, .168, -.145, .171),
+          (.955, .162, -.138, .161), (1.000, .154, -.130, .149), (1.060, .147, -.1255, .137), (1.115, .142, -.1225, .127), (1.155, .139, -.1190, .120), (1.185, .137, -.1090, .1145), (1.210, .134, -.0900, .1085), (1.232, .126, -.0690, .1035), (1.250, .118, -.055, .100),
+          (1.270, .094, -.041, .094), (1.285, .073, -.030, .088), (1.300, .056, -.019, .082), (1.312, .046, -.010, .077), (1.318, .040, -.005, .074)]  # el busto pide 3 cm más adelante que las hojas y la cadera, 1,2 más de cada lado
 cae = lambda P: P[..., 2] + .104 * P[..., 1] * (1 - suave((P[..., 2] - .86) / .12)) - .30 * (P[..., 1] - .030) * suave((P[..., 2] - 1.27) / .03)  # abajo cae hacia atrás; el cuello, al revés, sube en la nuca
 cuerpo = torneado(CUERPO, 2.5, cae)
 
@@ -216,15 +216,13 @@ def peso_brazo(V, N):
 
 
 def pecho():
-    """Dónde apoyan los cordones: dos esferas muy grandes que copian la curva del frente."""
+    """Dónde apoyan los cordones: esferas chicas, tangentes a la tela, una abajo de la otra. Una sola grande seguía de largo en la curva del busto y los empujaba al aire."""
     out = []
-    for h, z in (('upper_chest', (1.245, 1.150)), ('chest', (1.150, 1.050))):
-        x, z = np.full(2, .036), np.array(z)
-        y = frente_de(torso, x, z) - .0004
-        R = np.sqrt(.45 ** 2 - .036 ** 2)
-        d = np.array([y[1] - y[0], z[1] - z[0]])
-        c = np.array([y.mean(), z.mean()]) + np.sqrt(R ** 2 - d @ d / 4) * np.array([-d[1], d[0]]) / np.linalg.norm(d)
-        out.append((h, (0, *c), .45))
+    for z in (1.238, 1.212, 1.186, 1.160, 1.130, 1.100, 1.070):
+        P = np.stack([np.full(3, .036), frente_de(torso, np.full(3, .036), z + np.array([-.004, 0, .004])), z + np.array([-.004, 0, .004])], -1)
+        d = unit(P[2] - P[0])
+        c = P[1] + .05 * np.array([0, d[2], -d[1]])  # hacia adentro del cuerpo
+        out += [('upper_chest' if z > 1.15 else 'chest', (lado * c[0], c[1], c[2]), .0496) for lado in (1, -1)]
     return out
 
 
