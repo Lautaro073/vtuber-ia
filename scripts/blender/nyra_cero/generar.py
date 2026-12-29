@@ -237,19 +237,20 @@ def ropa_puesta(arm):
     import ropa
     chico = 'boceto' in ARGS  # texturas mínimas, para probar la forma en segundos
     tam = 256 if chico else 2048 if 'rapido' in ARGS else 3072
-    ps, cads = buzo_tela.piezas(), buzo_tela.cadenas()
-    rgb = buzo_tela.pintar(ps, tam)
+    cads = {**buzo_tela.cadenas(), **cargo.cadenas()}
     cordones = {k: c for k, c in cads.items() if 'Cordon' in k}
     soltar(arm, cordones, None, ropa.pecho(), .004, 'Pecho', '')
     soltar(arm, {k: c for k, c in cads.items() if k not in cordones}, None, [], .01, '', '')
-    V, F, uv, N, W, formas = buzo_tela.juntar(ps)
-    m = material('Buzo', imagen('buzo', rgb), sombra=(220, 206, 226), corr=.35, toony=.92, contorno=.0013, col_contorno=ropa.TINTA, dos_caras=True)  # si un pliegue se da vuelta en un gesto, se ve tela y no el contorno
-    objeto('Buzo', V, F, uv, m, arm, W, N, formas)  # vrm.js mezcla las formas según hacia dónde apunta cada brazo
-    for nom, ps, pintar_, t, sombra, linea in (('Cargo', cargo.cargo(), cargo.pintar_cargo, 2048, (220, 206, 226), ropa.TINTA), ('Zapatillas', accesorios.zapatillas(), accesorios.pintar, 1536, (216, 190, 200), (40, 24, 38)),
-                                              ('Auriculares', accesorios.auriculares(), accesorios.pintar, 2048, (255, 255, 255), (34, 22, 36))):  # la luz y los reflejos del plástico ya van pintados
-        rgb = pintar_(ps, 256 if chico and nom == 'Cargo' else t)
+    for nom, prenda, t in (('Buzo', buzo_tela, tam), ('Cargo', cargo, 256 if chico else 2048)):
+        ps = prenda.piezas()
+        rgb = prenda.pintar(ps, t)
+        V, F, uv, N, W, formas = prenda.juntar(ps)
+        m = material(nom, imagen(nom.lower(), rgb), sombra=(220, 206, 226), corr=.35, toony=.92, contorno=.0013, col_contorno=ropa.TINTA, dos_caras=True)  # si un pliegue se da vuelta en un gesto, se ve tela y no el contorno
+        objeto(nom, V, F, uv, m, arm, W, N, formas)  # vrm.js mezcla las formas según hacia dónde apunta cada brazo y cada pierna
+    for nom, ps, t, sombra, linea in (('Zapatillas', accesorios.zapatillas(), 1536, (216, 190, 200), (40, 24, 38)), ('Auriculares', accesorios.auriculares(), 2048, (255, 255, 255), (34, 22, 36))):  # la luz y los reflejos del plástico ya van pintados
+        rgb = accesorios.pintar(ps, t)
         V, F, uv, N, W = ropa.juntar(ps)
-        m = material(nom, imagen(nom.lower(), rgb), sombra=sombra, corr=.35, toony=.92, contorno=.0012, col_contorno=linea, dos_caras=nom == 'Cargo')
+        m = material(nom, imagen(nom.lower(), rgb), sombra=sombra, corr=.35, toony=.92, contorno=.0012, col_contorno=linea)
         objeto(nom, V, F, uv, m, arm, {nombre(h): w for h, w in W.items()}, N)
 
 
@@ -296,9 +297,9 @@ def cabeza(arm, sombra=None):
     objeto('Cuello', V, F, uv, m_piel, arm, {nombre('neck'): 1 - k * 0.8, cab: k * 0.8})
 
 
-def normales_de_formas(ruta, malla):
-    """El exportador no escribe hacia dónde mira la tela en cada shape key: el contorno y las sombras seguían como en la T y
-    en los pliegues aparecían manchas negras. Las agrega al archivo ya exportado."""
+def terminar(ruta, telas):
+    """Lo que le falta y lo que le sobra al archivo ya exportado. No dice hacia dónde mira la tela en cada shape key (el contorno
+    y las sombras seguían como en la T y en los pliegues aparecían manchas negras) y trae 10 MB de datos que nadie usa."""
     with open(ruta, 'rb') as a:
         b = a.read()
     n = struct.unpack('<I', b[12:16])[0]
@@ -315,7 +316,7 @@ def normales_de_formas(ruta, malla):
             i, v = (j['bufferViews'][q[x]['bufferView']].get('byteOffset', 0) + q[x].get('byteOffset', 0) for x in ('indices', 'values'))
             out[np.frombuffer(d, {5123: '<u2', 5125: '<u4'}[q['indices']['componentType']], q['count'], i)] = np.frombuffer(d, tipo, q['count'] * c, v).reshape(-1, c)
         return out
-    for p in next(m for m in j['meshes'] if m['name'] == malla)['primitives']:
+    for p in [p for m in j['meshes'] if m['name'] in telas for p in m['primitives']]:
         V, F = leer(p['attributes']['POSITION']), leer(p['indices'], {5123: '<u2', 5125: '<u4'}[j['accessors'][p['indices']]['componentType']], 1).reshape(-1, 3).astype(int)
         _, w = np.unique(V.round(5), axis=0, return_inverse=True)
         w = w.ravel()
@@ -331,6 +332,32 @@ def normales_de_formas(ruta, malla):
             j['accessors'].append(dict(bufferView=len(j['bufferViews']) - 1, componentType=5126, count=len(V), type='VEC3'))
             t['NORMAL'] = len(j['accessors']) - 1
             d += c
+    prims = [p for m in j['meshes'] for p in m['primitives']]
+    for x, k in [(t, k) for p in prims for t in p.get('targets', []) for k in t]:  # una forma mueve una parte: se guardan solo esos puntos
+        D = leer(x[k])
+        i = np.nonzero(np.abs(D).max(1) > 1e-6)[0]
+        if 0 < len(i) < .7 * len(D):
+            a = {q: v for q, v in j['accessors'][x[k]].items() if q not in ('bufferView', 'byteOffset')}
+            a['sparse'] = dict(count=len(i), indices=dict(bufferView=len(j['bufferViews']), componentType=5125), values=dict(bufferView=len(j['bufferViews']) + 1))
+            for c in (i.astype('<u4').tobytes(), D[i].astype('<f4').tobytes()):
+                j['bufferViews'].append(dict(buffer=0, byteOffset=len(d), byteLength=len(c)))
+                d += c
+            j['accessors'].append(a)
+            x[k] = len(j['accessors']) - 1
+    usos = [(x, k) for p in prims for x in (p['attributes'], *p.get('targets', [])) for k in x] + [(p, 'indices') for p in prims] + [(s, 'inverseBindMatrices') for s in j['skins']]
+    datos = [(a, 'bufferView') for a in (j['accessors'][k] for k in sorted({x[k] for x, k in usos}))]
+    datos = [q for a, k in datos for q in ([(a, k)] if k in a else []) + [(a['sparse'][x], k) for x in ('indices', 'values') if 'sparse' in a]] + [(i, 'bufferView') for i in j['images']]
+    for lista, quienes in (('accessors', usos), ('bufferViews', datos)):
+        sirve = sorted({x[k] for x, k in quienes})
+        j[lista] = [j[lista][k] for k in sirve]
+        nuevo = {k: n for n, k in enumerate(sirve)}
+        for x, k in quienes:
+            x[k] = nuevo[x[k]]
+    todo, d = d, bytearray()
+    for v in j['bufferViews']:
+        c = todo[v.get('byteOffset', 0):v.get('byteOffset', 0) + v['byteLength']]
+        v['byteOffset'] = len(d)
+        d += c + bytes(-len(c) % 4)
     j['buffers'][0]['byteLength'] = len(d)
     t = json.dumps(j, ensure_ascii=False).encode()
     t += b' ' * (-len(t) % 4)
@@ -364,5 +391,5 @@ expresiones_vrm(arm)
 print(f'[nyra] armado en {time.time() - T0:.1f} s')
 r = bpy.ops.export_scene.vrm(filepath=SALIDA, armature_object_name=arm.name, ignore_warning=True)
 if 'sin_ropa' not in ARGS:
-    normales_de_formas(SALIDA, 'Buzo')
+    terminar(SALIDA, ('Buzo', 'Cargo'))
 print(f'[nyra] {r} {SALIDA} {os.path.getsize(SALIDA) / 1e6:.1f} MB en {time.time() - T0:.1f} s')

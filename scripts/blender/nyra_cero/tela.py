@@ -1,4 +1,6 @@
 """Herramientas para modelar la ropa con numpy: campos, superficies, tubos, pose de reposo, atlas y texturas por posición."""
+import json
+import os
 import numpy as np
 from cara import spline, suave
 
@@ -176,6 +178,43 @@ def tapa(V, F, anillo, centro=None):
     c = V[anillo].mean(0) if centro is None else centro
     k = len(V)
     return np.vstack([V, c]), np.vstack([F, [[a, b, k, k] for a, b in zip(anillo[:-1], anillo[1:])]])
+
+
+class Simulada:
+    """Prenda simulada como tela (GPT, en Blender) y pulida por pulir_*.py: malla en T, pesos, forma en cada pose y resortes."""
+    def __init__(s, archivo):
+        D = s.D = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), archivo))
+        s.V, s.F, s.HUESOS = D['V'].astype(float), D['F'].astype(int), [str(h) for h in D['huesos']]
+        s.SK = {k[3:]: D[k].astype(float) for k in D.files if k.startswith('sk_')}
+        s.W = np.zeros((len(s.V), len(s.HUESOS)))
+        np.put_along_axis(s.W, D['hueso'].astype(int), D['peso'].astype(float), 1)
+        s.soldado = np.unique(s.V.round(5), axis=0, return_inverse=True)[1].ravel()
+
+    def normales(s, X):
+        """Suaves, con las costuras de la malla cerradas."""
+        n = np.cross(X[s.F[:, 1]] - X[s.F[:, 0]], X[s.F[:, 2]] - X[s.F[:, 0]])
+        N = np.stack([np.bincount(s.soldado[s.F].ravel(), np.repeat(n[:, k], 3)) for k in range(3)], -1)
+        return unit(N)[s.soldado]
+
+    def juntar(s, ps):
+        """Después de pintar: malla en T, sus formas por pose y los pesos, con las caras partidas como pide la textura."""
+        n, caras, uv, k = 0, [], [], []
+        for p in ps:
+            caras.append(p['F2'] + n)
+            uv.append(p['uv2'])
+            k.append(p['k'][p['i']])
+            n += len(p['i'])
+        k = np.concatenate(k)
+        return s.V[k], np.concatenate(caras), np.concatenate(uv), s.normales(s.V)[k], {h: s.W[k, i] for i, h in enumerate(s.HUESOS) if s.W[k, i].max() > 0}, {q: (s.V + d)[k] for q, d in s.SK.items()}
+
+    def cadenas(s):
+        """Huesos con resorte."""
+        J, out = {str(h): p for h, p in zip(s.D['sec'], s.D['juntas'])}, {}
+        for c in json.loads(str(s.D['resortes'])):
+            hs, punta = c['huesos'], c['nombre'] + '_end'
+            P = [J[h] for h in hs]
+            out[c['nombre']] = dict(nombre=hs + [punta], juntas=np.array(P + [J.get(punta, P[-1] + (P[-1] - P[-2]) * .8)]), padre=c['padre'], rigidez=[c['rigidez']], freno=c['freno'], gravedad=c['gravedad'])
+        return out
 
 
 # --- Atlas -------------------------------------------------------------------------------------------------------------

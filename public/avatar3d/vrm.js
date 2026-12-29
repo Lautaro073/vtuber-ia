@@ -856,28 +856,30 @@ function createFollow(f, z) {
 // Torso y cabeza más pesados, brazos y manos más ligeros, dedos casi al instante
 const FOLLOW = name => /Index|Middle|Ring|Little|Thumb/.test(name) ? [5, 0.9] : /Arm|Hand/.test(name) ? [3.4, 0.8] : /Leg|Foot|Toes|hips/.test(name) ? [3.6, 1] : [2.8, 0.85];
 
-// Buzo simulado como tela (Cero): cada shape key es cómo queda la tela en una pose del brazo y acá se mezclan según hacia
-// dónde apunta. Direcciones respecto del pecho: x hacia afuera, y hacia arriba, z hacia adelante. La cuenta es la misma de
+// Buzo y cargo simulados como tela (Cero): cada shape key es cómo queda la tela en una pose del brazo o de la pierna y acá se
+// mezclan según hacia dónde apunta. Direcciones respecto del pecho: x hacia afuera, y hacia arriba, z hacia adelante. La cuenta es la misma de
 // scripts/blender/nyra_cero/pulir_buzo.py
 const CLOTH_POSES = { BrazoAbajo: [0.3157, -0.9489, 0], BrazoArriba: [0.5, 0.866, 0], BrazoAdelante: [0, 0, 1] };
 function createCloth(vrm) {
-  let mesh = null;
-  vrm.scene.traverse(o => { if (o.morphTargetDictionary?.BrazoAbajo_L !== undefined) mesh = o; });
-  if (!mesh) return null;
+  const meshes = [];
+  vrm.scene.traverse(o => { if (['BrazoAbajo_L', 'Rodilla_L'].some(n => o.morphTargetDictionary?.[n] !== undefined)) meshes.push(o); });
+  if (!meshes.length) return null;
   // en los pliegues que quedan del revés el contorno se dibujaba por delante de la tela, como una mancha negra: va unos mm más atrás
-  for (const m of [].concat(mesh.material || [])) if (m.isOutline) { m.polygonOffset = true; m.polygonOffsetUnits = 2000; }
+  for (const m of meshes.flatMap(o => o.material || [])) if (m.isOutline) { m.polygonOffset = true; m.polygonOffsetUnits = 2000; }
   const poses = Object.entries(CLOTH_POSES).map(([name, d]) => [name, new THREE.Vector3(...d)]);
-  const T = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), deg = 180 / Math.PI;
-  const arms = [['left', 'L', 1], ['right', 'R', -1]].map(([n, l, side]) => ({ l, side, bones: ['Shoulder', 'UpperArm', 'LowerArm'].map(b => vrm.humanoid.getNormalizedBoneNode(n + b)) }));
+  const T = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), deg = 180 / Math.PI, { clamp } = THREE.MathUtils;
+  const limbs = names => [['left', 'L', 1], ['right', 'R', -1]].map(([n, l, side]) => ({ l, side, bones: names.map(b => vrm.humanoid.getNormalizedBoneNode(n + b)) }));
+  const arms = limbs(['Shoulder', 'UpperArm', 'LowerArm']), legs = limbs(['UpperLeg', 'LowerLeg']);
   const up = new THREE.Vector3(), low = new THREE.Vector3(), lift = new THREE.Vector3(), was = new THREE.Quaternion(), q = new THREE.Quaternion();
-  const set = (name, w) => { mesh.morphTargetInfluences[mesh.morphTargetDictionary[name]] = w; };
+  const lap = (front, a) => clamp(1 - Math.abs(Math.min(front, 90) - a) / 30, 0, 1);
+  const set = (name, w) => { for (const o of meshes) if (o.morphTargetDictionary[name] !== undefined) o.morphTargetInfluences[o.morphTargetDictionary[name]] = w; };
   return () => {
     for (const { l, side, bones: [sh, ua, la] } of arms) {
       up.set(side, 0, 0).applyQuaternion(ua.quaternion).applyQuaternion(sh.quaternion);
       low.set(side, 0, 0).applyQuaternion(la.quaternion).applyQuaternion(ua.quaternion).applyQuaternion(sh.quaternion);
       // la clavícula sube con el brazo (12° en horizontal, 30° bien arriba) y el brazo conserva su dirección
-      const k = smooth((Math.asin(THREE.MathUtils.clamp(up.y, -1, 1)) * deg + 60) / 150) * 34 / deg;
-      const extra = k - Math.max(0, Math.asin(THREE.MathUtils.clamp(lift.set(side, 0, 0).applyQuaternion(sh.quaternion).y, -1, 1))); // lo que el gesto ya la subió cuenta
+      const k = smooth((Math.asin(clamp(up.y, -1, 1)) * deg + 60) / 150) * 34 / deg;
+      const extra = k - Math.max(0, Math.asin(clamp(lift.set(side, 0, 0).applyQuaternion(sh.quaternion).y, -1, 1))); // lo que el gesto ya la subió cuenta
       if (extra > 0) {
         was.copy(sh.quaternion);
         sh.quaternion.premultiply(q.setFromAxisAngle(Z, side * extra));
@@ -887,8 +889,23 @@ function createCloth(vrm) {
       const near = d => 1 / Math.max(up.angleTo(d) * deg, 0.01) ** 3;
       const w = poses.map(([, d]) => near(d)), sum = w.reduce((a, b) => a + b, near(T));
       poses.forEach(([name], i) => set(`${name}_${l}`, w[i] / sum));
-      set(`Codo_${l}`, THREE.MathUtils.clamp((up.angleTo(low) * deg - 8.6) / 101.4, 0, 1.15));
+      set(`Codo_${l}`, clamp((up.angleTo(low) * deg - 8.6) / 101.4, 0, 1.15));
     }
+    // piernas, respecto de la cadera: 1 es la pose con que se simuló (90° adelante, 30° atrás, 35° afuera, rodilla a 120°)
+    let both = 180;
+    for (const { l, side, bones: [ul, ll] } of legs) {
+      up.set(0, -1, 0).applyQuaternion(ul.quaternion);
+      low.set(0, -1, 0).applyQuaternion(ll.quaternion).applyQuaternion(ul.quaternion);
+      const front = Math.atan2(up.z, -up.y) * deg;
+      set(`MusloAdelante_${l}`, clamp(front / 90, 0, 1.2));
+      set(`MusloAtras_${l}`, clamp(-front / 30, 0, 1.2));
+      set(`MusloAfuera_${l}`, clamp(Math.asin(clamp(side * up.x, -1, 1)) * deg / 35, 0, 1.1));
+      set(`Rodilla_${l}`, clamp(up.angleTo(low) * deg / 120, 0, 1.15));
+      // y el buzo apoyado en el muslo: está simulado a 30, 60 y 90° y entre medio pasa de una forma a la otra
+      for (const a of [30, 60, 90]) set(`Ruedo${a}_${l}`, lap(front, a));
+      both = Math.min(both, front);
+    }
+    for (const a of [60, 90]) set(`RuedoDos${a}`, lap(both, a)); // las dos piernas arriba no son la suma de cada una
   };
 }
 

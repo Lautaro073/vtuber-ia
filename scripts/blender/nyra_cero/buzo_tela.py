@@ -1,21 +1,15 @@
 """El buzo que se mueve como tela. La malla y su forma en cada pose salen de una simulación (GPT, en Blender) pulida por
 pulir_buzo.py; acá se parte en las piezas de ropa.py para pintarla con las mismas sombras y se arman sus resortes."""
-import json
-import os
 import re
 import numpy as np
 from cara import suave
 import ropa
 from ropa import I, ang, brazo, eje, largo_en_brazo, sisa
-from tela import BRAZOS, FUERA, _pinta_tris, unit
+from tela import BRAZOS, FUERA, Simulada, _pinta_tris, unit
 
-D = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'buzo_tela.npz'))
-V, F, PIEZA, HUESOS = D['V'].astype(float), D['F'].astype(int), D['pieza'], [str(h) for h in D['huesos']]
-SK = {k[3:]: D[k].astype(float) for k in D.files if k.startswith('sk_')}
-W = np.zeros((len(V), len(HUESOS)))
-np.put_along_axis(W, D['hueso'].astype(int), D['peso'].astype(float), 1)
-_, _soldado = np.unique(V.round(5), axis=0, return_inverse=True)
-_soldado = _soldado.ravel()
+PRENDA = Simulada('buzo_tela.npz')
+D, V, F, W, HUESOS, SK, _soldado = PRENDA.D, PRENDA.V, PRENDA.F, PRENDA.W, PRENDA.HUESOS, PRENDA.SK, PRENDA.soldado
+PIEZA, normales, juntar, cadenas = D['pieza'], PRENDA.normales, PRENDA.juntar, PRENDA.cadenas
 
 
 def _en_brazo(h):
@@ -33,13 +27,6 @@ def abajo():
         R, t = BRAZOS.get(_en_brazo(h), (np.eye(3), np.zeros(3)))
         out += W[:, k, None] * (X @ R.T + t)
     return out
-
-
-def normales(X):
-    """Suaves, con las costuras de la malla cerradas."""
-    n = np.cross(X[F[:, 1]] - X[F[:, 0]], X[F[:, 2]] - X[F[:, 0]])
-    N = np.stack([np.bincount(_soldado[F].ravel(), np.repeat(n[:, k], 3)) for k in range(3)], -1)
-    return unit(N)[_soldado]
 
 
 def cortar(f, t, periodo):
@@ -159,28 +146,6 @@ def pintar(ps, tam):
     return rgb
 
 
-def juntar(ps):
-    """Después de pintar: malla en T, sus formas por pose y los pesos, con las caras partidas como pide la textura."""
-    n, caras, uv, k = 0, [], [], []
-    for p in ps:
-        caras.append(p['F2'] + n)
-        uv.append(p['uv2'])
-        k.append(p['k'][p['i']])
-        n += len(p['i'])
-    k = np.concatenate(k)
-    return V[k], np.concatenate(caras), np.concatenate(uv), normales(V)[k], {h: W[k, i] for i, h in enumerate(HUESOS) if W[k, i].max() > 0}, {q: (V + d)[k] for q, d in SK.items()}
-
-
-def cadenas():
-    """Huesos con resorte: cordones, capucha, ruedo y caída de las mangas."""
-    J, out = {str(h): p for h, p in zip(D['sec'], D['juntas'])}, {}
-    for c in json.loads(str(D['resortes'])):
-        hs, punta = c['huesos'], c['nombre'] + '_end'
-        P = [J[h] for h in hs]
-        out[c['nombre']] = dict(nombre=hs + [punta], juntas=np.array(P + [J.get(punta, P[-1] + (P[-1] - P[-2]) * .8)]), padre=c['padre'], rigidez=[c['rigidez']], freno=c['freno'], gravedad=c['gravedad'])
-    return out
-
-
 if __name__ == '__main__':
     ps = piezas()
     falta = {'Torso', 'MangaL', 'MangaR', 'PunoL', 'PunoR', 'Elastico', 'Cuello', 'Capucha', 'EscoteL', 'EscoteR', 'Bolsillo', 'CordonL', 'CordonR', 'PunteraL', 'PunteraR'} ^ {p['nom'] for p in ps}
@@ -198,5 +163,5 @@ if __name__ == '__main__':
         mal = (Z[y, x] != k) | (np.linalg.norm(P[y, x] - p['V'][p['i']][p['F2'][:, :3]].mean(1), axis=1) > .014)
         assert mal.mean() < .12, f"{p['nom']}: la textura se pisa en el {mal.mean():.0%} de las caras"
     Vt, f, uv, N, w, formas = juntar(ps)
-    assert abs(sum(w.values()) - 1).max() < 1e-4 and uv.min() >= 0 and uv.max() <= 1 and len(formas) == 8
+    assert abs(sum(w.values()) - 1).max() < 1e-4 and uv.min() >= 0 and uv.max() <= 1 and len(formas) == 20
     print('buzo de tela ok', len(Vt), 'vértices', len(f), 'triángulos;', len(cadenas()), 'cadenas')

@@ -1,92 +1,32 @@
-"""Pantalón cargo: patas anchas que se amontonan sobre las zapatillas, dobladillo inclinado y bolsillos con solapa."""
+"""El cargo que se mueve como tela. La malla y su forma en cada pose salen de una simulación (GPT, en Blender) pulida por
+pulir_cargo.py; acá se parte en piezas y se le pintan las sombras y las costuras de las hojas."""
 import numpy as np
 from cara import suave
 from pintar import Lienzo
-from ropa import E, EP, LUZ, TINTA, a_px, cel, mezcla_vistas, relieve
-from tela import _pinta_tris, atlas, con_medios, curva, normales, rejilla, rellenar, superficie, unir, unit
+from ropa import E, EP, LUZ, TINTA, a_px, cel, mezcla_vistas
+from tela import Simulada, _pinta_tris, atlas, rellenar, unit
 
-# altura, borde de afuera, borde de adentro, adelante, atrás (promedio de las dos patas y de los dos perfiles)
-PATA = [(.085, .160, .013, -.050, .128), (.117, .174, .008, -.056, .143), (.150, .187, .005, -.061, .152), (.190, .194, .004, -.070, .161), (.228, .197, .004, -.078, .162), (.266, .196, .005, -.083, .160),
-        (.338, .183, .006, -.083, .149), (.449, .182, .007, -.088, .141), (.560, .186, .0065, -.084, .132), (.620, .180, .006, -.085, .126), (.670, .172, .005, -.086, .122), (.705, .163, -.006, -.086, .121), (.735, .154, -.012, -.086, .120), (.765, .145, -.020, -.085, .117), (.785, .136, -.028, -.083, .113), (.805, .126, -.034, -.080, .108), (.870, .116, -.040, -.074, .104), (.935, .110, -.040, -.066, .098)]
-_pata = curva(PATA)
-baja = lambda P: P[..., 2] + .30 * (P[..., 1] - .035) * (1 - suave((P[..., 2] - .09) / .13))  # el ruedo cae hacia atrás
+PRENDA = Simulada('cargo_tela.npz')
+juntar, cadenas = PRENDA.juntar, PRENDA.cadenas
 
 
-def pata(P, lado=1, mas=0.0):
-    z = baja(P)
-    a, b, yf, yb = _pata(z)
-    x = P[..., 0] * lado
-    m, xc, d, yc = (a - b) / 2 + mas, (a + b) / 2, (yb - yf) / 2 + mas, (yb + yf) / 2
-    r = ((np.abs(x - xc) / m) ** 2.35 + (np.abs(P[..., 1] - yc) / d) ** 2.35) ** (1 / 2.35)
-    return np.maximum((r - 1) * np.minimum(m, d), np.maximum(PATA[0][0] - z, z - PATA[-1][0]))
-
-
-pantalon = lambda P: unir(pata(P), pata(P, -1), .030 * suave((P[..., 2] - .66) / .08) + .0001)
-
-
-def pesos(V):
-    cad, izq = suave((V[:, 2] - .745) / .13), suave(.5 + V[:, 0] / .05 * (1 + 6 * (V[:, 2] < .66)))
-    rod = suave((.5154 + .075 - V[:, 2]) / .15)
-    w = {'hips': cad}
-    for n, q in (('left', izq), ('right', 1 - izq)):
-        w[n + '_upper_leg'], w[n + '_lower_leg'] = (1 - cad) * q * (1 - rod), (1 - cad) * q * rod
-    return w
-
-
-def radial(lado, fi, z, campo):
-    """Punto de la superficie mirando desde el eje de la pata hacia fi (0 = afuera, + = atrás)."""
-    a, b, yf, yb = _pata(z)
-    c = np.stack([lado * (a + b) / 2, (yf + yb) / 2, z], -1)
-    d = np.stack([lado * np.cos(fi), np.sin(fi), 0 * fi], -1)
-    r = np.full(np.shape(z), .20)
-    for _ in range(40):
-        r = r - np.clip(campo(c + d * r[..., None]), -.02, .02) * .8
-    return c + d * r[..., None], d
-
-
-def cargo():
-    out = []
-
-    def pieza(nom, V, F, N=None, **o):
-        n = normales(V, F)
-        out.append(dict(nom=nom, V=V, F=F, N=n if N is None else N, W=con_medios(pesos(V)), **o))
-
-    V, F, N = superficie(pantalon, (-.225, -.115, .0), (.225, .185, .95), .0115)
-    pieza('Pantalon', V + N * (.020 * (relieve(mezcla_vistas, V, N) - .52) * suave((V[:, 2] - .10) / .05))[:, None], F, N)
-    for lado in (1, -1):
-        c = 'L' if lado > 0 else 'R'
-        # dobladillo
-        a = np.linspace(0, 2 * np.pi, 52, endpoint=False)
-        zz, mas = np.array([.100, .0975, .092, .078, .062, .0555, .054, .058, .080, .082]), np.array([-.004, .004, .0075, .0085, .0075, .004, -.002, -.007, -.010, -.048])  # las últimas dos lo cierran por dentro
-        A, B, yf, yb = _pata(np.full(10, .080))
-        sup = lambda q: np.sign(q) * np.abs(q) ** .86
-        x = (A + B)[:, None] / 2 + ((A - B) / 2 + mas)[:, None] * sup(np.cos(a))
-        y = (yf + yb)[:, None] / 2 + ((yb - yf) / 2 + mas)[:, None] * sup(np.sin(a))
-        P = np.stack([lado * x, y, zz[:, None] - .30 * (y - .035)], -1)
-        V, F, uv = rejilla(P, True)
-        if np.mean((normales(V, F) * (V - [lado * .087, .035, .08])).sum(-1)) < 0:
-            F = F[:, ::-1]
-        N = normales(V, F)
-        b = np.arange(10) * 53
-        N[b] = N[b + 52] = unit(N[b] + N[b + 52])
-        pieza('Ruedo' + c, V, F, N, uv=uv)
-        # bolsillo con fuelle y solapa: dos parches apoyados en el costado
-        for nom, (f0, f1, z0, z1), alto in (('Fuelle', (-1.20, .52, .497, .634), .0085), ('Solapa', (-1.23, .55, .621, .676), .0125)):
-            u, v = np.concatenate([[0, .004], np.linspace(.03, .97, 26), [.996, 1]]), np.concatenate([[0, .01], np.linspace(.06, .94, 10), [.99, 1]])
-            fi, z = np.meshgrid(f0 + (f1 - f0) * u, z0 + (z1 - z0) * v)
-            P, d = radial(lado, fi, z, pantalon)
-            sube = np.full(fi.shape, alto)
-            sube[[0, -1]], sube[:, [0, -1]] = -.006, -.006
-            P = P + d * sube[..., None]
-            V, F, _ = rejilla(P)
-            if np.mean((normales(V, F) * d.reshape(-1, 3)).sum(-1)) < 0:
-                F = F[:, ::-1]
-            uv = np.stack([(np.repeat(u[None], len(v), 0) * .150).ravel(), z.ravel()], -1)
-            pieza(nom + c, V, F, uv=uv, tira=np.stack([np.repeat(u[None], len(v), 0).ravel(), np.repeat(v[:, None], len(u), 1).ravel()], -1), escala=1.25)
+def piezas():
+    """Pantalón, ruedos, bolsillos con fuelle y solapas. `k` dice qué vértice de la malla es cada uno."""
+    D, F, N, out = PRENDA.D, PRENDA.F, PRENDA.normales(PRENDA.V), []
+    for n, nom in enumerate(D['nombres']):
+        m = D['pieza'][F[:, 0]] == n
+        q, g = np.unique(np.column_stack([F[m].ravel(), D['uv'][m].reshape(-1, 2), D['tira'][m].reshape(-1, 2)]), axis=0, return_inverse=True)
+        k, g = q[:, 0].astype(int), g.reshape(-1, 3)
+        p = dict(nom=str(nom), k=k, V=PRENDA.V[k], N=N[k], F=np.column_stack([g, g[:, 2]]))
+        if nom != 'Pantalon':
+            p['uv'] = q[:, 1:3]
+        if nom[:-1] in ('Fuelle', 'Solapa'):
+            p.update(tira=q[:, 3:], escala=1.25)
+        out.append(p)
     return out
 
 
-def pintar_cargo(piezas, tam):
+def pintar(piezas, tam):
     P, N, Z = atlas(piezas, tam)
     N = unit(N)
     n = {p['nom']: k for k, p in enumerate(piezas)}
@@ -145,8 +85,11 @@ def pintar_cargo(piezas, tam):
 
 
 if __name__ == '__main__':
-    ps = cargo()
-    for p in ps:
-        assert abs(sum(p['W'].values()) - 1).max() < 1e-6 and (normales(p['V'], p['F']) * p['N']).sum(-1).mean() > .6, p['nom']
-    assert np.isfinite(pintar_cargo(ps, 384)).all()
-    print('cargo ok', len(ps), 'piezas', sum(len(p['V']) for p in ps), 'vértices')
+    ps = piezas()
+    assert {p['nom'] for p in ps} == {'Pantalon', 'RuedoL', 'RuedoR', 'FuelleL', 'FuelleR', 'SolapaL', 'SolapaR'} and sum(len(p['F']) for p in ps) == len(PRENDA.F)
+    assert np.isfinite(pintar(ps, 384)).all()
+    V, F, uv, N, W, formas = juntar(ps)
+    assert abs(sum(W.values()) - 1).max() < 1e-4 and uv.min() >= 0 and uv.max() <= 1 and len(formas) == 8
+    X = V[F[:, :3]]
+    assert not ((X[..., 2].max(1) < .62) & (X[..., 0].min(1) < .003) & (X[..., 0].max(1) > -.003)).any(), 'una cara une las dos patas'
+    print('cargo ok', len(V), 'vértices', len(F), 'triángulos;', len(cadenas()), 'cadenas')
