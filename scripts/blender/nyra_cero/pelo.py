@@ -1,11 +1,11 @@
-"""Pelo de NYRA. Dos maneras de definir un mechón:
+"""Pelo de NYRA. Tres maneras de definir un mechón:
 
 * Los de adelante están calcados del retrato: puntos (x, y, ancho) en px, de la raíz a la punta. La profundidad sale de la
   superficie del peinado, más `alza` en mm hacia afuera (un número o uno por punto), o de `y=[...]` en mm. `atras` corre la
   punta esos mm hacia la nuca, para que de costado también se vea como mechón y no de punta.
-* Costados y nuca van por capas: cada mechón nace en el remolino, corre pegado a la masa de pelo hasta una dirección
-  (azimut, elevación) y ahí se despega con su gancho. Como todos siguen la misma superficie, se ven bien desde cualquier
-  lado. Cada mechón ancho se abre en 2 o 3 puntas (`hijos`), que es lo que da mechones grandes y no hebras.
+* Costados y nuca, calcados igual pero de la hoja de seis vistas. Encima de los gruesos salen los medianos y los finos (ACOMPANAN).
+* El relleno, por capas: nace en el remolino, corre pegado a la masa de pelo hasta una dirección (azimut, elevación) y ahí se
+  despega. Tapa lo que se vería entre mechón y mechón.
 
 Opciones comunes: desde / abre = dónde se despega y dónde se separa de sus hermanos, lima=(desde, hasta) del largo, crema=1 (lima lavada), hondo=0..1 (capa de abajo, oscura).
 """
@@ -122,16 +122,16 @@ m('r1c', 'F', [(838, 480, 12), (818, 550, 24), (798, 605, 24), (775, 645, 18), (
 m('r1d', 'F', [(806, 610, 12), (795, 655, 14), (787, 690, 12), (776, 706, 7), (757, 714, 0)], -10, lima=(0, 1))
 m('r1e', 'F', [(866, 470, 12), (866, 540, 15), (853, 600, 15), (844, 640, 13), (831, 672, 9), (806, 694, 0)], -8, lima=(.45, 1))
 # --- Costados que se ven de frente: calcados, apoyados en la masa de pelo y con la punta corrida hacia atrás ----------
-m('s3', 'F', [(656, 160, 6), (614, 143, 20), (556, 143, 36), (502, 167, 44), (455, 210, 46), (410, 261, 44), (365, 303, 38), (320, 329, 28), (282, 340, 19), (250, 331, 11), (228, 305, 0)], 9, cam=.25, gordo=1.8, grueso=1.1, atras=50)
-m('s4', 'F', [(652, 160, 6), (592, 148, 18), (532, 180, 30), (484, 235, 38), (445, 297, 44), (405, 362, 46), (364, 417, 40), (321, 458, 30), (277, 485, 19), (240, 480, 11), (214, 455, 0)], 3, cam=.25, gordo=1.8, grueso=1.1, atras=46)
-m('s5', 'F', [(650, 158, 5), (585, 150, 16), (520, 195, 26), (470, 265, 34), (432, 335, 38), (400, 400, 38), (376, 455, 36), (362, 505, 31), (366, 542, 24), (386, 566, 16), (416, 577, 9), (448, 563, 0)], -3, cam=.25, gordo=1.5, grueso=1.1, atras=14)
+m('s3', 'F', [(656, 160, 6), (614, 143, 20), (556, 143, 36), (502, 167, 44), (455, 210, 46), (410, 261, 44), (365, 303, 38), (320, 329, 28), (282, 340, 19), (250, 331, 11), (228, 305, 0)], 9, cam=.25, gordo=1.8, grueso=1.1, atras=92, cara=1.79)
+m('s4', 'F', [(652, 160, 6), (592, 148, 18), (532, 180, 30), (484, 235, 38), (445, 297, 44), (405, 362, 46), (364, 417, 40), (321, 458, 30), (277, 485, 19), (240, 480, 11), (214, 455, 0)], 3, cam=.25, gordo=1.8, grueso=1.1, atras=88, cara=1.74)
+m('s5', 'F', [(650, 158, 5), (585, 150, 16), (520, 195, 26), (470, 265, 34), (432, 335, 38), (400, 400, 38), (376, 455, 36), (362, 505, 31), (366, 542, 24), (386, 566, 16), (416, 577, 9), (448, 563, 0)], -3, cam=.25, gordo=1.5, grueso=1.1, atras=46)
 m('s6', 'F', [(520, 210, 16), (470, 300, 28), (440, 390, 32), (425, 465, 32), (402, 535, 30), (373, 587, 22), (340, 619, 13), (308, 632, 8), (281, 612, 0)], -10, lima=(.78, 1), crema=1, atras=44, hunde=.034)
 m('s6b', 'F', [(540, 200, 14), (490, 290, 30), (455, 380, 38), (430, 460, 40), (412, 530, 34), (398, 590, 18), (385, 640, 0)], -18, lima=(.84, 1), hondo=.6, atras=20)
-m('s10', 'F', [(668, 142, 6), (636, 117, 20), (574, 109, 34), (505, 125, 42), (445, 165, 44), (398, 212, 42), (365, 260, 36), (347, 305, 28), (342, 350, 18), (352, 392, 0)], 3, cam=.25, gordo=1.7, grueso=1.1, atras=30)
-m('s11', 'F', [(674, 128, 6), (645, 98, 18), (590, 88, 30), (525, 100, 36), (465, 130, 38), (415, 172, 34), (378, 218, 26), (352, 262, 16), (338, 305, 0)], -7, cam=.25, gordo=1.7, grueso=1.1, atras=40)
-m('r2', 'F', [(662, 150, 6), (702, 131, 22), (756, 146, 32), (800, 191, 38), (836, 243, 40), (862, 300, 38), (885, 355, 34), (906, 400, 28), (933, 432, 20), (965, 446, 12), (1002, 439, 0)], 6, cam=.25, gordo=1.7, grueso=1.1, atras=48)
-m('r3', 'F', [(669, 134, 6), (714, 111, 26), (776, 127, 34), (826, 174, 36), (868, 231, 35), (905, 283, 32), (940, 319, 28), (975, 333, 23), (1005, 320, 13), (1022, 280, 0)], 4, cam=.25, gordo=1.75, grueso=1.1, atras=50)
-m('r4', 'F', [(700, 128, 8), (780, 141, 20), (845, 198, 30), (888, 264, 36), (921, 325, 38), (958, 374, 38), (996, 421, 31), (1022, 470, 21), (1031, 513, 13), (1022, 546, 8), (999, 565, 0)], 0, cam=.25, gordo=1.6, grueso=1.1, atras=44)
+m('s10', 'F', [(668, 142, 6), (636, 117, 20), (574, 109, 34), (505, 125, 42), (445, 165, 44), (398, 212, 42), (365, 260, 36), (347, 305, 28), (342, 350, 18), (352, 392, 0)], 3, cam=.25, gordo=1.7, grueso=1.1, atras=52, cara=1.43)
+m('s11', 'F', [(674, 128, 6), (645, 98, 18), (590, 88, 30), (525, 100, 36), (465, 130, 38), (415, 172, 34), (378, 218, 26), (352, 262, 16), (338, 305, 0)], -7, cam=.25, gordo=1.7, grueso=1.1, atras=60, cara=1.3)
+m('r2', 'F', [(662, 150, 6), (702, 131, 22), (756, 146, 32), (800, 191, 38), (836, 243, 40), (862, 300, 38), (885, 355, 34), (906, 400, 28), (933, 432, 20), (965, 446, 12), (1002, 439, 0)], 6, cam=.25, gordo=1.7, grueso=1.1, atras=84, cara=1.78)
+m('r3', 'F', [(669, 134, 6), (714, 111, 26), (776, 127, 34), (826, 174, 36), (868, 231, 35), (905, 283, 32), (940, 319, 28), (975, 333, 23), (1005, 320, 13), (1022, 280, 0)], 4, cam=.25, gordo=1.75, grueso=1.1, atras=94, cara=1.82)
+m('r4', 'F', [(700, 128, 8), (780, 141, 20), (845, 198, 30), (888, 264, 36), (921, 325, 38), (958, 374, 38), (996, 421, 31), (1022, 470, 21), (1031, 513, 13), (1022, 546, 8), (999, 565, 0)], 0, cam=.25, gordo=1.6, grueso=1.1, atras=74, cara=1.4)
 m('r6', 'F', [(800, 180, 12), (860, 260, 24), (900, 330, 32), (930, 400, 34), (952, 460, 30), (965, 516, 0)], -6, hondo=.1, atras=16, hunde=.034)
 m('r7', 'F', [(870, 400, 14), (890, 470, 30), (905, 535, 36), (905, 585, 34), (888, 620, 25), (868, 641, 14), (844, 653, 0)], -12, lima=(.42, 1), atras=14, hunde=.034)
 m('r8', 'F', [(905, 500, 20), (912, 560, 32), (898, 620, 28), (880, 665, 20), (885, 692, 12), (916, 706, 0)], -16, lima=(.3, 1), hondo=.15, atras=16, hunde=.034)
@@ -141,47 +141,136 @@ m('r11', 'F', [(915, 570, 16), (909, 625, 22), (914, 656, 20), (930, 676, 13), (
 # --- Remolino y rulos sueltos de la silueta -------------------------------------------------------------------------
 m('raya', 'X', [(0, -74, 1564, 7), (1, -58, 1570, 11), (3, -38, 1577, 12), (7, -18, 1586, 12), (12, 4, 1593, 7)], hondo=1.25, gordo=1)  # fondo oscuro de la raya
 m('ahoge', 'X', [(17, -2, 1598, 9), (20, 4, 1629, 18), (16, 22, 1651, 22), (4, 46, 1661, 20), (-17, 71, 1658, 15), (-40, 92, 1644, 11), (-58, 106, 1622, 6), (-70, 113, 1596, 0)], gordo=1.1, grueso=1.3)
-m('cu1', 'F', [(505, 170, 10), (440, 162, 20), (385, 174, 20), (340, 205, 15), (308, 240, 10), (296, 275, 7), (301, 298, 0)], 0, y=[62, 76, 92, 108, 122, 132, 136], grueso=1.5, hunde=.034)
-m('cu2', 'F', [(390, 325, 24), (335, 348, 24), (288, 368, 18), (259, 400, 13), (253, 430, 10), (266, 450, 6), (293, 455, 0)], -4, y=[96, 102, 110, 120, 130, 136, 134], grueso=1.5, hunde=.034)
-m('cu3', 'F', [(400, 420, 24), (345, 472, 28), (301, 508, 26), (279, 545, 18), (283, 575, 13), (302, 595, 7), (333, 590, 0)], -6, y=[90, 98, 108, 118, 126, 130, 128], grueso=1.5, hunde=.034)
-m('r13', 'F', [(760, 120, 16), (810, 145, 24), (862, 183, 26), (912, 217, 22), (946, 252, 14), (963, 284, 9), (964, 306, 0)], 2, y=[26, 44, 66, 90, 110, 124, 132], grueso=1.5, hunde=.034)
-m('r14', 'F', [(930, 290, 16), (980, 338, 16), (1012, 374, 12), (1027, 410, 9), (1023, 441, 2)], -10, y=[104, 114, 126, 136, 142], hunde=.034)
-m('r5', 'F', [(850, 300, 14), (885, 380, 24), (915, 440, 24), (945, 493, 22), (970, 525, 17), (995, 538, 12), (1017, 527, 7), (1026, 504, 0)], -8, y=[80, 94, 108, 120, 130, 136, 136, 132], grueso=1.5, hunde=.034)
+m('cu1', 'F', [(640, 158, 5), (570, 156, 9), (505, 166, 12), (440, 162, 13), (385, 174, 13), (340, 205, 10), (308, 240, 7), (296, 275, 5), (301, 298, 0)], 0, y=[4, 30, 56, 74, 88, 98, 106, 110, 111], grueso=2.1, hunde=.010)
+m('cu2', 'F', [(390, 325, 13), (335, 348, 13), (288, 368, 10), (259, 400, 7), (253, 430, 6), (266, 450, 3), (293, 455, 0)], -4, y=[92, 96, 101, 107, 115, 126, 141], grueso=2.4, hunde=.034)
+m('cu3', 'F', [(400, 420, 13), (345, 472, 15), (301, 508, 14), (279, 545, 10), (283, 575, 7), (302, 595, 4), (333, 590, 0)], -6, y=[88, 92, 98, 106, 116, 128, 143], grueso=2.4, hunde=.034)
+m('r13', 'F', [(668, 150, 5), (712, 134, 9), (760, 128, 12), (810, 145, 15), (862, 183, 16), (912, 217, 14), (946, 252, 9), (963, 284, 6), (964, 306, 0)], 2, y=[4, 22, 42, 60, 76, 89, 98, 104, 106], grueso=2.1, hunde=.010)
+m('r14', 'F', [(930, 290, 10), (980, 338, 10), (1012, 374, 7), (1027, 410, 5), (1023, 441, 1)], -10, y=[92, 99, 108, 120, 137], grueso=2.4, hunde=.034)
+m('r5', 'F', [(850, 300, 8), (885, 380, 13), (915, 440, 13), (945, 493, 12), (970, 525, 9), (995, 538, 7), (1017, 527, 4), (1026, 504, 0)], -8, y=[78, 86, 94, 102, 112, 123, 135, 148], grueso=2.4, hunde=.034)
 
-# --- Capa de arriba: mechones anchos del remolino a la mitad de la cabeza. Una punta se despega en gancho, la otra cae
-capa('a1', -113, -6, 60, 2, 1, (70, 40), -16, desde=.50, arco=12)
-capa('a2', -109, -27, 56, 2, 1, (92, 34), -34, desde=.60, arco=10)
-capa('a3', -135, -12, 62, 2, 6, (108, 34), 10, desde=.62, abre=.40, arco=9)
-capa('a4', -159, -18, 58, 2, 4, (74, 6), 26, desde=.70, abre=.40, arco=5)
-capa('a5', 180, -17, 62, 3, 6, (30, -4, 24), 34, desde=.68, abre=.40)
-capa('a6', 159, -16, 58, 2, 4, (74, 6), -26, desde=.69, abre=.40, arco=5)
-capa('a7', 135, -10, 62, 2, 6, (108, 34), -10, desde=.61, abre=.40, arco=9)
-capa('a8', 113, -2, 58, 2, 1, (70, 40), 16, desde=.50, arco=12)
-capa('a9', 109, -26, 54, 2, 1, (90, 34), 34, desde=.60, arco=10)
-capa('a10', -141, 14, 36, 1, 9, 88, -12, desde=.62, arco=8)
-capa('a11', 120, 15, 32, 1, 8, 62, 26, desde=.62, arco=8)
-# --- Capa del medio: tapa los huecos de la de arriba y asoma por debajo ---------------------------------------------
+# --- Nuca y costados: calcados de la hoja de seis vistas, en px de esa hoja -------------------------------------------
+# 'N' mirando la nuca, 'D' su perfil derecho, 'I' el izquierdo. La profundidad es la de la masa de pelo más `alza` en mm hacia
+# afuera por punto. `cima`: nace en el remolino y pasa por arriba de la cabeza; los otros salen de abajo de sus vecinos.
+# 'S' alrededor de la cabeza: (azimut, elevación, mm hacia afuera de la masa, ancho en mm), para los que se escapan de la silueta.
+# Los nombres con z son de la nuca, y las puntas lima; d e i, los costados.
+# Pétalos del medio: se cruzan abajo
+m('zc', 'N', [(214, 690, 24), (218, 715, 50), (220, 745, 66), (221, 775, 62), (222, 798, 49), (220, 815, 33), (214, 829, 16), (199, 837, 0)], [-1, -1, -1, 0, 4, 11, 22, 38], cima=1)
+m('za', 'N', [(203, 686, 9), (187, 700, 22), (173, 722, 30), (168, 750, 35), (169, 780, 35), (175, 808, 31), (187, 830, 24), (204, 845, 14), (226, 850, 0)], [0, 0, 0, 1, 2, 4, 9, 19, 35], cima=1)
+m('zb', 'N', [(222, 686, 9), (243, 702, 22), (260, 725, 30), (268, 752, 32), (269, 782, 32), (263, 808, 29), (251, 830, 24), (236, 845, 14), (218, 846, 0)], [0, 0, 0, 1, 2, 5, 12, 29, 52], cima=1)
+m('zd', 'N', [(197, 680, 8), (170, 695, 20), (150, 722, 27), (139, 755, 30), (135, 790, 29), (137, 820, 26), (145, 845, 21), (157, 865, 12), (175, 878, 0)], [-3, -4, -4, -3, -2, 0, 6, 16, 31], cima=1)
+m('ze', 'N', [(230, 676, 8), (258, 692, 20), (280, 718, 27), (293, 752, 30), (296, 785, 28), (293, 815, 25), (285, 838, 19), (273, 853, 11), (255, 861, 0)], [-3, -4, -4, -3, -2, 1, 9, 21, 39], cima=1)
+m('zf', 'N', [(190, 672, 8), (160, 684, 19), (132, 710, 27), (114, 745, 31), (103, 785, 31), (99, 825, 28), (99, 860, 23), (106, 886, 14), (123, 903, 0)], [-5, -6, -6, -5, -4, -2, 1, 7, 17], cima=1)
+m('zg', 'N', [(238, 668, 8), (270, 680, 19), (298, 706, 27), (316, 742, 31), (326, 782, 30), (330, 822, 27), (329, 858, 23), (322, 885, 17), (311, 903, 10), (295, 914, 0)], [-5, -6, -6, -5, -4, -2, 0, 4, 11, 21], cima=1)
+# Los que se escapan de la silueta y levantan la punta
+m('zl1', 'S', [(172, 84, -4, 9), (148, 71, 1, 20), (136, 58, 2, 28), (127, 46, 3, 30), (121, 35, 6, 27), (118, 27, 16, 21), (118, 23, 35, 14), (120, 24, 58, 7), (125, 30, 84, 0)])
+m('zl2', 'S', [(136, 60, -6, 9), (127, 43, -3, 25), (121, 28, -1, 32), (117, 15, 1, 31), (115, 5, 6, 25), (115, -2, 16, 16), (116, -3, 30, 7), (119, 1, 45, 0)])
+m('zr1', 'S', [(-172, 84, -5, 9), (-156, 68, -3, 20), (-146, 54, -3, 28), (-137, 43, 0, 28), (-131, 35, 7, 23), (-128, 29, 22, 15), (-129, 27, 46, 8), (-133, 32, 76, 0)])
+m('zr3', 'S', [(-138, 60, -6, 9), (-129, 44, -3, 25), (-123, 30, -1, 32), (-119, 18, 1, 31), (-118, 8, 6, 24), (-119, 1, 16, 15), (-121, 0, 30, 7), (-125, 5, 46, 0)])
+# Los de abajo, que asoman entre los pétalos
+m('zh', 'N', [(178, 800, 20), (190, 835, 30), (198, 865, 29), (200, 888, 23), (193, 907, 15), (180, 919, 7), (161, 925, 0)], [-5, -5, -4, -1, 4, 12, 22])
+m('zi', 'N', [(262, 800, 18), (256, 835, 28), (254, 862, 27), (258, 885, 23), (268, 904, 15), (280, 916, 7), (293, 922, 0)], [-5, -5, -4, -1, 4, 12, 22])
+m('zk', 'N', [(128, 790, 18), (116, 835, 28), (112, 868, 28), (116, 893, 23), (128, 912, 15), (145, 923, 7), (166, 927, 0)], [-6, -6, -5, -2, 2, 9, 18], lima=(.66, 1), crema=1)
+m('zj', 'N', [(306, 800, 16), (311, 845, 26), (309, 880, 26), (301, 905, 18), (289, 922, 9), (272, 931, 0)], [-6, -6, -5, -1, 6, 16], lima=(.70, 1), crema=1)
+m('zm', 'N', [(92, 825, 12), (80, 866, 17), (76, 898, 13), (83, 921, 7), (98, 932, 0)], [-7, -6, -4, -2, 0], lima=(.62, 1), crema=1)
+m('zn', 'N', [(345, 830, 12), (353, 868, 17), (353, 896, 12), (346, 915, 6), (331, 924, 0)], [-7, -6, -4, -2, 0], lima=(.62, 1), crema=1)
+# Puntas lima de la nuca: cada una con su curva, como llamitas
+for nom, pts, al in (
+        ('y1', [(112, 845, 14), (107, 895, 23), (103, 925, 20), (93, 943, 11), (72, 951, 0)], [-13, -11, -8, -3, 6]),
+        ('y2', [(94, 890, 12), (91, 932, 16), (93, 957, 10), (107, 976, 0)], [-15, -13, -9, -5]),
+        ('y3', [(140, 850, 16), (146, 905, 27), (148, 935, 25), (143, 957, 18), (132, 972, 9), (116, 977, 0)], [-14, -12, -8, -2, 7, 19]),
+        ('y4', [(168, 850, 18), (172, 905, 31), (177, 935, 29), (175, 960, 21), (163, 977, 11), (143, 985, 0)], [-14, -12, -7, 0, 11, 26]),
+        ('y5', [(226, 850, 18), (224, 905, 31), (212, 938, 31), (204, 963, 21), (207, 982, 10), (217, 998, 0)], [-14, -12, -7, 1, 13, 31]),
+        ('y6', [(240, 850, 18), (244, 905, 29), (248, 935, 28), (253, 960, 20), (263, 976, 10), (280, 982, 0)], [-16, -14, -10, -4, 5, 17]),
+        ('y7', [(292, 850, 18), (289, 905, 31), (288, 935, 30), (293, 960, 20), (302, 974, 10), (318, 979, 0)], [-14, -12, -7, 0, 11, 25]),
+        ('y8', [(322, 845, 16), (322, 895, 25), (330, 922, 21), (345, 940, 11), (369, 943, 0)], [-13, -11, -8, -3, 6]),
+        ('y9', [(338, 885, 10), (340, 930, 16), (339, 955, 12), (332, 970, 6), (318, 977, 0)], [-15, -13, -9, -6, -4])):
+    m(nom, 'N', pts, al, lima=(.46, 1))
+# Su costado derecho y el izquierdo: caen de la mitad de la cabeza y se dan vuelta detrás de la oreja
+m('d1', 'D', [(1078, 72, 10), (1040, 92, 24), (1006, 128, 34), (978, 172, 37), (956, 222, 36), (945, 266, 35), (945, 300, 30), (954, 322, 20), (972, 336, 10), (998, 341, 0)], [-3, -4, -4, -3, -2, -1, 0, 4, 8, 14], cima=1)
+m('d2', 'D', [(1062, 62, 10), (1012, 82, 24), (968, 122, 32), (940, 168, 33), (923, 215, 31), (914, 262, 29), (912, 306, 25), (919, 333, 16), (932, 346, 7), (951, 348, 0)], [-6, -7, -7, -6, -5, -4, -2, 1, 7, 13], cima=1)
+m('d6', 'D', [(1098, 96, 10), (1082, 130, 24), (1066, 170, 34), (1054, 212, 35), (1047, 254, 32), (1048, 290, 24), (1059, 316, 13), (1080, 331, 0)], [-14, -15, -15, -15, -14, -12, -7, -1], cima=1)
+m('d3', 'D', [(1000, 205, 14), (982, 244, 22), (971, 278, 20), (971, 302, 11), (987, 319, 0)], [-6, -5, -4, -1, 4])
+m('d5', 'D', [(1070, 80, 10), (1044, 108, 26), (1022, 146, 36), (1006, 190, 36), (992, 234, 32), (982, 274, 29), (977, 305, 20), (986, 328, 9), (1006, 339, 0)], [-3, -4, -4, -4, -3, -2, 1, 5, 10], cima=1)
+m('d4', 'D', [(1040, 190, 14), (1008, 236, 24), (996, 276, 24), (994, 306, 16), (1006, 328, 7), (1024, 337, 0)], [-4, -4, -3, 0, 4, 8])
+m('i1', 'I', [(1006, 660, 10), (1042, 682, 24), (1072, 718, 34), (1098, 762, 36), (1119, 806, 35), (1135, 846, 34), (1141, 876, 28), (1136, 896, 18), (1124, 907, 9), (1105, 908, 0)], [-3, -4, -4, -3, -2, -1, 0, 4, 8, 14], cima=1)
+m('i2', 'I', [(1058, 795, 14), (1078, 834, 22), (1086, 866, 22), (1081, 890, 15), (1068, 908, 7), (1048, 918, 0)], [-6, -5, -4, -1, 3, 8])
+m('i3', 'I', [(1020, 652, 10), (1072, 672, 24), (1112, 706, 32), (1140, 752, 33), (1156, 802, 31), (1165, 850, 29), (1173, 886, 24), (1185, 911, 16), (1200, 924, 8), (1218, 921, 0)], [-6, -7, -7, -6, -5, -4, -2, 2, 8, 13], cima=1)
+m('i5', 'I', [(1010, 666, 10), (1034, 692, 26), (1055, 730, 35), (1071, 775, 35), (1084, 818, 32), (1094, 856, 29), (1098, 884, 21), (1089, 905, 10), (1070, 916, 0)], [-3, -4, -4, -4, -3, -2, 1, 5, 10], cima=1)
+m('i6', 'I', [(972, 664, 10), (984, 690, 28), (1004, 720, 36), (1026, 752, 34), (1046, 786, 26), (1062, 816, 13), (1076, 836, 0)], [-9, -11, -11, -11, -10, -8, -6], cima=1)
+m('i7', 'I', [(976, 666, 10), (992, 705, 24), (1008, 745, 34), (1020, 790, 35), (1026, 835, 32), (1024, 872, 24), (1013, 899, 13), (992, 914, 0)], [-14, -15, -15, -15, -14, -12, -7, -1], cima=1)
+m('i8', 'I', [(958, 662, 10), (962, 682, 28), (975, 705, 36), (994, 730, 35), (1014, 757, 28), (1032, 783, 16), (1048, 808, 0)], [-12, -13, -13, -13, -13, -12, -10], cima=1)
+m('i4', 'I', [(1026, 775, 14), (1052, 822, 24), (1062, 860, 24), (1062, 890, 16), (1050, 911, 7), (1032, 919, 0)], [-4, -4, -3, 0, 4, 8])
+for nom, v, pts, al in (
+        ('yd3', 'D', [(964, 305, 16), (959, 342, 24), (948, 361, 14), (928, 374, 0)], [-13, -11, -5, 3]),
+        ('yd4', 'D', [(988, 300, 18), (990, 347, 28), (998, 374, 21), (1000, 390, 11), (988, 400, 0)], [-13, -11, -7, -3, 2]),
+        ('yd5', 'D', [(1016, 295, 16), (1013, 335, 25), (1018, 358, 17), (1028, 371, 9), (1047, 376, 0)], [-12, -10, -6, -2, 3]),
+        ('yi1', 'I', [(1062, 845, 14), (1062, 898, 24), (1055, 930, 20), (1042, 950, 11), (1012, 961, 0)], [-12, -10, -6, -2, 3]),
+        ('yi2', 'I', [(1096, 845, 16), (1092, 898, 28), (1080, 935, 25), (1066, 957, 17), (1060, 983, 0)], [-13, -11, -7, -3, 1])):
+    m(nom, v, pts, al, lima=(.44, 1))
+# Delante de la oreja
 for q in (-1, 1):
     n = 'd' if q < 0 else 'i'
     capa(f'a0{n}', q * 77, -16, 50, 2, -3, (44, 14), desde=.70, arco=7)
     capa(f'b0{n}', q * 91, -34, 58, 2, -7, (-46, 22), -q * 26, desde=.72, arco=6)
-    capa(f'b1{n}', q * 101, -37, 56, 2, -9, (-62, 28), -q * 34, desde=.70, arco=8)
-    capa(f'g{n}', q * 134, -6, 54, 1, -2, 14, desde=.74)
-    capa(f'b2{n}', q * 122, -36, 60, 2, -2, (116, 36), desde=.70, arco=8, lima=(.84, 1), crema=1)
-    capa(f'b3{n}', q * 147, -33, 60, 2, -3, (98, -30), -q * 20, desde=.70, arco=5)
-    capa(f'b4{n}', q * 170, -35, 58, 2, -4, (56, 24), -q * 40, desde=.70)
-# --- Nuca: puntas lima que doblan para un lado y para el otro, y otra fila más oscura detrás -------------------------
-for k, az in enumerate((-92, -112, -132, -152, -171, 170, 151, 131, 111, 92)):
-    capa(f'n{k}', az, -52 + 6 * (k % 3), 46, 2, -11, ((52, 20), (84, 30), (30, 62))[k % 3], (-1) ** k * 52, lima=(.44, 1), raiz=(az, 10), desde=.46)
-for k, az in enumerate((-102, -122, -142, -162, 180, 160, 141, 121, 101)):
-    capa(f'm{k}', az, -56 + 6 * (k % 2), 36, 1, -19, (18, 60)[k % 2], (-1) ** k * -46, lima=(.55, 1), hondo=.35, raiz=(az, 6), desde=.50)
+# Debajo de todo, arriba: que entre mechón y mechón se vea pelo en sombra y no la cabeza
+for k, az in enumerate((-74, -104, -134, -164, 164, 134, 104, 74)):
+    capa(f'fc{k}', az, 14, 74, 2, -13, 0, hondo=.45 if abs(az) > 140 else .28)  # al saltar se destapan: más oscuros parecían agujeros
 # --- Fondo: tapa el hueco entre la cabeza y las capas ---------------------------------------------------------------
 for k, az in enumerate((-72, -98, -126, -154, 180, 154, 126, 98, 72)):
-    capa(f'f{k}', az, -38, 70, 2, -30, 0, lima=(.90, 1), hondo=1, raiz=(az, 44))
+    capa(f'f{k}', az, -38, 70, 2, -30, 0, lima=(.90, 1), hondo=.5 if k in (1, 7) else .65 if k in (2, 6) else .85, raiz=(az, 44))  # los de la oreja, más claros: se ven
+
+# --- Medianos y finos: salen de encima de uno grueso, van con él y se abren hacia la punta ---------------------------
+# (mechón, lado, desde qué parte del largo, ancho en mm, cuánto se abre en mm, cuánto se pasa de la punta). lado 1 = hacia su izquierda o abajo.
+# Los finos con `solo` tienen su propio hueso y se mueven más que el grueso
+ACOMPANAN = [
+    ('zc', 1, .46, 11, 9, -.10, 0), ('zc', -1, .50, 4.5, 12, -.04, 1), ('za', 1, .34, 12, 8, .02, 0), ('zb', -1, .34, 12, 8, .02, 0), ('zb', 1, .54, 4, 10, .04, 1),
+    ('zd', 1, .46, 5, 11, .03, 1), ('zd', -1, .30, 9, 5, -.12, 0), ('ze', -1, .40, 10, 11, .02, 0), ('zf', 1, .36, 9, 12, .02, 0), ('zg', -1, .36, 9, 12, .02, 0), ('zg', -1, .60, 4, 16, .03, 1),
+    ('zl1', 1, .40, 7, 12, -.06, 0), ('zl2', 1, .42, 8, 12, -.05, 0), ('zl2', -1, .55, 4, 9, .02, 1), ('zr1', -1, .42, 5, 12, .02, 1), ('zr3', -1, .42, 8, 12, -.05, 0),
+    ('zh', 1, .35, 6, 9, .04, 0), ('zi', -1, .35, 6, 9, .04, 0),
+    ('d1', 1, .56, 11, 10, -.02, 0), ('d1', -1, .62, 4, 9, -.03, 1), ('d2', 1, .50, 8, 10, .02, 0), ('d5', 1, .62, 9, 10, .02, 0),
+    ('i1', 1, .46, 11, 9, -.04, 0), ('i1', -1, .62, 4, 9, -.03, 1), ('i3', -1, .50, 8, 10, .02, 0), ('i5', 1, .60, 9, 10, .02, 0),
+    ('y3', 1, .40, 6, 9, .02, 0), ('y5', 1, .40, 7, 9, -.02, 0), ('y7', -1, .40, 6, 9, .02, 0), ('yd4', 1, .42, 6, 8, .02, 0), ('yi2', -1, .42, 6, 8, .02, 0)]
+# Pelitos sueltos de la silueta, como los trazos finos de la hoja
+for nom, pts in (('hp5', [(128, 14, 3, 3.0), (124, -6, 10, 3.4), (119, -22, 19, 3.0), (111, -31, 24, 2.2), (103, -33, 22, 0)]), ('hp6', [(-126, 12, 3, 3.0), (-122, -8, 10, 3.4), (-117, -24, 19, 3.0), (-109, -33, 24, 2.2), (-101, -35, 22, 0)])):
+    m(nom, 'S', pts, grueso=1.4, hunde=.006)
 
 # --- Geometría ------------------------------------------------------------------------------------------------------
 SEC_AF, SEC_AD = np.linspace(-1, 1, 6), np.linspace(1, -1, 4)[1:-1]  # vueltas de la sección: afuera y adentro
 VISTA = {'F': np.array([0, -1, 0])}
+HOJA = {'N': (1070, 219, 960.5), 'D': (1125, 1099, 368), 'I': (1090, 974, 950)}  # px por metro, eje del cuerpo y mentón en la hoja de seis vistas
+# en los perfiles la coronilla dibujada va más atrás que la nuestra (a pedido: parecía de alien): se arrima en esa dirección
+_ARRIMA = lambda t: I(t, [-90, -45, 0, 20, 45, 65, 90, 120], [1, .98, .96, .90, .79, .87, .965, 1])
+
+
+def en_la_masa(vista, a, z):
+    """Punto de la superficie del pelo que se ve en (a, z) desde esa vista: a es x mirando la nuca, y de costado."""
+    A, B = I(z, MASA[:, 0], MASA[:, 1]), I(z, MASA[:, 0], MASA[:, 2]) - YM
+    redondo = lambda q: np.sqrt(1 - np.clip(q, 0, .97 if vista == 'N' else .84) ** 2)
+    if vista == 'N':
+        return np.stack([a, YM + B * redondo(np.abs(a) / A), z], -1)
+    lo, hi = np.zeros(len(a)), A.copy()  # adelante del ancho máximo manda la superficie de la cara
+    for _ in range(30):
+        x = (lo + hi) / 2
+        lo, hi = np.where(frente_y(x, z) < a, x, lo), np.where(frente_y(x, z) < a, hi, x)
+    return np.stack([(-1 if vista == 'D' else 1) * np.where(a > YM, A * redondo((a - YM) / B), hi), a, z], -1)
+
+
+def de_hoja(pts, vista, alza, cima):
+    """Puntos (u, v, ancho) en px de la hoja de seis vistas → metros. Devuelve la curva y el ancho."""
+    e, eje, menton = HOJA[vista]
+    a, z, w = (pts[:, 0] - eje) / e * (-1 if vista != 'I' else 1), 1.3548 + (menton - pts[:, 1]) / e, pts[:, 2] / e
+    if vista != 'N':
+        dy, dz = a - C0[1], z - C0[2]
+        k = _ARRIMA(np.degrees(np.arctan2(dz, dy)))
+        a, z = C0[1] + dy * k, C0[2] + dz * k
+    P = en_la_masa(vista, a, z)
+    P = P + normal(P) * (np.zeros(len(P)) + np.asarray(alza, float))[:, None] / 1000
+    if cima:  # del remolino, por arriba de la cabeza, hasta donde se lo ve
+        r0, d1 = np.array([.007, -.004, 1.608]), unit(P[0] - C0)
+        d0 = unit(np.array([.010 * np.sign(P[1, 0]) + .3 * P[0, 0], .012, 1.630]) - C0)
+        medio = [C0 + unit(d0 * (1 - t) + d1 * t) * (radio(unit(d0 * (1 - t) + d1 * t)) - .002) for t in (0, .5)]
+        P, w = np.vstack([r0, *medio, P]), np.concatenate([[.008, .010, max(w[0], .010)], w])
+    return P, w
 
 
 def a3d(p, alza, y=None):
@@ -254,6 +343,11 @@ def calcado(mech):
     nom, vista, pts, alza, o = mech
     if vista == 'X':
         P, w = pts[:, :3] / 1000, pts[:, 3] / 1000
+    elif vista == 'S':
+        d = direccion(pts[:, 0], pts[:, 1])
+        P, w = C0 + d * (radio(d) + pts[:, 2] / 1000)[:, None], pts[:, 3] / 1000
+    elif vista in HOJA:
+        P, w = de_hoja(pts, vista, alza, o.get('cima'))
     else:
         P, w = a3d(pts[:, :2], np.zeros(len(pts)) + np.asarray(alza, float), o.get('y')), pts[:, 2] / 2080
         t = largo_de(pts[:, :2])
@@ -264,15 +358,54 @@ def calcado(mech):
         P, w, tapado = desde_la_raya(nom, P, w)
     f = spline(largo_de(P), np.column_stack([P, w]))
     F = f(np.linspace(0, largo_de(P)[-1], 300))
-    C, w = F[:, :3], np.maximum(F[:, 3], 0) * o.get('gordo', 1.3)
+    C, w = F[:, :3], np.maximum(F[:, 3], 0) * o.get('gordo', 1.12 if vista in HOJA else 1.0 if vista == 'S' else 1.3)
     t = largo_de(C)
     t = t / t[-1]
     w = np.where(t > .9, np.minimum(w, np.interp(.9, t, w) * ((1 - t) / .1) ** .8), w)
     if nom != 'ahoge':  # la raíz se hunde bajo los vecinos (más si no nace en el remolino)
-        C = C - normal(C) * (o.get('hunde', .004 if raya else .016) * (1 - suave(t / .28)))[:, None]
+        C = C - normal(C) * (o.get('hunde', .004 if raya or o.get('cima') else .016) * (1 - suave(t / .28)))[:, None]
     c = o.get('cam', .12) if vista == 'F' else 0  # el ancho calcado se tiene que ver de frente
     Ns = unit(normal(C) * (1 - c) + VISTA.get(vista, 0) * c)
+    if 'cara' in o:  # la parte que vuela gira y muestra la cara en diagonal, hacia adelante y al costado; de canto había que engordarla
+        k = suave((t - .30) / .40)
+        Ns = unit(Ns * (1 - k)[:, None] + unit(np.array([.62 * np.sign(C[-1, 0]), -.75, .20])) * k[:, None])
+        w = w * (1 - k * (1 - o['cara'] / o.get('gordo', 1.3)))
     return [pieza(nom, C, w, Ns, o, nom, t, o.get('grueso', 1.0), raiz=.8 if raya else .12, tapado=tapado)]
+
+
+def acompana(p, lado, s0, ancho, abre, pasa, solo):
+    """Un mechón más fino que nace encima de `p`, corre por su borde y se despega."""
+    t = np.linspace(0, 1, 160)
+    L = largo_de(p['C'])
+    L = L / L[-1]
+    f = lambda q: np.stack([np.interp(s0 + (1 - s0) * t, L, q[:, k]) for k in range(3)], -1)
+    C, W, N, w = f(p['C']), unit(f(p['W'])), unit(f(p['N'])), np.interp(s0 + (1 - s0) * t, L, p['w'])
+    lat = lado * (w / 2 * (.35 + .60 * suave(t / .55)) + abre / 1000 * t ** 2)
+    alto = np.minimum(w, .030) * .22 * p['grueso'] * (1 - .6 * suave(t / .5)) + .0012 + .0035 * t
+    C = C + W * lat[:, None] + N * alto[:, None]
+    if pasa < 0:  # más corto que el grueso
+        corta = np.linspace(0, 1 + pasa, 160)
+        C, N = (np.stack([np.interp(corta, t, q[:, k]) for k in range(3)], -1) for q in (C, N))
+    elif pasa > 0:  # sigue de largo con la misma curva que traía
+        T = unit(np.gradient(C, axis=0))
+        paso, gira = np.linalg.norm(C[-1] - C[-2]), (T[-3] - T[-23]) / 20
+        n = int(pasa * p['largo'] * (1 - s0) / paso / .4)
+        T2 = unit(T[-3] + gira * np.arange(1, n + 1)[:, None])
+        C, N = np.vstack([C, C[-1] + np.cumsum(T2, 0) * paso]), np.vstack([N, np.repeat(N[-1:], n, 0)])
+    t = largo_de(C)
+    t = t / t[-1]
+    a = ancho / 1000 * np.clip(t / .30, 0, 1) ** .7 * np.clip((1 - t) / .62, 0, 1) ** .8
+    o = {k: v for k, v in p['o'].items() if k in ('crema', 'hondo')}
+    if 'lima' in p['o']:
+        o['lima'] = (max((p['o']['lima'][0] - s0) / (1 - s0), 0), 1)
+    nom = ('h' if solo else '') + p['nom'] + ('+' if lado > 0 else '-') + str(int(ancho))
+    return pieza(nom, C, a, N, o, nom if solo else p['maestro'], t if solo else s0 + (1 - s0) * t, 1.3, raiz=.3)
+
+
+def todas():
+    piezas = [p for mech in M for p in calcado(mech)] + [p for c in K for p in en_capas(c)]
+    por = {p['nom']: p for p in piezas}
+    return piezas + [acompana(por[n], *q) for n, *q in ACOMPANAN]
 
 
 def guia_capa(c, desde, gancho, giro, largo):
@@ -339,11 +472,17 @@ def en_capas(c):
 
 
 # --- Movimiento: cadenas de huesos para los SpringBones --------------------------------------------------------------
-GRUPO = {'c1': 'c3', 'c2': 'c3', 'c4': 'c5a', 'c5b': 'c5a', 'c8': 'c7', 'l2': 'l1', 's1': 's2b', 'ps1': 's2b', 'll2': 'll1', 'll7': 'll1', 'll4': 'll3', 'll6': 'll5', 'qr1': 'r1a', 'r1c': 'r1b', 'r1d': 'r1b', 's6b': 's6', 'r6': 'r4', 'r8': 'r7', 'r11': 'r9'}  # se mueven con otro
-# prefijo del nombre: desde dónde se suelta, rigidez de cada hueso (de la raíz a la punta), freno
-SUELTO = [*((n, .42, (.70, .78, .82), .18) for n in 's3 s4 s5 s6 s10 s11 r2 r3 r4 r6 r7 r8 r9 r10 r11'.split()), ('ahoge', .30, (.62, .58, .58, .62), .12), ('cu', .40, (.70, .80), .16), ('r13', .40, (.70, .80), .16), ('r14', .40, (.70, .80), .16), ('r5', .40, (.70, .80), .16), ('c', .40, (1.05, .95), .28), ('l1', .40, (1.05, .95), .28),
-          ('ll', .28, (.75, .72, .72), .24), ('s', .40, (1.6, 1.5, 1.4), .36), ('r', .40, (1.6, 1.5, 1.4), .36), ('pe', .40, (.66, .70), .18), ('qe', .40, (.66, .70), .18),
-          ('a', .42, (.70, .78, .82), .18), ('g', .46, (.70, .78, .82), .18), ('b', .46, (.68, .72, .76), .18), ('n', .30, (.58, .58, .60), .18), ('m', .35, (.58, .60), .20)]  # la punta no es más floja que la raíz: el mechón se hamaca entero y conserva su curva
+GRUPO = {'c1': 'c3', 'c2': 'c3', 'c4': 'c5a', 'c5b': 'c5a', 'c8': 'c7', 'l2': 'l1', 's1': 's2b', 'ps1': 's2b', 'll2': 'll1', 'll7': 'll1', 'll4': 'll3', 'll6': 'll5', 'qr1': 'r1a', 'r1c': 'r1b', 'r1d': 'r1b', 's6b': 's6', 'r6': 'r4', 'r8': 'r7', 'r11': 'r9',
+         'd6': 'd5', 'i6': 'i5', 'i7': 'i5', 'i8': 'i5', 'f1': 'd5', 'f2': 'd1', 'f3': 'ze', 'f4': 'zb', 'f5': 'zd', 'f6': 'i3', 'f7': 'i5'}  # se mueven con otro; el relleno, con el que tiene encima
+# prefijo del nombre: desde dónde se suelta, rigidez de cada hueso (de la raíz a la punta), freno. Medido girando la cabeza de golpe: con la rigidez de
+# antes (.7 pareja) vibraban 5 veces por segundo y parecían de goma dura. Ahora la raíz sostiene la forma y la punta se hamaca a unas 3,5 con un solo
+# rebote, y los finos a 2. Con menos freno, el pelo de atrás se desarmaba al decir que no o al saltar. Los que enmarcan la cara y el flequillo van firmes para no tapar los ojos
+_LADO = ((.74, .58, .46), .22)
+SUELTO = [*((n, .42, *_LADO) for n in 's3 s4 s5 s6 s10 s11 r2 r3 r4 r6 r7 r8 r9 r10 r11'.split()), ('ahoge', .30, (.90, .80, .74, .74), .17), *((n, .40, (.46, .38), .16) for n in ('cu', 'r13', 'r14', 'r5')), ('c', .40, (.95, .85), .24), ('l1', .40, (.95, .85), .24),
+          ('ll', .28, (.55, .48, .40), .16), ('s', .40, (1.3, 1.15, 1.0), .30), ('r', .40, (1.3, 1.15, 1.0), .30), ('pe', .40, (.42, .36), .13), ('qe', .40, (.42, .36), .13),
+          ('h', .22, (.28, .22), .13), ('z', .42, (.76, .58, .44), .22), ('y', .30, (.50, .40), .20), ('d', .36, (.70, .52), .22), ('i', .36, (.70, .52), .22), ('a', .42, (.74, .60, .48), .22), ('b', .46, (.74, .60, .48), .22)]
+# apoyo de los de atrás y los costados, un poco más adentro que la masa de pelo: sin esto se metían en el relleno al hamacarse
+APOYO = [((0, .062, 1.475), .112), ((-.052, .050, 1.470), .098), ((.052, .050, 1.470), .098), ((0, .050, 1.512), .104)]  # centro, radio
 COLISIONES = [('head', (0, .040, 1.488), .086), ('head', (0, .000, 1.440), .064), ('neck', (0, .036, 1.375), .034), ('neck', (0, .034, 1.330), .034)]  # hueso, centro, radio
 RADIO_PUNTA = .008
 
@@ -366,7 +505,8 @@ def cadenas(piezas):
         c['fino'] = np.stack([np.interp(fino * L[-1], L, P[:, k]) for k in range(3)], -1)
         c['juntas'] = np.stack([np.interp(c['s'], fino, c['fino'][:, k]) for k in range(3)], -1)
         c['nombre'] = ['J_Sec_Hair_' + ('Ahoge' if g == 'ahoge' else g) + f'_{k + 1}' for k in range(n)] + ['J_Sec_Hair_' + ('Ahoge' if g == 'ahoge' else g) + '_end']
-        c['rigidez'], c['freno'] = rig, freno
+        c['apoyo'] = min(np.linalg.norm(c['juntas'][1:] - np.array(q), axis=1).min() - r for q, r in APOYO) > RADIO_PUNTA  # los que en reposo ya están más adentro no lo usan
+        c['rigidez'], c['freno'], c['gravedad'] = rig, freno, .005  # con más, los mechones flojos se caen y pierden la curva
     for p in piezas:
         if not p['cadena']:
             p['pesos'] = [('head', np.ones(len(p['C'])))]
@@ -423,7 +563,7 @@ def translucido(P):
 
 
 def construir(tam=4096):
-    piezas = [p for mech in M for p in calcado(mech)] + [p for c in K for p in en_capas(c)]
+    piezas = todas()
     cad = cadenas(piezas)
     k = len(SEC_AF) + len(SEC_AD)
     V, NS, UV, F, LV, LF, nv = [], [], [], [], [], [], 0
@@ -445,6 +585,7 @@ def construir(tam=4096):
             giro = False
         suaves = unit(normal(P) * .74 + nr * .26)
         g = np.interp(p['s'], [0, .10, .78, 1], [.0004, .0010, .0010, .0004])[:, None]
+        g = g * np.clip(p['w'].max() / .010, .35, 1) * (.65 if p['nom'][0] == 'y' else 1)  # los finos, con un contorno fino: si no, parecen rayones
         if p['tapado']:  # donde sale de la raya la línea nace fina: si no, se amontonan todas
             g = g * (.1 + .9 * suave((p['s'] * p['largo'] * 1000 - p['tapado']) / 24))[:, None]
         pegado = np.where(np.concatenate([SEC_AF, SEC_AD]) < 0, *p['vec'])[None]  # del lado del hermano la línea nace fina donde se separan
@@ -525,7 +666,7 @@ def sombra_en_cara(datos, n):
 
 
 if __name__ == '__main__':
-    ps = [p for x in M for p in calcado(x)] + [p for c in K for p in en_capas(c)]
+    ps = todas()
     for p in ps:
         assert all(np.isfinite(p[k]).all() for k in ('C', 'W', 'N', 'w')), p['nom']
         assert np.allclose(np.linalg.norm(p['W'], axis=1), 1) and abs((p['W'] * p['N']).sum(1)).max() < 1e-6, p['nom']

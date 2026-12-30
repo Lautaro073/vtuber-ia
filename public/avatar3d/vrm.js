@@ -1325,6 +1325,8 @@ export async function start(container, url, face, getState, modelId) {
       amp: nm.includes('Ahoge') ? 0.068 : 0.038,
       freqA: 1.15 + ((Math.abs(h >> 4) % 9) * 0.09),
       freqB: 1.95 + ((Math.abs(h >> 8) % 7) * 0.11),
+      // Cero: la ráfaga le llega más tarde cuanto más a su izquierda y atrás está; cede según lo flojo que es, y los finos (Hair_h…) más
+      soft: look.body && j.settings.stiffness * (nm.includes('Hair_h') ? 1.7 : 1), late: look.body && j.bone.getWorldPosition(new THREE.Vector3()).dot(new THREE.Vector3(1.5, 0, -0.9)),
     });
   }
 
@@ -1525,10 +1527,18 @@ export async function start(container, url, face, getState, modelId) {
     vrm.scene.position.y = g?.walk ? Math.abs(Math.sin(p * 7)) * 0.015 * (band(p, 0.6, 1.85, 0.2) + band(p, 4, 5.25, 0.2)) : 0; // sube y baja con cada paso
 
     const breezeK = still ? 0 : (1 + voice * 0.6);
-    for (const { j, phase, baseGrav, amp, freqA, freqB } of hairJoints) {
+    for (const { j, phase, baseGrav, amp, freqA, freqB, soft, late } of hairJoints) {
       if (!breezeK) {
         j.settings.gravityDir.set(0, -1, 0);
         j.settings.gravityPower = baseGrav;
+        continue;
+      }
+      if (soft) {
+        // ráfagas que cruzan la cabeza: suben, aflojan y cambian de rumbo despacio, con un temblor apenas distinto en cada hueso
+        const at = t - late, gust = (0.35 + 0.65 * Math.max(0, wob(at, 0.62, 1.07))) * 0.085 + 0.016 * Math.sin(t * freqA + phase), way = 0.7 * wob(at, 0.17, 0.29);
+        j.settings.gravityDir.set(Math.cos(way) * gust * soft * breezeK, -baseGrav, Math.sin(way) * gust * soft * breezeK);
+        j.settings.gravityPower = j.settings.gravityDir.length();
+        j.settings.gravityDir.divideScalar(j.settings.gravityPower || 1);
         continue;
       }
       const wx = Math.sin(t * freqA + phase) * 0.65 + Math.sin(t * freqB + phase * 1.7) * 0.35;

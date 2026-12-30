@@ -107,7 +107,7 @@ def esqueleto():
     return arm
 
 
-def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo):
+def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo, apoyo=()):
     """Huesos y SpringBones de lo que cuelga. Los del pelo llevan Hair / Ahoge en el nombre: es lo que busca la brisa de vrm.js."""
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='EDIT')
@@ -121,20 +121,25 @@ def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo):
             e.parent, padre = padre, e
     bpy.ops.object.mode_set(mode='OBJECT')
     sb = arm.data.vrm_addon_extension.spring_bone1
-    if colisiones:
+
+    def grupo_de(nom, esferas):
         grupo = sb.add_collider_group()
-        grupo.vrm_name = grupo_
-    for h, centro, r in colisiones:
-        col = sb.add_collider(bpy.context, arm)
-        col.node.bone_name, col.shape_type = nombre(h), 'Sphere'
-        col.shape.sphere.radius = r
-        col.shape.sphere.offset = arm.data.bones[nombre(h)].matrix_local.inverted() @ Vector(centro)
-        grupo.add_collider().collider_uuid = col.uuid
+        grupo.vrm_name = nom
+        for h, centro, r in esferas:
+            col = sb.add_collider(bpy.context, arm)
+            col.node.bone_name, col.shape_type = nombre(h), 'Sphere'
+            col.shape.sphere.radius = r
+            col.shape.sphere.offset = arm.data.bones[nombre(h)].matrix_local.inverted() @ Vector(centro)
+            grupo.add_collider().collider_uuid = col.uuid
+        return grupo.uuid
+    choca = grupo_de(grupo_, colisiones) if colisiones else None
+    apoya = grupo_de(grupo_ + ' pelo', [(padre_, q, r) for q, r in apoyo]) if apoyo else None
     for g, c in cads.items():
         s = sb.add_spring()
         s.vrm_name = prefijo + g
-        if colisiones:
-            s.add_collider_group().collider_group_uuid = grupo.uuid
+        for g_ in (choca, apoya if c.get('apoyo') else None):
+            if g_:
+                s.add_collider_group().collider_group_uuid = g_
         for k, h in enumerate(c['nombre']):
             j = s.add_joint()
             j.node.bone_name = h
@@ -384,7 +389,7 @@ if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pelo
     import pelo
     tam = next((int(a) for a in ARGS[1:] if a.isdigit()), 4096)
     datos = pelo.construir(tam)
-    soltar(arm, datos['cadenas'], 'head', pelo.COLISIONES + ([] if 'sin_ropa' in ARGS else choques_ropa(datos['cadenas'], pelo.RADIO_PUNTA)), pelo.RADIO_PUNTA, 'Cabeza', 'Hair_')
+    soltar(arm, datos['cadenas'], 'head', pelo.COLISIONES + ([] if 'sin_ropa' in ARGS else choques_ropa(datos['cadenas'], pelo.RADIO_PUNTA)), pelo.RADIO_PUNTA, 'Cabeza', 'Hair_', pelo.APOYO)
     cabeza(arm, pelo.sombra_en_cara(datos, 1024))
     pesos = {nombre(h) if h == 'head' else h: w for h, w in datos['pesos'].items()}
     tex, sombra = imagen('pelo', datos['tex']), imagen('pelo_sombra', datos['sombra'])

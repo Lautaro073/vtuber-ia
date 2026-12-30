@@ -89,6 +89,8 @@ def pintar(p, k, nu, nv, r1, r2, i1):
     hebra, fina = ruido(rng, a, 9, True)[None], ruido(rng, a, 23, True)[None]
     onda = ruido(rng, s * 2 - 1, 5)[:, None]
     hondo = o.get('hondo', 0)
+    costado = p['nom'].rstrip('ab') in ('s3', 's4', 's5', 's6', 's6b', 's10', 's11', 'r2', 'r3', 'r4', 'r5', 'r6', 'r13', 'r14', 'cu1', 'cu2', 'cu3', 'a0d', 'a0i', 'b0d', 'b0i')  # se ven de frente: solo la sombra
+    atras_ = p['nom'][0] in 'zydih'  # nuca y costados calcados: más contraste que el flequillo, como en la hoja
     # pegado a un hermano (mismo mechón ancho): ahí va solo una línea fina, no un filo entero
     corte = p.get('corte', 0)
     junto = np.where(A < 0, p.get('vec', (0, 0))[0], p.get('vec', (0, 0))[1]) * suave((corte - S) / .10 + .5)
@@ -98,10 +100,16 @@ def pintar(p, k, nu, nv, r1, r2, i1):
     asoma = suave((mm - 4) / 26) if p['tapado'] else 1
     mez(1 - suave(mm / 50), RAIZ)
     mez(suave((S - .62) / .35) * .8, PUNTA)
-    lado = A - (.66 + .20 * onda + .08 * hebra - .22 * suave((S - .74) / .22))
+    lado = A - ((.44 if atras_ and p['nom'].lstrip('h')[0] not in 'di' else .66) + .20 * onda + .08 * hebra - .22 * suave((S - .74) / .22))
     mez(suave(lado / .05 + .5) * suave((S - .04) / .10) * (.25 + .60 * solo), MEDIO)
     mez(suave((A - (.90 + .05 * onda)) / .04 + .5) * suave((S - .05) / .15) * .55 * solo, HONDO)
     mez((1 - suave(mm / 14)) * (.45 + .10 * hebra), HONDO)  # apenas más oscuro donde entra en la raya: más, y parece un pozo
+    if atras_:
+        cuna = suave((np.abs(A) - (.30 + 2.1 * S + .10 * hebra)) / .22 + .5) * (1 - suave((S - .20) / .12))  # cuña oscura entre uno y otro al salir del remolino
+        mez(cuna * .75, (134, 100, 146))
+        mez(suave(cuna * 1.6 - .9) * .7, (98, 68, 112))
+        if p['nom'][0] == 'y':  # nacen tapados por los de arriba
+            mez((1 - suave((S - .34) / .22)) * .85, (140, 106, 152))
     # pocas líneas de dibujo a lo largo
     for _ in range(int(np.clip(w.max() / 13, 1, 3))):
         ai, l0, l1, g = rng.uniform(-.60, .40), rng.uniform(.03, .45), rng.uniform(.55, .94), rng.uniform(.35, .75)
@@ -133,7 +141,16 @@ def pintar(p, k, nu, nv, r1, r2, i1):
         T = base * (1 - lima[..., None]) + T * lima[..., None]
         T = T * (1 - (pre * (1 - lima) * .35)[..., None]) + c((222, 214, 180)) * (pre * (1 - lima) * .35)[..., None]
     # brillo: parches sueltos sobre un aro alrededor de la cabeza; cada hebra tiene el suyo, redondo arriba y con goteo abajo
-    if hondo < .5 and p['brillo']:
+    if atras_ and p['brillo'] and 'lima' not in o and w.max() > 14:
+        ang = np.radians(az)
+        d = el - (27 + 15 * np.sin(ang) ** 2) - 7 * (((semilla >> 8) % 89) / 89 - .5)  # cada mechón a su altura
+        n1, n2 = max(int(w.max() / 11), 2), max(int(w.max() / 5), 3)
+        arr = 3.0 + 2.6 * ruido(rng, a, n1, True) + 1.7 * ruido(rng, a, n2, True)  # lenguas para arriba y goteo largo para abajo
+        aba = 2.3 + 4.0 * np.abs(ruido(rng, a, n1, True)) + 2.3 * ruido(rng, a, n2, True)
+        dentro_ = suave((.80 - np.abs(A + .08)) / .14)
+        for m_, col, f_ in ((1.5, TENUE, .85), (0, (251, 238, 242), .92)):
+            mez(suave((arr[None] + m_ - d) / .5 + .5) * suave((d + aba[None] + m_) / .5 + .5) * dentro_ * f_, col)
+    elif hondo < .5 and p['brillo'] and not atras_:
         ang = np.radians(az)
         d = el - (23 + 20 * np.sin(ang) ** 2 + 5 * (1 - np.cos(ang)) / 2)
         cruza = suave((np.abs(np.gradient(el, axis=0)) / np.maximum(np.hypot(np.gradient(el, axis=0), np.gradient(az, axis=0) * np.cos(np.radians(el))), 1e-6) - .35) / .3)
@@ -161,8 +178,37 @@ def pintar(p, k, nu, nv, r1, r2, i1):
     for eje in (0, 1, 0, 1):  # alisa el escalonado del mapa antes de cortar el borde
         som = (som + np.roll(som, 1, eje) + np.roll(som, -1, eje) + np.roll(som, 2, eje) + np.roll(som, -2, eje)) / 5
     som = suave((som / len(desv) - .50) / .20) * (1 - hondo)
-    mez(som * (1 - lima) * .50, (146, 113, 156))
-    mez(som * lima * .62, (150, 172, 82))
+    if atras_ or costado:  # la sombra cae también al costado del que tapa, y pegado a él es más oscura
+        cerca = np.zeros((2,) + A.shape)
+        for n_, rayos in enumerate(([(0, 1.2), (1.1, .5), (-1.1, .5), (0, 2.4), (2.2, 1.0), (-2.2, 1.0), (0, 4.2), (2.0, 3.0), (-2.0, 3.0)], [(0, .7), (.8, .3), (-.8, .3), (0, 1.5), (.9, 1.1), (-.9, 1.1)])):
+            for da, de in rayos:
+                e, q = celda(az + da / np.maximum(np.cos(np.radians(el)), .35), el + de)
+                otro = np.where(i1[e, q] == k, r2[e, q], r1[e, q])
+                cerca[n_] += ((otro > r + .0022) & (otro < r + .045)) / len(rayos)
+            for eje in (0, 1, 0, 1):
+                cerca[n_] = (cerca[n_] + np.roll(cerca[n_], 1, eje) + np.roll(cerca[n_], -1, eje) + np.roll(cerca[n_], 2, eje) + np.roll(cerca[n_], -2, eje)) / 5
+        # de la mitad para adelante la sombra es la suave de siempre: con la profunda, de frente los costados se veían como orejas oscuras
+        atras_y = suave((P[..., 1] - .012) / .030) if costado else .22 + .78 * suave((P[..., 1] - .055) / .055) if p['nom'].lstrip('h')[0] in 'di' else np.ones_like(A)
+        # lo que está tapado del todo se deja a media sombra: al hamacarse el de arriba se destapa, y si era oscuro parecía una mancha
+        tapado = np.zeros_like(A)
+        for g_ in range(8):
+            e, q = celda(az + 3.2 * np.cos(g_ * np.pi / 4) / np.maximum(np.cos(np.radians(el)), .35), el + 3.2 * np.sin(g_ * np.pi / 4))
+            tapado += (np.where(i1[e, q] == k, r2[e, q], r1[e, q]) > r + .0015) / 8
+        for eje in (0, 1, 0, 1):
+            tapado = (tapado + np.roll(tapado, 1, eje) + np.roll(tapado, -1, eje) + np.roll(tapado, 2, eje) + np.roll(tapado, -2, eje)) / 5
+        tapado = suave((tapado - .72) / .24)
+        s1, s2 = suave((cerca[0] - .34) / .16) * atras_y * (1 - .45 * tapado), suave((cerca[1] - .52) / .20) * atras_y * (1 - .92 * tapado)
+        mez(s1 * (1 - lima) * .80, (148, 114, 160))
+        mez(s2 * (1 - lima) * .85, (96, 66, 111))
+        mez(s1 * lima * .70, (158, 182, 88))
+        mez(s2 * lima * .60, (104, 124, 66))
+        if costado:  # y adelante, la sombra suave de siempre
+            mez(som * (1 - atras_y) * (1 - lima) * .50, (146, 113, 156))
+            mez(som * (1 - atras_y) * lima * .62, (150, 172, 82))
+        som = np.maximum(som, s1)
+    else:
+        mez(som * (1 - lima) * .50, (146, 113, 156))
+        mez(som * lima * .62, (150, 172, 82))
     # filos: línea clara arriba, línea oscura fina en los dos bordes
     med = suave((S - .08) / .10) * suave((.97 - S) / .06) * asoma
     g_ = np.minimum(.85, .048 * w)  # proporcional, para no blanquear los mechones finos
@@ -177,7 +223,8 @@ def pintar(p, k, nu, nv, r1, r2, i1):
     ad = np.nonzero(~fuera)[0]
     li = (lima * suave((S - .70) / .16))[:, ad, None]
     dentro = suave((S[:, ad, None] - .45) / .4)  # hacia la punta la cara de adentro aclara: si no, los ganchos vistos de atrás parecen cuernos
-    T[:, ad] = ((c((114, 84, 124)) * (1 - dentro) + c((158, 128, 166)) * dentro) * (1 - li) + c((150, 172, 90)) * li)
+    oscuro, claro = ((146, 114, 156), (174, 146, 182)) if p['nom'].lstrip('h')[0] in 'di' or p['nom'][:2] in ('a0', 'b0') else ((114, 84, 124), (158, 128, 166))  # los de la oreja muestran la cara de adentro al mirarla de frente
+    T[:, ad] = ((c(oscuro) * (1 - dentro) + c(claro) * dentro) * (1 - li) + c((150, 172, 90)) * li)
     T[:, ad] *= (1 - .18 * suave((np.abs(A[:, ad]) - .5) / .5))[..., None]
     alfa = np.ones_like(A)
     if p.get('ojo'):  # por donde tapa el ojo se trasluce y el contorno va pintado, porque ahí no hay malla de contorno
