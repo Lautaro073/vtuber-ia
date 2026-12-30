@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { discoverProviderModels } from "../lib/ai/model-catalog.js";
 import { ProviderDisabledError, ProviderRegistry } from "../lib/ai/provider-registry.js";
 
 const ORDER = ["agy", "claude-code", "codex-cli", "opencode"];
@@ -103,6 +104,7 @@ test("the chosen vision model survives a second registry instance", async (t) =>
   await restored.initialize();
 
   assert.equal(restored.visionModel, "agy:agy-model");
+  assert.deepEqual(restored.snapshot().models, ["agy:agy-model"]); // sin repetirlo
 });
 
 // claude-code elegido con su segundo modelo; installed decide si el CLI aparece en cada arranque
@@ -183,6 +185,47 @@ test("a first run that finds no CLI saves nothing, so the next one chooses again
   const next = new ProviderRegistry({ definitions: definitions(overrides), settingsFile, preferredOrder: ORDER, initialProvider: "agy" });
   await next.initialize();
   assert.equal(next.snapshot().currentModel, "agy:agy-model");
+});
+
+test("a failed or empty model list keeps the chosen models", async (t) => {
+  let installed = true;
+  let listed; // lo que imprime "agy models"; null = el comando falla
+  const overrides = {
+    agy: {
+      checkAvailable: async () => installed,
+      discoverModels: () => discoverProviderModels({ id: "agy", path: "agy", defaultModel: "default" }, {
+        execFileImpl: (_command, _args, _options, done) => done(listed === null ? new Error("timeout") : null, listed),
+      }),
+    },
+  };
+  const { settingsFile } = registryAt(t);
+  const choice = {
+    enabled: { agy: true, "claude-code": false, "codex-cli": false, opencode: false },
+    currentModel: "agy:chosen",
+    visionModel: "agy:seer",
+  };
+  writeFileSync(settingsFile, JSON.stringify(choice));
+  const start = async () => {
+    const registry = new ProviderRegistry({ definitions: definitions(overrides), settingsFile, preferredOrder: ORDER, initialProvider: "agy" });
+    await registry.initialize();
+    return registry;
+  };
+  const assertKept = registry => {
+    assert.equal(registry.snapshot().currentModel, "agy:chosen");
+    assert.ok(registry.snapshot().visionModels.includes("agy:seer"));
+    assert.deepEqual(JSON.parse(readFileSync(settingsFile, "utf8")), choice);
+  };
+
+  for (listed of [null, ""]) assertKept(await start());
+
+  installed = false; // no aparece al arrancar y, al prenderlo a mano, falla la lista
+  const registry = await start();
+  installed = true;
+  await registry.setEnabled("agy", true);
+  assertKept(registry);
+
+  listed = "other\n"; // con una lista de verdad, el modelo que ya no existe se reemplaza
+  assert.equal((await start()).snapshot().currentModel, "agy:default");
 });
 
 test("unknown saved provider keys are discarded", async (t) => {
