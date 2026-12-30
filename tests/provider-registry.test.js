@@ -187,6 +187,25 @@ test("a first run that finds no CLI saves nothing, so the next one chooses again
   assert.equal(next.snapshot().currentModel, "agy:agy-model");
 });
 
+test("an automatic model switch is used in the session but the saved choice stays", async (t) => {
+  const { cli, registry, saved } = missingClaude(t);
+  cli.installed = true;
+  await registry.initialize();
+  await registry.setEnabled("agy", true);
+
+  for (const replacement of ["agy:agy-model", "claude-code:first", "agy:agy-model"]) { // el reemplazo también puede fallar
+    await registry.setCurrentModel(replacement, { automatic: true });
+    assert.equal(registry.snapshot().currentModel, replacement);
+    assert.equal(saved().currentModel, "claude-code:chosen");
+  }
+
+  await registry.setEnabled("agy", false); // sin el reemplazo vuelve al elegido, no al primero de la lista
+  assert.equal(registry.snapshot().currentModel, "claude-code:chosen");
+
+  await registry.setCurrentModel("claude-code:first"); // ahora sí lo cambia la persona
+  assert.equal(saved().currentModel, "claude-code:first");
+});
+
 test("a failed or empty model list keeps the chosen models", async (t) => {
   let installed = true;
   let listed; // lo que imprime "agy models"; null = el comando falla
