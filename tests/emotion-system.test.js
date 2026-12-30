@@ -23,6 +23,8 @@ import { evaluateContextualSafety } from "../lib/moderation/safety-guard.js";
 import { dropLeadingName } from "../lib/ai/rag-utils.js";
 import { readFileSync } from "node:fs";
 
+console.log = console.warn; // a stderr: el runner de Node < 24.20 tira el archivo entero si una línea de stdout que arranca con emoji queda pegada a un evento
+
 test("emotional scale covers all range boundaries 0..100 without automatic romance", () => {
   const cases = [
     [-10, 0, "Irritada", "angry"],
@@ -282,7 +284,7 @@ test("StreamChatManager._prepare and _respond handle all emotional paths without
       has3dAvatar, goalDistance, isModelFilterError, isModelRefusal, dropLeadingName,
       getMoodState, resolveSpeakingEmotion, extractEmotionTag, evaluateMoodPenalty,
       ai, tts, filters, wishes, suggestions, broadcast, logTranscript, followUp,
-      overlap, UNSAFE_SPEECH, findFirstSentence
+      overlap, UNSAFE_SPEECH, findFirstSentence, LONG_ASK_RE, diceNote, rouletteNote, ARENA_ASK_RE, looksRisky
     } = deps;
     ${classCode}
     return StreamChatManager;`
@@ -290,6 +292,11 @@ test("StreamChatManager._prepare and _respond handle all emotional paths without
     overlap: null,
     UNSAFE_SPEECH: /$^/,
     findFirstSentence: () => null,
+    LONG_ASK_RE: /$a/,
+    diceNote: () => "",
+    rouletteNote: () => "",
+    ARENA_ASK_RE: /$a/,
+    looksRisky: () => false,
     uuidv4: () => "12345678-0000-0000-0000-000000000000",
     live,
     evaluateContextualSafety,

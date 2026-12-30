@@ -38,6 +38,8 @@ import {
   runImpactBenchmark,
 } from "../scripts/benchmark-latency.mjs";
 
+console.log = console.warn; // a stderr: el runner de Node < 24.20 tira el archivo entero si una línea de stdout que arranca con emoji queda pegada a un evento
+
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function makeSimClock(start = 1000) {
@@ -676,6 +678,8 @@ test("H04: flujo real de StreamChatManager (expiración PRI.look, reemplazo idle
   const tr = new TurnTracer({ enabled: true, category: "mock" });
   const h = createIsolatedHarness({ profileId: "C", serverUrl: srv.url, tracer: tr });
   try {
+    assert.equal(h.chat._tiktokAuto, null, "el arnés no se conecta a TikTok: si lo hiciera, los tests pasarían igual");
+
     // 1) Expiración real de PRI.look en StreamChatManager._pump()
     h.chat._isResponding = true;
     h.chat._enqueue("NYRA", "comentario viejo de visión", "vision", { rawPrompt: true }, h.PRI.look, 0);

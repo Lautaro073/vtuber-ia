@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as THREE from "three";
 
-const src = readFileSync(new URL("../public/avatar3d/vrm.js", import.meta.url), "utf8");
+const src = readFileSync(new URL("../public/avatar3d/vrm.js", import.meta.url), "utf8").replace(/\r\n/g, "\n"); // git lo baja con CRLF en Windows
 const make = new Function("THREE", `${src.match(/const CLOTH_POSES[\s\S]*?\n}\n/)[0]}${src.match(/const smooth = .*/)[0]}\nreturn createCloth`)(THREE);
 
 function pose({ arm = 0, fore = 0, armY = 0, leg = {}, sin = [] }) {

@@ -14,6 +14,8 @@ import { validateWavBuffer } from "../lib/tts/fish-audio-client.js";
 import { PcmPlaybackCore } from "../public/tts-stream/pcm-core.js";
 import { AdaptiveStartPolicy, FixedStartPolicy, WholeFilePolicy, simulatePlayback, oracleStartSec } from "../public/tts-stream/buffer-policy.js";
 
+console.log = console.warn; // a stderr: el runner de Node < 24.20 tira el archivo entero si una línea de stdout que arranca con emoji queda pegada a un evento
+
 const KEY = "sk-stream-secret-777";
 const PCM_HEADERS = { "Content-Type": "application/octet-stream", "X-Audio-Sample-Rate": "44100", "X-Audio-Channels": "1", "X-Audio-Encoding": "pcm_s16le", "Cache-Control": "no-store", "X-Accel-Buffering": "no" };
 

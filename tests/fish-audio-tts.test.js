@@ -16,6 +16,8 @@ import {
   applyFishExpressivity,
 } from "../lib/tts/fish-audio-client.js";
 
+console.log = console.warn; // a stderr: el runner de Node < 24.20 tira el archivo entero si una línea de stdout que arranca con emoji queda pegada a un evento
+
 function makeWavBuffer(durationSec = 1, sampleRate = 44100) {
   const numChannels = 1;
   const bitsPerSample = 16;

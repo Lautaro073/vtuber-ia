@@ -220,6 +220,7 @@ export async function startMockTtsServer({
     res.end();
   });
   await new Promise(r => srv.listen(0, "127.0.0.1", r));
+  srv.unref(); // si un test explota antes de cerrarlo, la suite termina igual
   const { port } = srv.address();
   return {
     url: `http://127.0.0.1:${port}`,
@@ -499,7 +500,8 @@ export function createIsolatedHarness({
       has3dAvatar, goalDistance, isModelFilterError, isModelRefusal, dropLeadingName,
       getMoodState, resolveSpeakingEmotion, extractEmotionTag, evaluateMoodPenalty,
       ai, tts, filters, wishes, suggestions, broadcast, logTranscript, followUp, orders, evolution,
-      overlap, UNSAFE_SPEECH, findFirstSentence
+      overlap, UNSAFE_SPEECH, findFirstSentence,
+      process, idleGap, LONG_ASK_RE, diceNote, rouletteNote, ARENA_ASK_RE, looksRisky
     } = deps;
     ${chatCode}
     return StreamChatManager;`
@@ -522,6 +524,8 @@ export function createIsolatedHarness({
     wishes: { add() {} }, suggestions: { add() {} }, broadcast: browser.broadcast,
     logTranscript() {}, followUp: { speaking() {}, finished() {} }, orders: { limits: () => "" }, evolution: { note() {} },
     overlap, UNSAFE_SPEECH, findFirstSentence,
+    process: { env: { TIKTOK_AUTOCONNECT: "0" } }, // el constructor programa la conexión a TikTok: acá nunca sale a la red
+    idleGap: () => 15000, LONG_ASK_RE: /$^/, diceNote: () => "", rouletteNote: () => "", ARENA_ASK_RE: /$^/, looksRisky: () => false,
   });
 
   const chat = new StreamChatManager();

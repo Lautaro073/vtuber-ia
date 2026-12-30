@@ -18,7 +18,7 @@ function clientConfig(protocol, overrides = {}) {
     path: process.execPath,
     argsPrefix: [FIXTURE],
     workDir,
-    timeoutMs: 1000,
+    timeoutMs: 10000, // con la PC cargada, arrancar el proceso solo ya tarda más de 1 s
     coldMs: 0,
     turnsPerProcess: 20,
     env: { ...process.env, FIXTURE_PROTOCOL: protocol },

@@ -19,6 +19,8 @@ import { evaluateIgnoreAction, hasHostileEvidence } from "../lib/moderation/igno
 import { evaluateContextualSafety } from "../lib/moderation/safety-guard.js";
 import { dropLeadingName } from "../lib/ai/rag-utils.js";
 
+console.log = console.warn; // a stderr: el runner de Node < 24.20 tira el archivo entero si una línea de stdout que arranca con emoji queda pegada a un evento
+
 const KEY = "sk-overlap-secret-4242";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const pcm = n => { const b = Buffer.alloc(n * 2); for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 9) * 8000), i * 2); return b; };
@@ -540,7 +542,7 @@ test("H03 (30/31): flujo real de StreamChatManager._prepare y _respond — memor
       has3dAvatar, goalDistance, isModelFilterError, isModelRefusal, dropLeadingName,
       getMoodState, resolveSpeakingEmotion, extractEmotionTag, evaluateMoodPenalty,
       ai, tts, filters, wishes, suggestions, broadcast, logTranscript, followUp, discord,
-      overlap, UNSAFE_SPEECH, findFirstSentence
+      overlap, UNSAFE_SPEECH, findFirstSentence, LONG_ASK_RE, diceNote, rouletteNote, ARENA_ASK_RE, looksRisky
     } = deps;
     ${classCode}
     return StreamChatManager;`
@@ -561,6 +563,7 @@ test("H03 (30/31): flujo real de StreamChatManager._prepare y _respond — memor
     ai, tts: e.tts, filters, wishes, suggestions,
     broadcast: msg => events.push({ type: "broadcast", msg }), logTranscript: () => {}, followUp: { speaking: () => {}, finished: () => {} },
     discord: { on: false }, overlap: e.overlap, UNSAFE_SPEECH, findFirstSentence,
+    LONG_ASK_RE: /$a/, diceNote: () => "", rouletteNote: () => "", ARENA_ASK_RE: /$a/, looksRisky: () => false,
   });
 
   const mgr = Object.assign(Object.create(StreamChatManager.prototype), {

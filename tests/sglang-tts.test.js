@@ -10,6 +10,8 @@ import { FishAudioClient, validateWavBuffer, pinnedRequest } from "../lib/tts/fi
 import { SglangStreamManager } from "../lib/tts/sglang-stream.js";
 import { SglangScheduler } from "../lib/tts/sglang-scheduler.js";
 
+console.log = console.warn; // a stderr: el runner de Node < 24.20 tira el archivo entero si una línea de stdout que arranca con emoji queda pegada a un evento
+
 const KEY = "sk-sglang-super-secret-123";
 
 // WAV de prueba; por defecto respeta el contrato del gateway (PCM16, mono, 44100 Hz)
