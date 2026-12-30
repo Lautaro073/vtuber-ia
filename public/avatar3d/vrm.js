@@ -81,7 +81,8 @@ const FACES = {
   // la mirada a la cabeza; calm: tamaño de los saltitos; aside: hasta dónde se le va cuando está quieta. lips: boca con inercia que abre según el
   // volumen de la voz; talk: lo que queda de la emoción en las comisuras mientras habla
   cero: { aim: 0.145, iris: [0.044, 0.064, 0.091], inkOverHair: true, air: 1.7, eyeMax: [8, 8], glance: 0.3, gaze: { up: 0.18, follow: 0.5, calm: 0.25, aside: 0.16 }, lips: true, expr: {
-    happy: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 0.9]], mouth: [['Fcl_MTH_Joy', 0.75]], talk: [['Fcl_MTH_Fun', 0.75]] },
+    happy: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 0.9]], mouth: [['Fcl_MTH_Fun', 1]], talk: [['Fcl_MTH_Fun', 0.75]] }, // callada sonríe con la boca cerrada
+    cheer: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 1]], mouth: [['Fcl_MTH_Joy', 0.85]], talk: [['Fcl_MTH_Fun', 0.75]] },
     sad: { eyes: [['Fcl_EYE_Sorrow', 1]], brows: [['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 1]], talk: [['Fcl_MTH_Sorrow', 0.7]] },
     angry: { eyes: [['Fcl_EYE_Angry', 1]], brows: [['Fcl_BRW_Angry', 1]], mouth: [['Fcl_MTH_Angry', 1]], talk: [['Fcl_MTH_Angry', 0.6]] },
     surprised: { eyes: [['Fcl_EYE_Surprised', 1]], brows: [['Fcl_BRW_Surprised', 1]], mouth: [['Fcl_MTH_Surprised', 1]] },
@@ -97,6 +98,7 @@ const FACES = {
     serious: { eyes: [['Fcl_EYE_Sorrow', 0.3], ['Fcl_EYE_Natural', 0.4]], brows: [['Fcl_BRW_Sorrow', 0.65], ['Fcl_BRW_Angry', 0.3]], mouth: [['Fcl_MTH_Down', 0.7], ['Fcl_MTH_Small', 0.28]] },
   } },
 };
+for (const f of Object.values(FACES)) f.expr.cheer ??= f.expr.happy; // festejar: los modelos sin una cara propia usan la feliz
 const EMOS = Object.keys(FACES.clasica.expr);
 const EMO_EYES = EMOS.map(k => `${k}Eyes`);
 const EMO_BROWS = EMOS.map(k => `${k}Brows`);
@@ -150,7 +152,7 @@ const GESTURES = {
   asentir: { dur: 1.3, pose: p => ({ head: [0.09 - Math.cos(p * 14) * 0.09, 0, 0] }) }, // baja y vuelve (un "sí" casi no sube la cabeza)
   negar: { dur: 1.4, pose: p => ({ head: [0, Math.sin(p * 12) * 0.3, 0] }) },
   festejar: {
-    dur: 1.8, expr: 'happy', pose: p => ({
+    dur: 1.8, expr: 'cheer', pose: p => ({
       // codos al costado y puños arriba adelante del pecho (con los brazos arriba el buzo se rompía en las axilas;
       // con los codos adelante quedaban estirados como zombi). Revisado de frente, de costado y a 3/4
       leftUpperArm: [-0.3, 0, -1.2], rightUpperArm: [-0.3, 0, 1.2],
@@ -859,14 +861,14 @@ const FOLLOW = name => /Index|Middle|Ring|Little|Thumb/.test(name) ? [5, 0.9] : 
 // Buzo y cargo simulados como tela (Cero): cada shape key es cómo queda la tela en una pose del brazo o de la pierna y acá se
 // mezclan según hacia dónde apunta. Direcciones respecto del pecho: x hacia afuera, y hacia arriba, z hacia adelante. La cuenta es la misma de
 // scripts/blender/nyra_cero/pulir_buzo.py
-const CLOTH_POSES = { BrazoAbajo: [0.3157, -0.9489, 0], BrazoArriba: [0.5, 0.866, 0], BrazoAdelante: [0, 0, 1] };
+const CLOTH_POSES = { BrazoAbajo: [0.3157, -0.9489, 0], BrazoArriba: [0.5, 0.866, 0], BrazoAdelante: [0, 0, 1], BrazoDiagonal: [0.14, -0.65, 0.75], BrazoCostado: [0.72, -0.51, 0.47] };
 function createCloth(vrm) {
   const meshes = [];
   vrm.scene.traverse(o => { if (['BrazoAbajo_L', 'Rodilla_L'].some(n => o.morphTargetDictionary?.[n] !== undefined)) meshes.push(o); });
   if (!meshes.length) return null;
   // en los pliegues que quedan del revés el contorno se dibujaba por delante de la tela, como una mancha negra: va unos mm más atrás
   for (const m of meshes.flatMap(o => o.material || [])) if (m.isOutline) { m.polygonOffset = true; m.polygonOffsetUnits = 2000; }
-  const poses = Object.entries(CLOTH_POSES).map(([name, d]) => [name, new THREE.Vector3(...d)]);
+  const poses = Object.entries(CLOTH_POSES).filter(([name]) => meshes.some(o => `${name}_L` in o.morphTargetDictionary)).map(([name, d]) => [name, new THREE.Vector3(...d)]);
   const T = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1), deg = 180 / Math.PI, { clamp } = THREE.MathUtils;
   const limbs = names => [['left', 'L', 1], ['right', 'R', -1]].map(([n, l, side]) => ({ l, side, bones: names.map(b => vrm.humanoid.getNormalizedBoneNode(n + b)) }));
   const arms = limbs(['Shoulder', 'UpperArm', 'LowerArm']), legs = limbs(['UpperLeg', 'LowerLeg']);
@@ -907,6 +909,20 @@ function createCloth(vrm) {
     }
     for (const a of [60, 90]) set(`RuedoDos${a}`, lap(both, a)); // las dos piernas arriba no son la suma de cada una
   };
+}
+
+// Lengua de Cero (scripts/blender/nyra_cero/boca3d.py): la de cada vocal ya va con su boca y acá se suma la de cada letra.
+// Entra y sale más rápido que los labios: entre una vocal y otra apenas llega a tocar los dientes
+const TONGUE = { tip: 'Lengua_Punta', back: 'Lengua_Atras', high: 'Lengua_Alta' };
+function createTongue(vrm) {
+  const parts = [], now = { tip: 0, back: 0, high: 0 };
+  vrm.scene.traverse(o => { if (o.morphTargetDictionary?.[TONGUE.tip] !== undefined) parts.push(o); });
+  return parts.length ? (where, dt) => {
+    for (const k in now) {
+      now[k] += ((k === where ? 1 : 0) - now[k]) * (1 - Math.exp(-dt * (k === where ? 34 : 24)));
+      for (const o of parts) o.morphTargetInfluences[o.morphTargetDictionary[TONGUE[k]]] = now[k];
+    }
+  } : null;
 }
 
 const CODE_GESTURES = { ...GESTURES }; // como están escritos acá, sin los .vrma
@@ -990,7 +1006,9 @@ export async function start(container, url, face, getState, modelId) {
     }).catch(err => console.warn(`No cargó ${file}, sigue el gesto en código:`, err));
   }
   const inkOverHair = look.inkOverHair && createInkOverHair(vrm);
-  const cloth = createCloth(vrm);
+  const cloth = createCloth(vrm), tongue = createTongue(vrm);
+  // en los dedos doblados de Cero el contorno también asomaba del revés; va menos atrás que en la ropa: con más se pierde la línea entre dedo y dedo
+  vrm.scene.traverse(o => { for (const m of [].concat(o.material || [])) if (m.isOutline && m.name.startsWith('Manos')) { m.polygonOffset = true; m.polygonOffsetUnits = 700; } });
   const baseTurn = vrm.scene.rotation.y;
   const hipsHome = vrm.humanoid.getNormalizedBoneNode('hips').position.clone();
 
@@ -1125,7 +1143,9 @@ export async function start(container, url, face, getState, modelId) {
     if (look.lips) {
       if (mouth !== lipWas) { lipWas = mouth; lipK = 0.85 + Math.random() * 0.25; }
       loud += ((heard ? Math.min(1.2, 0.4 + heard.level * 0.8) : 0.9) - loud) * Math.min(1, dt * 24);
-      if (v) target[v[0]] *= loud * lipK;
+      const at = heard?.tongue ?? (mouth === 'l' ? 'tip' : ''); // por streaming no se sabe la letra, solo la forma de la boca
+      if (v) target[v[0]] *= loud * lipK * (at === 'tip' || at === 'back' ? 0.78 : 1); // en la consonante la boca se junta un poco
+      tongue?.(talking ? at : '', dt);
     }
     if (emo) {
       if (splitReady.has(emo)) {

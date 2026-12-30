@@ -203,6 +203,11 @@ def malla(ojo_l=None, ojo_r=None, boca=None):
     at = ~fr
     V[:, at, 0], V[:, at, 2] = x0[:, at], z0[:, at]
     V[:, at, 1] = (ym + (yb - ym) * np.abs(np.cos(fi))[None])[:, at]
+    if boca is not None:  # lo de abajo de la mandíbula acompaña al mentón y se funde hacia el cuello: quieto, hacía papada al abrir la boca
+        for j in (jc for jc in range(C) if np.isclose(np.abs(fi[jc]), np.pi / 2)):
+            baja = V[:, j, 2] - zz[:, j]
+            lado = at & (np.sign(fi) == np.sign(fi[j]))
+            V[:, lado, 2] += baja[:, None] * np.exp(-((V[:, lado, 1] - ym) / .030) ** 2)
     borde = np.isclose(np.abs(fi), np.pi / 2)
     V[:, borde, 1] = ym
     V[0], V[-1] = V[0].mean(0), V[-1].mean(0)
@@ -351,6 +356,7 @@ def esclera(espejo=False, nx=22, nz=14, margen=1):
     """margen=0: solo lo que se ve con el ojo abierto (lo usa el pelo translúcido)."""
     s = -1 if espejo else 1
     X, Z = np.meshgrid(np.linspace(0.0195 - .0035 * margen, 0.0720 + .0035 * margen, nx), np.linspace(1.4310 - .003 * margen, 1.4640 + .0035 * margen, nz))
+    X = np.minimum(X, en_t(t_de_z(Z))[..., 1] - 0.0050)  # la esquina de afuera asomaba por el pómulo
     V = np.stack([s * X, fondo_ojo(X, Z) + 0.0026 * margen, Z], -1).reshape(-1, 3)  # más hondo que el iris: si no, al mirar de costado lo recortaba
     g = np.arange(nx * nz).reshape(nz, nx)
     F = [[g[i, j], g[i, j + 1], g[i + 1, j + 1], g[i + 1, j]] for i in range(nz - 1) for j in range(nx - 1)]

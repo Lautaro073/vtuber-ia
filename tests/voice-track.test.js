@@ -28,3 +28,11 @@ test("lee los números y no se rompe sin letras o sin sonido", () => {
   assert.equal(voiceTrack(audio([1, 0.3]), RATE, "¡¿...!?")(0.5).mouth, "closed");
   assert.equal(voiceTrack(audio([1, 0]), RATE, "hola")(0.5).mouth, "closed");
 });
+
+test("la lengua sigue a cada letra", () => {
+  const cues = text => { const at = voiceTrack(audio([1, 0.3]), RATE, text), n = text.length; return [...text].map((_, i) => at((i + 0.5) / n - 0.08).tongue); };
+  assert.deepEqual(cues("lana"), ["tip", "", "tip", ""]);
+  assert.deepEqual(cues("mica"), ["", "high", "back", ""]); // la c de "ca" va atrás
+  assert.deepEqual(cues("doce"), ["tip", "", "tip", ""]); // y la de "ce", adelante
+  assert.deepEqual(cues("ÑIÑO"), ["tip", "high", "tip", ""]);
+});

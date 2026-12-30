@@ -29,7 +29,7 @@ for (const v of vistas) {
   for (const [o, m] of pintado) o.material = v.yeso ? (Array.isArray(m) ? m.map(() => yeso) : yeso) : m;
   v.yeso ? scene.add(relleno) : scene.remove(relleno);
   for (const [k, p] of Object.entries(v.expresion || {})) vrm.expressionManager?.setValue(k, p);
-  const formar = f => vrm.scene.traverse(o => { for (const [k, p] of Object.entries(v.formas || {})) if (o.morphTargetDictionary?.[k] !== undefined) o.morphTargetInfluences[o.morphTargetDictionary[k]] = p * f; });
+  const formar = f => vrm.scene.traverse(o => { for (const [k, p] of Object.entries({ ...(v.pose ? {} : { BrazoAbajo_L: 1, BrazoAbajo_R: 1 }), ...v.formas })) if (o.morphTargetDictionary?.[k] !== undefined) o.morphTargetInfluences[o.morphTargetDictionary[k]] = p * f; });
   if (v.mira) { mirada.position.set(v.mira[0], v.mira[1], v.mira[2]); vrm.lookAt.target = mirada; }
   vrm.update(0); formar(1); R.render(scene, cam); formar(0);
   await manda('/imagen?n=' + v.n, await new Promise(r => R.domElement.toBlob(r)));

@@ -4,12 +4,12 @@ import re
 import numpy as np
 from cara import suave
 import ropa
-from ropa import I, ang, brazo, eje, largo_en_brazo, sisa
-from tela import BRAZOS, FUERA, Simulada, _pinta_tris, unit
+from ropa import ang, brazo, eje, largo_en_brazo, sisa
+from tela import BRAZOS, FUERA, HOMBRO, Simulada, _pinta_tris, unit
 
 PRENDA = Simulada('buzo_tela.npz')
 D, V, F, W, HUESOS, SK, _soldado = PRENDA.D, PRENDA.V, PRENDA.F, PRENDA.W, PRENDA.HUESOS, PRENDA.SK, PRENDA.soldado
-PIEZA, normales, juntar, cadenas = D['pieza'], PRENDA.normales, PRENDA.juntar, PRENDA.cadenas
+PIEZA, normales, cadenas = D['pieza'], PRENDA.normales, PRENDA.cadenas
 
 
 def _en_brazo(h):
@@ -27,6 +27,18 @@ def abajo():
         R, t = BRAZOS.get(_en_brazo(h), (np.eye(3), np.zeros(3)))
         out += W[:, k, None] * (X @ R.T + t)
     return out
+
+
+def juntar(ps):
+    """Cuando el brazo gira sobre su eje la manga lo sigue de a poco hacia el codo; la hombrera no, va cosida al cuerpo."""
+    X, f, uv, N, pesos, formas = PRENDA.juntar(ps)
+    for l, lado in (('L', 1), ('R', -1)):
+        h = f'J_Bip_{l}_UpperArm'
+        t = suave((X[:, 0] * lado - HOMBRO[0] - .04) / .15)
+        pesos[h.replace('Bip', 'Dir')], pesos[h] = pesos[h] * (1 - t), pesos[h] * t
+    P = np.stack(list(pesos.values()))
+    P[np.argsort(np.argsort(-P, 0), 0) > 3] = 0  # el formato admite cuatro huesos por vértice
+    return X, f, uv, N, dict(zip(pesos, P / P.sum(0))), formas
 
 
 def cortar(f, t, periodo):
@@ -121,29 +133,35 @@ def _a_textura(ps, valor, tam):
 def pintar(ps, tam):
     """Las sombras de ropa.py. Lo que con los brazos abajo queda escondido copiaba la rendija negra del dibujo y al mover el
     brazo aparecía como una mancha: se lo rellena con el color de la tela de alrededor."""
-    rgb, A = ropa.pintar_buzo(ps, tam), abajo()
+    A = abajo()
     media, n = _vecinos(), _soldado.max() + 1
     P = np.stack([np.bincount(_soldado, A[:, c], n) for c in range(3)], -1) / np.bincount(_soldado)[:, None]
-    axila = np.linalg.norm(np.stack([np.abs(P[:, 0]) - .138, P[:, 1], P[:, 2] - 1.150], -1), axis=1) < .11
-    tapa = np.bincount(_soldado, D['escondido'], n) / np.bincount(_soldado) > .5
-    for vuelta in range(3):  # se come el borde oscuro: una cara en general, tres en la axila
-        tapa |= (media(tapa.astype(float)) > 0) & (axila | (vuelta == 0))
-    color, veces = np.zeros((n, 3)), np.zeros(n)
-    for p in ps:
-        if p['nom'] in ('Torso', 'MangaL', 'MangaR'):
-            x, y = np.clip((p['uv2'] * tam).astype(int), 0, tam - 1).T
-            w = _soldado[p['k'][p['i']]]
-            np.add.at(color, w, rgb[y, x])
-            np.add.at(veces, w, 1)
-    color = np.maximum(color / np.maximum(veces, 1)[:, None], ropa.cel(np.array(.40)))
-    fijo = ~tapa & (veces > 0)
-    color[~fijo] = ropa.cel(np.array(.5))
-    for _ in range(600):
-        color = np.where(fijo[:, None], color, np.stack([media(color[:, c]) for c in range(3)], -1))
-    valor = np.column_stack([color, tapa])[_soldado]
-    for (q, c), (_, m) in zip(_a_textura(ps, valor[:, :3], tam), _a_textura(ps, valor[:, 3:], tam)):
-        rgb[q] += (c - rgb[q]) * suave(m)
-    return rgb
+    lejos = ropa.capucha(P) > .040  # lo que tapan la capucha y los auriculares no se destapa: ahí va su sombra
+    axila = np.linalg.norm(np.stack([np.abs(P[:, 0]) - .138, P[:, 1], P[:, 2] - 1.150], -1), axis=1) < .075
+    tapa = (np.bincount(_soldado, D['escondido'], n) / np.bincount(_soldado) > .5) & lejos & ~((np.abs(P[:, 0]) < .10) & (P[:, 2] > 1.05))
+    for _ in range(2):  # en la axila se come el borde oscuro
+        tapa |= (media(tapa.astype(float)) > 0) & axila & lejos
+    borde = tapa.astype(float)
+    for _ in range(5):  # el pase de una zona a la otra va de a poco: de golpe se veían los triángulos
+        borde = media(borde)
+
+    def retocar(rgb):
+        color, veces = np.zeros((n, 3)), np.zeros(n)
+        for p in ps:
+            if p['nom'] in ('Torso', 'MangaL', 'MangaR'):
+                x, y = np.clip((p['uv2'] * tam).astype(int), 0, tam - 1).T
+                w = _soldado[p['k'][p['i']]]
+                np.add.at(color, w, rgb[y, x])
+                np.add.at(veces, w, 1)
+        color = np.maximum(color / np.maximum(veces, 1)[:, None], ropa.cel(np.array(.40)))
+        fijo = ~tapa & (veces > 0)
+        color[~fijo] = ropa.cel(np.array(.5))
+        for _ in range(600):
+            color = np.where(fijo[:, None], color, np.stack([media(color[:, c]) for c in range(3)], -1))
+        valor = np.column_stack([color, borde])[_soldado]
+        for (q, c), (_, m) in zip(_a_textura(ps, valor[:, :3], tam), _a_textura(ps, valor[:, 3:], tam)):
+            rgb[q] += (c - rgb[q]) * suave((m - .25) / .5)
+    return ropa.pintar_buzo(ps, tam, retocar)
 
 
 if __name__ == '__main__':
@@ -163,5 +181,5 @@ if __name__ == '__main__':
         mal = (Z[y, x] != k) | (np.linalg.norm(P[y, x] - p['V'][p['i']][p['F2'][:, :3]].mean(1), axis=1) > .014)
         assert mal.mean() < .12, f"{p['nom']}: la textura se pisa en el {mal.mean():.0%} de las caras"
     Vt, f, uv, N, w, formas = juntar(ps)
-    assert abs(sum(w.values()) - 1).max() < 1e-4 and uv.min() >= 0 and uv.max() <= 1 and len(formas) == 20
+    assert abs(sum(w.values()) - 1).max() < 1e-4 and uv.min() >= 0 and uv.max() <= 1 and len(formas) == 24
     print('buzo de tela ok', len(Vt), 'vértices', len(f), 'triángulos;', len(cadenas()), 'cadenas')

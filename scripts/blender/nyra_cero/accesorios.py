@@ -1,17 +1,21 @@
 """Zapatillas y auriculares."""
 import numpy as np
-from cara import suave
-from tela import _pinta_tris, atlas, cartas, curva, normales, rejilla, rellenar, superficie, tapa, unit
-from ropa import COPAS, I, spline, tubo
+from cara import spline, suave
+from pintar import Lienzo
+from tela import _pinta_tris, atlas, cartas, curva, gradiente, normales, rejilla, rellenar, superficie, unit
+from ropa import COPAS
 
 GOMA, GOMA_S, GOMA_L = (206, 188, 194), (164, 144, 154), (228, 214, 218)
-LONA, LONA_S, LONA_L, HILO = (66, 45, 76), (44, 29, 52), (92, 66, 102), (30, 19, 36)
-CORDON, CORDON_S = (186, 168, 178), (128, 108, 122)
+LONA, LONA_S, LONA_L, HILO = (64, 45, 72), (43, 29, 50), (79, 58, 87), (30, 19, 36)
+CORDON, CORDON_S = (190, 172, 182), (132, 111, 126)
+PUNTADA, PUNTADA_L, HERRETE = (136, 110, 142), (196, 180, 192), (58, 42, 62)
 c_ = lambda v: np.array(v, np.float32) / 255
 
 # --- Zapatilla, con la punta hacia adelante (-y) y el eje en x = 0 ----------------------------------------------------
-_alto = curva([(-.142, .040), (-.131, .053), (-.115, .062), (-.095, .069), (-.075, .082), (-.055, .100), (-.030, .117), (0, .130), (.040, .134), (.085, .128), (.110, .105)])
+_alto = curva([(-.142, .047), (-.131, .060), (-.115, .069), (-.095, .0755), (-.075, .087), (-.055, .104), (-.030, .121), (0, .134), (.040, .139), (.085, .133), (.110, .110)])
 PIE_X, ABRE = .087, np.radians(4)
+_boca = lambda y: .0165 + .010 * suave((y + .085) / .09)  # medio ancho de la abertura donde van los cordones
+FONDO = -.088  # donde empieza esa abertura
 
 
 def _planta(P, w=.0525):
@@ -22,63 +26,121 @@ def _planta(P, w=.0525):
     return ((u / ancho) ** 2.4 + largo ** 2.4) ** (1 / 2.4)
 
 
-PERFIL_SUELA = [(-.022, .0345), (-.0045, .0342), (-.0014, .0332), (0, .0305), (.0006, .0265), (.0006, .0070), (-.0004, .0026), (-.0030, .0002), (-.0060, 0), (-.030, 0)]  # hacia afuera del borde, altura
+# hacia afuera del borde, altura: labio de arriba, surco y pared
+PERFIL_SUELA = [(-.022, .0418), (-.0045, .0415), (-.0014, .0405), (0, .0385), (.0003, .0362), (-.0004, .0350), (.0007, .0338), (.0011, .0310), (.0011, .0085), (.0002, .0030), (-.0026, .0004), (-.0060, 0), (-1, 0)]  # el último cierra en el centro
 
 
-def suela(cols=72):
+def suela(cols=88):
     a = np.linspace(0, 2 * np.pi, cols, endpoint=False)
     d, r = np.stack([np.sin(a), -np.cos(a)], -1), np.full(cols, .05)
     for _ in range(60):  # del centro hacia afuera, hasta el borde de la planta
         r = r - np.clip((_planta(np.concatenate([d * r[:, None] + [0, -.025], 0 * d[:, :1]], -1)) - 1) * .04, -.01, .01)
     o = np.array(PERFIL_SUELA)
-    q = d * (r + o[:, 0, None])[..., None] + [0, -.025]
+    q = d * np.maximum(r + o[:, 0, None], 0)[..., None] + [0, -.025]
     z = np.repeat(o[:, 1, None], cols, 1) + .0055 * suave((-q[..., 1] - .10) / .05)  # la punta sube apenas
     V, F, uv = rejilla(np.concatenate([q, z[..., None]], -1), True)
-    if np.mean((normales(V, F) * (V - [0, -.025, .017])).sum(-1)) < 0:
+    if np.mean((normales(V, F) * (V - [0, -.025, .021])).sum(-1)) < 0:
         F = F[:, ::-1]
-    k, n = len(V), cols + 1
-    V, F2 = tapa(V, F, np.arange(k - n, k))
-    abajo = F2[len(F):]
-    if normales(V, abajo)[k, 2] > 0:
-        abajo = abajo[:, [1, 0, 2, 3]]
-    return V, np.vstack([F, abajo]), np.vstack([uv, uv[-n // 2] + [0, .01]])
+    return V, F, uv
 
 
-def capellada(P):
-    h = _alto(P[..., 1])[0]
-    r = (_planta(P, .0495) ** 2.3 + (np.maximum(P[..., 2] - .022, 0) / np.maximum(h - .022, .01)) ** 2.3) ** (1 / 2.3)
-    return np.maximum((r - 1) * .034, .020 - P[..., 2])
+def capellada(P, hueco=True):
+    x, y = np.abs(P[..., 0]), P[..., 1]
+    h = _alto(y)[0] - .0024 * hueco * suave((_boca(y) - x) / .003) * suave((y - FONDO) / .004)  # la lengüeta queda más abajo que las ojaleras
+    r = (_planta(P, .0495) ** 2.3 + (np.maximum(P[..., 2] - .030, 0) / np.maximum(h - .030, .01)) ** 2.3) ** (1 / 2.3)
+    return np.maximum((r - 1) * .034, .026 - P[..., 2])
+
+
+_lisa = lambda P: capellada(P, False)
+_borde_puntera = lambda P: P[..., 1] + .120 - 17 * P[..., 0] ** 2  # 0 en el borde: a los costados llega más atrás
+
+
+def sobre(P, alto):
+    """Lleva los puntos a `alto` metros de la capellada, por el camino más corto."""
+    P = np.array(P, float)
+    for _ in range(30):
+        g = gradiente(_lisa, P)
+        m = np.maximum(np.linalg.norm(g, axis=-1, keepdims=True), .2)
+        P = P - np.clip(_lisa(P)[..., None] / m - np.reshape(alto, (-1, 1)), -.01, .01) * g / m
+    return P, unit(gradiente(_lisa, P))
+
+
+def puntera(cols=57, filas=9):
+    """Goma apoyada encima de la lona, desde la suela hasta su borde curvo, que baja redondeado."""
+    x = np.linspace(-1, 1, cols)
+    ex = .0470 * np.sin(x * np.pi / 2) / np.sin(np.pi / 2)
+    ey = 17 * ex ** 2 - .120
+    a = np.linspace(-np.arctan2(.0470, .035), np.arctan2(.0470, .035), 400) * 1.0
+    a = np.linspace(-2.2, 2.2, 1200)  # contorno a la altura de la suela, de atrás de un lado a atrás del otro
+    C = np.stack([np.sin(a) * .030, -.100 - np.cos(a) * .030, 0 * a + .036], -1)
+    for _ in range(40):
+        f = _lisa(C)
+        C[:, :2] -= np.clip(f, -.004, .004)[:, None] * np.stack([np.sin(a), -np.cos(a)], -1)
+    C = C[C[:, 1] < 17 * C[:, 0] ** 2 - .120 + .0005]
+    t = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(C, axis=0), axis=1))])
+    S = np.stack([np.interp(np.linspace(0, t[-1], cols), t, C[:, k]) for k in range(3)], -1)
+    E = np.stack([ex, ey, _alto(ey)[0] * .95 - 9 * ex ** 2], -1)
+    k = np.linspace(0, 1, filas)[:, None, None]
+    filas_ = [np.stack([sobre(q, .0017)[0] for q in S * (1 - k) + E * k])]
+    afuera = np.stack([0 * ex, 1 + 0 * ex, 0 * ex], -1)
+    for avance, alto in ((.0006, .0013), (.0010, .0004), (.0010, -.0008)):
+        filas_.append(sobre(filas_[0][-1] + avance * afuera, alto)[0][None])
+    return rejilla(np.concatenate(filas_))
+
+
+def cordel(P, N, ancho=.0021, grueso=.0014, cols=7):
+    """Cordón chato apoyado sobre la zapatilla."""
+    T = unit(np.gradient(P, axis=0))
+    B = unit(np.cross(T, N))
+    a = np.linspace(0, 2 * np.pi, cols, endpoint=False)
+    return rejilla(P[:, None] + ancho * np.cos(a)[None, :, None] * B[:, None] + grueso * np.sin(a)[None, :, None] * np.cross(B, T)[:, None], True)
 
 
 def zapatilla():
     out = []
     V, F, uv = suela()
     out.append(('Suela', V, F, normales(V, F), dict(uv=uv)))
-    V, F, N = superficie(capellada, (-.058, -.158, .016), (.058, .114, .142), .0062)
+    V, F, N = superficie(capellada, (-.058, -.158, .022), (.058, .114, .148), .0056)
     out.append(('Capellada', V, F, N, {}))
-
-    def arriba(x, y):
-        z = np.full(np.shape(x), .16)
-        for _ in range(40):
-            z = z - np.clip(capellada(np.stack([x, y, z], -1)), -.02, .02) * .8
-        return z
+    V, F, uv = puntera()
+    N = normales(V, F)
+    if N[:, 2].mean() < 0:
+        F, N = F[:, ::-1], -N
+    out.append(('Puntera', V, F, N, dict(uv=uv)))
     k = 0
-    for i in range(5):  # cordones cruzados
-        y0 = -.080 + i * .0135
-        for s in (1, -1):
-            x = np.linspace(-s * .0195, s * .0195, 12)
-            y = y0 + np.linspace(0, .0135, 12)
-            z = arriba(x, y) + .0016 + .0012 * np.sin(np.linspace(0, np.pi, 12)) * (1 if s > 0 else .2)
-            V, F, uv = tubo(np.stack([x, y, z], -1), .0027, 7)
-            out.append((f'Cordon{k}', V, F, None, dict(uv=uv)))
-            k += 1
-    for s in (1, -1):  # moño
-        p = np.array([(0, -.020, .004), (s * .012, -.030, .009), (s * .027, -.040, .006), (s * .034, -.034, .003), (s * .025, -.022, .006), (0, -.018, .005)])
-        q = spline(np.linspace(0, 1, 6), p)(np.linspace(0, 1, 20))
-        z = arriba(q[:, 0], q[:, 1]) + q[:, 2] * .7
-        V, F, uv = tubo(np.stack([q[:, 0], q[:, 1], z], -1), .0025, 7)
-        out.append((f'Cordon{k}', V, F, None, dict(uv=uv)))
+
+    def tira(puntos, alto, n, nom='Cordon', **o):
+        nonlocal k
+        t, m = np.linspace(0, 1, len(puntos)), np.linspace(0, 1, n)
+        P, N = sobre(spline(t, np.array(puntos, float))(m), np.interp(m, np.linspace(0, 1, len(alto)), alto))
+        V, F, uv = cordel(P, N, **o)
+        out.append((f'{nom}{k}', V, F, None, dict(uv=uv, cols=o.get('cols', 7))))
         k += 1
+    en = lambda x, y: (x, y, _alto(np.array(y))[0] + 0.)
+    ojal = lambda s, i: en(s * (_boca(np.array(-.078 + .014 * i)) + .0062), -.078 + .014 * i)
+    for s in (1, -1):
+        for i in range(4):
+            (P,), (N,) = sobre([ojal(s, i)], [.0004])
+            A = unit(np.cross(N, [0, 1., 0]))
+            a = np.linspace(0, 2 * np.pi, 13)[:-1]
+            C = P + .0031 * (np.cos(a)[:, None] * A + np.sin(a)[:, None] * np.cross(N, A))
+            b = np.linspace(0, 2 * np.pi, 6)[:-1]
+            G = C[:, None] + .0010 * (np.cos(b)[None, :, None] * unit(C - P)[:, None] + np.sin(b)[None, :, None] * N)
+            V, F, uv = rejilla(np.concatenate([G, G[:1]]), True)
+            out.append((f'Ojal{k}', V, F, None, dict(uv=uv, cols=5)))
+            k += 1
+    cruza = lambda a, b: [a, *(tuple(np.array(a) * (1 - t) + np.array(b) * t) for t in (.12, .5, .88)), b]
+    tira(cruza(ojal(1, 0), ojal(-1, 0)), [-.0012, .0016, .0018, .0016, -.0012], 14)
+    for i in range(3):
+        for s in (1, -1):
+            tira(cruza(ojal(s, i), ojal(-s, i + 1)), [-.0012, .0016, .0018 + .0028 * (s > 0), .0016, -.0012], 14)
+    # moño: nudo, dos orejas caídas hacia adelante y las puntas colgando a los costados
+    for s in (1, -1):
+        tira([en(0, -.038), en(s * .010, -.039), en(s * .0225, -.047), en(s * .0280, -.060), en(s * .0225, -.069), en(s * .0125, -.063), en(s * .005, -.050), en(0, -.039)], [.0052, .0085, .0085, .0052, .0046, .0060, .0072, .0052], 26)
+        p = [en(0, -.037), en(s * .015, -.034), (s * .031, -.040, .096), (s * .041, -.050, .079), (s * .0460, -.057, .066), (s * .0480, -.060, .057)]
+        tira(p, [.0052, .0074, .0046, .0032, .0028, .0026], 18)
+        tira([p[-1], (s * .0487, -.0615, .051), (s * .0490, -.0625, .046)], [.0026, .0025, .0024], 5, 'Herrete', ancho=.0016, grueso=.0015, cols=6)
+    tira([en(-.0050, -.0365), en(0, -.0385), en(.0050, -.0365)], [.0054, .0070, .0054], 7, ancho=.0040, grueso=.0030, cols=8)
     return out
 
 
@@ -94,11 +156,12 @@ def zapatillas():
             P = V @ G.T + [lado * PIE_X, 0, 0]
             m = normales(P, F)
             if N is None:
-                N2 = m if np.mean((m * (P - P.reshape(-1, 8, 3).mean(1).repeat(8, 0))).sum(-1)) > 0 else -m
+                c = o['cols'] + 1
+                N2 = m if np.mean((m * (P - P.reshape(-1, c, 3)[:, :-1].mean(1).repeat(c, 0))).sum(-1)) > 0 else -m
                 F2 = F if N2 is m else F[:, ::-1]
             else:
                 N2, F2 = N @ G.T, F
-            out.append(dict(nom=f'Zap{nom}{c}', V=P, F=F2, N=N2, W=W, tipo='zap' + (nom if nom in ('Suela', 'Capellada') else 'Cordon'), local=V, **o))
+            out.append(dict(nom=f'Zap{nom}{c}', V=P, F=F2, N=N2, W=W, tipo='zap' + nom.rstrip('0123456789'), local=V, **o))
             if nom == 'Capellada':
                 out[-1]['cartas'] = cartas(P, F2, N2, (0, 9), ((2, 1), (1, -1), (1, 1), (0, -1), (0, 1)))
     return out
@@ -211,6 +274,63 @@ def pintar_banda(L, d, bisagra):
     return gris(t)
 
 
+def pintar_zapatilla(rgb, parte, q, G, N, d):
+    """Goma, lona y costuras como en las hojas. G: mapa de la posición en la zapatilla, en mm."""
+    nada = lambda m, v: np.where(m & q, v, -1e6)
+
+    def lineas(m, X, Y, cuales):
+        L = Lienzo(nada(m, X), Y, (0, 0, 0))
+        L.rgb = rgb
+        for pts, ancho, col, a in cuales:
+            L.linea(np.array(pts, float), ancho, col, a, 40)
+    if G is None:
+        rgb[q] = planos(d, *(((HILO, HERRETE, PUNTADA), (.1, .9)) if parte == 'Herrete' else ((CORDON_S, CORDON, GOMA_L), (-.05, .80))))
+        return
+    x, y, z = G[q].T
+    n = N[q]
+    lado, atras, arriba = (np.abs(N[..., 0]) > .35), N[..., 1] > .30, N[..., 2] > .25
+    corre = lambda p, dx, dy: [(a + dx, b + dy) for a, b in p]
+    if parte == 'Suela':
+        c = planos(n[:, 2] * .5 + .5 + .10 * (z > 36) - .16 * suave((9 - z) / 8), (GOMA_S, GOMA, GOMA_L), (.26, .90))
+        rgb[q] = c * (1 - .16 * suave((np.abs(n[:, 0]) - .80) / .2))[:, None]
+        sube = 5.5 * suave((-G[..., 1] - 100) / 50)
+        pared = np.abs(N[..., 2]) < .85
+        largo = np.arctan2(G[..., 0], -(G[..., 1] + 25)) * 60
+        lineas(pared, largo, G[..., 2] - sube, [([(-190, h), (0, h), (190, h)], g, HILO, a) for h, g, a in ((35.0, 1.0, .70), (31.8, .5, .28), (5.2, .7, .28))])
+        lineas(pared & lado, G[..., 1], G[..., 2] - sube, [([(-64, 34.5), (-62.5, 20), (-62, 3)], .7, HILO, .45)])  # la puntera de goma se superpone
+        lineas(pared & atras, G[..., 0], G[..., 2], [([(s * 30, 34.5), (s * 30.5, 20), (s * 31, 3)], .7, HILO, .45) for s in (1, -1)])
+    elif parte == 'Puntera':
+        b = _borde_puntera(G[q] / 1000) * 1000
+        c = planos(d + .10 * suave((z - 58) / 10), (GOMA_S, GOMA, GOMA_L), (.12, .84))
+        c = c * (1 - .30 * suave((47 - z) / 4))[:, None]  # apoya en la suela
+        for v, g, a in ((b + 4.2, .55, .45), (b + .3, 1.1, .60)):
+            k = np.clip((g / 2 - np.abs(v)) / .35 + .5, 0, 1)[:, None] * a
+            c = c * (1 - k) + c_(HILO) * k
+        rgb[q] = c
+    elif parte == 'Capellada':
+        lona = planos(d + .10 * np.sin(y * .055), (LONA_S, LONA, LONA_L), (-.02, .98))
+        dentro = _boca(y / 1000) * 1000 - np.abs(x)  # mm hacia adentro de la abertura
+        en_boca = suave((y - FONDO * 1000) / 1.2) * suave((40 - y) / 6)
+        lona += (c_(LONA_S) * .82 - lona) * (suave(dentro / 1.4) * en_boca)[:, None]
+        ojalera = suave((13 - np.abs(-dentro - 6.5)) / .8) * suave(-dentro / .8) * suave((y + 90) / 2)
+        lona *= (1 + .16 * ojalera)[:, None]
+        for v, g, col, a in ((dentro, 1.2, HILO, .85), (dentro + 2.0, .55, PUNTADA, .75)):
+            k = np.clip((g / 2 - np.abs(v)) / .35 + .5, 0, 1) * a * en_boca
+            lona += (c_(col) - lona) * k[:, None]
+        sombra = 1 - .42 * suave((49 - z) / 7) - .34 * suave((z - 74) / 34)  # contra la suela y debajo del ruedo del pantalón
+        rgb[q] = lona * np.maximum(sombra, .3)[:, None]
+        guarda = [(-95, 38), (-92, 50), (-72, 53.5), (-38, 52.5), (-25, 47), (-20, 38)]
+        baja = [(-94, 58), (-72, 61), (-44, 70), (-18, 80), (6, 91), (24, 100)]
+        lineas(lado & ~atras, G[..., 1], G[..., 2], [(guarda, 1.0, HILO, .8), (corre(guarda, 1.4, -1.7), .5, PUNTADA, .85), (baja, 1.0, HILO, .8), (corre(baja, -.6, 1.8), .5, PUNTADA, .9),
+                                                     ([(40, 40), (41, 60), (45, 88), (48, 112)], .9, HILO, .75), ([(42, 40), (43, 60), (47, 88), (50, 112)], .5, PUNTADA, .7)])
+        arco = [(-29, 40), (-25.5, 54), (-19.5, 64), (-10.5, 70), (0, 72), (10.5, 70), (19.5, 64), (25.5, 54), (29, 40)]
+        chico = [(a * .91, b - 2.1 * (b > 41)) for a, b in arco]
+        tirilla = [[(s * 12.5, 72), (s * 12.5, 92), (s * 12, 118)] for s in (1, -1)]
+        lineas(atras, G[..., 0], G[..., 2], [(arco, 2.0, HILO, .7), (arco, .85, PUNTADA_L, .95), (chico, .7, PUNTADA_L, .85)] + [(t, 1.7, HILO, .7) for t in tirilla] + [(t, .6, PUNTADA_L, .8) for t in tirilla])
+        lineas(arriba, G[..., 0], G[..., 1], [([(-19, FONDO * 1000 + 2), (-9, FONDO * 1000 - 1), (0, FONDO * 1000 - 1.6), (9, FONDO * 1000 - 1), (19, FONDO * 1000 + 2)], 1.1, HILO, .8)]
+               + [([(s * 20, -90), (s * 21, -98), (s * 24, -106)], .8, HILO, .6) for s in (1, -1)])
+
+
 def pintar(ps, tam):
     P, N, Z = atlas(ps, tam)
     N = unit(N)
@@ -223,33 +343,18 @@ def pintar(ps, tam):
         x, n = P[q], N[q]
         d = n @ luz
         tipo = p['tipo']
-        if 'local' in p or 'tira' in p:
+        G, (iy, ix) = None, np.nonzero(q)
+        caja = np.s_[iy.min():iy.max() + 1, ix.min():ix.max() + 1]
+        if 'tira' in p or tipo in ('zapSuela', 'zapPuntera', 'zapCapellada'):
             dato = p['local'] if 'local' in p else np.concatenate([p['tira'], np.zeros((len(p['V']), 1))], 1)
-            G, Q, Zq = np.zeros(Z.shape + (3,), np.float32), np.zeros(Z.shape + (3,), np.float32), np.full(Z.shape, -1, np.int16)
-            _pinta_tris(G, Q, Zq, p['uv2'] * tam, dato[p['i']], p['N'][p['i']], p['F2'], 0)
-            L = G[q]
-        li = lambda v, g: np.clip((g / 2 - np.abs(v) * 1000) / .35 + .5, 0, 1)[:, None]
-        if tipo == 'zapSuela':
-            c = planos(n[:, 2] * .5 + .5 + .10 * (L[:, 2] > .026), (GOMA_S, GOMA, GOMA_L), (.30, .92))
-            for h, g, a in ((.0265, .9, .55), (.0060, .8, .30)):
-                kk = li(L[:, 2] - h - .0055 * suave((-L[:, 1] - .10) / .05), g) * (np.abs(n[:, 2]) < .8)[:, None] * a
-                c = c * (1 - kk) + c_(HILO) * kk
-        elif tipo == 'zapCapellada':
-            c = planos(d + .10 * np.sin(L[:, 1] * 55), (LONA_S, LONA, LONA_L), (-.05, .88))
-            borde = L[:, 1] + .092 + 5.5 * L[:, 0] ** 2  # puntera de goma
-            goma = suave(-borde / .0012 + .5)[:, None]
-            c = c * (1 - goma) + planos(d, (GOMA_S, GOMA, GOMA_L), (.05, .86)) * goma
-            c = c * (1 - .8 * li(borde, 1.3)) + c_(HILO) * .8 * li(borde, 1.3)
-            for dx, g, a, co in ((0, 1.0, .75, HILO), (.0022, .8, .45, LONA_L)):  # ojaleras y talón
-                kk = li(np.abs(L[:, 0]) - .0265 - dx - .05 * (L[:, 1] + .09), g) * (suave((L[:, 1] + .086) / .003) * suave((.03 - L[:, 1]) / .01))[:, None] * a
-                c = c * (1 - kk) + c_(co) * kk
-            lengua = (suave((.0195 - np.abs(L[:, 0])) / .001) * suave((L[:, 1] + .084) / .002))[:, None] * .5
-            c = c * (1 - lengua) + c_(LONA_S) * lengua
-            kk = li(L[:, 1] - .055 - .5 * (L[:, 2] - .05), 1.0) * .6
-            c = c * (1 - kk) + c_(HILO) * kk
-        elif tipo == 'zapCordon':
-            c = planos(d, (CORDON_S, CORDON, GOMA_L), (-.1, .85))
-        elif tipo in ('vincha', 'bisagra'):
+            alto, ancho = q[caja].shape
+            G, Q, Zq = np.zeros((alto, ancho, 3), np.float32), np.zeros((alto, ancho, 3), np.float32), np.full((alto, ancho), -1, np.int16)
+            _pinta_tris(G, Q, Zq, p['uv2'] * tam - [ix.min(), iy.min()], dato[p['i']], p['N'][p['i']], p['F2'], 0)
+            L = G[q[caja]]
+        if tipo.startswith('zap'):
+            pintar_zapatilla(rgb[caja], tipo[3:], q[caja], G if G is None else G * 1000, N[caja], n @ unit(np.array([0, -.50, .66])) + .14)
+            continue
+        if tipo in ('vincha', 'bisagra'):
             c = pintar_banda(L, d, tipo == 'bisagra')
         else:
             c = pintar_copa(L, n, d)

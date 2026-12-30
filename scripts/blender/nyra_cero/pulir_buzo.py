@@ -12,8 +12,9 @@ import struct
 import sys
 
 import numpy as np
-from scipy.sparse import coo_matrix
+from scipy.sparse import coo_matrix, diags
 from scipy.sparse.csgraph import connected_components
+from scipy.sparse.linalg import spsolve
 from scipy.spatial import cKDTree
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -131,9 +132,11 @@ def posar(m, J, izq, der=None, sk=None):
 
 
 EJES = {'T': (1, 0, 0), 'BrazoAbajo': (.3157, 0, -.9489), 'BrazoArriba': (.5, 0, .8660), 'BrazoAdelante': (0, -1, 0)}
+# por acá pasan casi todos los gestos y no se simularon: mezclando las otras, el hombro quedaba en punta
+DEDUCIDAS = {'BrazoDiagonal': (.14, -.75, -.65), 'BrazoCostado': (.72, -.47, -.51)}
 
 
-def mezcla(brazo, antebrazo):
+def mezcla(brazo, antebrazo, EJES=EJES | DEDUCIDAS):
     """brazo y antebrazo: dirección de cada hueso respecto del pecho; x hacia afuera del cuerpo, y hacia atrás, z hacia arriba."""
     ang = lambda a, b: math.degrees(math.acos(max(-1, min(1, sum(p * q for p, q in zip(a, b)) / math.dist(a, (0, 0, 0)) / math.dist(b, (0, 0, 0))))))
     w = {k: 1 / max(ang(brazo, d), .01) ** 3 for k, d in EJES.items()}
@@ -179,12 +182,39 @@ def escondido(A, F, celda=.005):
     return (np.bincount(w, ~ve) / np.bincount(w) > .5)[w]
 
 
+def laplaciano(X, G):
+    """Cotangentes de la malla soldada y área de cada vértice."""
+    n, I, K, Q, area = len(X), [], [], [], np.zeros(len(X))
+    t = np.linalg.norm(np.cross(X[G[:, 1]] - X[G[:, 0]], X[G[:, 2]] - X[G[:, 0]]), axis=1) / 6
+    for a in range(3):
+        i, j, k = G[:, a], G[:, (a + 1) % 3], G[:, (a + 2) % 3]
+        u, v = X[i] - X[k], X[j] - X[k]
+        q = np.clip((u * v).sum(-1) / np.maximum(np.linalg.norm(np.cross(u, v), axis=1), 1e-9), .05, 8) / 2
+        I, K, Q = I + [i, j], K + [j, i], Q + [q, q]
+        area += np.bincount(G[:, a], t, n)
+    A = coo_matrix((np.concatenate(Q), (np.concatenate(I), np.concatenate(K))), (n, n)).tocsr()
+    return A - diags(np.asarray(A.sum(1)).ravel()), np.maximum(area, 1e-9)
+
+
+def tensar(X, libre, L, area):
+    """La superficie más pareja que llega sin quiebres al borde de la zona libre."""
+    Q = (L.T @ diags(1 / area) @ L).tocsr()
+    i, f = np.nonzero(libre)[0], np.nonzero(~libre)[0]
+    X = X.copy()
+    X[i] = spsolve(Q[i][:, i].tocsc(), -Q[i][:, f] @ X[f])
+    return X
+
+
 def pulir(b, J, pares=12, info=True):
     F, V0 = b['F'], b['V']; _, w = np.unique(V0.round(5), axis=0, return_inverse=True); w = w.ravel(); n = w.max() + 1; G = w[F]
     c = connected_components(coo_matrix((np.ones(len(G) * 2), (np.r_[G[:, 0], G[:, 1]], np.r_[G[:, 1], G[:, 2]])), (n, n)), directed=False)[1]; tam = np.bincount(c); cap, tela = np.argsort(-np.bincount(c[w]))[:2]
     e = np.concatenate([G[:, [0, 1]], G[:, [1, 2]], G[:, [2, 0]]]); e = np.concatenate([e, e[:, ::-1]]); A = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), (n, n)).tocsr(); A.data[:] = 1; g = np.maximum(np.asarray(A.sum(1)).ravel(), 1)[:, None]
     cu = np.bincount(w, minlength=n)[:, None]; junta = lambda q: np.stack([np.bincount(w, q[:, k], n) for k in range(3)], 1) / cu
     P = {k: junta(posar(b, J, p, sk={f'{k}_{l}': 1 for l in 'LR'})) for k, p in CLAVES.items()}; P['T'] = junta(posar(b, J, T12)); ab = P['BrazoAbajo']
+    # en la axila, con los brazos abajo, la tela se pellizcaba en un pliegue que se cruzaba solo: queda como un hueco liso
+    d = np.linalg.norm((ab - np.stack([np.sign(ab[:, 0]) * .142, 0 * ab[:, 0] - .040, 0 * ab[:, 0] + 1.158], -1)) * [1, .55, 1], axis=1)
+    pellizco = .6 * suave((.052 - d) / .030) * (c == tela)
+    for _ in range(120): ab += pellizco[:, None] * (A @ ab / g - ab)
     es_tela, es_cap = c == tela, c == cap; borde = np.zeros(n, bool); u, k_ = np.unique(np.sort(e, 1), axis=0, return_counts=True); borde[u[k_ == 2].ravel()] = True  # aristas de una sola cara
     filo_reposo = np.zeros(n, bool); filo_reposo[filosos(junta(ab[w])[w], F, G, 50).ravel()] = True
     libre = (es_tela & ~borde & ~filo_reposo).astype(float)
@@ -233,7 +263,17 @@ def pulir(b, J, pares=12, info=True):
     for _ in range(400): d[H] = (A @ d / g)[H]
     dif['BrazoAbajo'] = np.where(H[w][:, None], d[w], dif['BrazoAbajo'])
     out['escondido'] = tapado
-    out['T'] = {f'{k}_{l}': dif[k] * lado[l][:, None] for k in CLAVES for l in 'LR'}
+    partir = lambda k, d: {f'{k}_{l}': d * lado[l][:, None] for l in 'LR'}
+    out['T'] = {q: v for k in CLAVES for q, v in partir(k, dif[k]).items()}
+    L, area = laplaciano(junta(base), G)
+    lejos = cKDTree(ab[j]).query(ab)[0] > .012
+    for k, d in DEDUCIDAS.items():
+        X = junta(posar(out, J, (d, d), sk={f'{q}_{l}': v for q, v in mezcla(d, d, EJES).items() for l in 'LR'}))
+        M = matrices(J, (d, d))
+        hombro = [M[h][:3, :3] @ J[h] + M[h][:3, 3] for h in ('J_Bip_L_UpperArm', 'J_Bip_R_UpperArm')]
+        Y = tensar(X, es_tela & lejos & (np.min([np.linalg.norm(X - h, axis=1) for h in hombro], 0) < .11), L, area)
+        if info: print(f'{k}: el hombro se movió hasta {np.linalg.norm(Y - X, axis=1).max() * 1000:.0f} mm')
+        out['T'].update(partir(k, soltar(Y, (d, d)) - base))
     out['pieza'] = c[w]; out['tela'], out['cap'] = tela, cap; return out
 
 

@@ -12,6 +12,7 @@ import numpy as np
 from mathutils import Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import boca3d  # noqa: E402
 import cara  # noqa: E402
 import expresiones  # noqa: E402
 import pintar  # noqa: E402
@@ -50,13 +51,16 @@ def nombre(h):
         return nombre(h[:-6]).replace('J_Bip_', 'J_Med_')
     if h.endswith('_giro'):  # copia solo cuánto gira sobre su eje el hueso que acompaña
         return nombre(h[:-5]).replace('J_Bip_', 'J_Rol_')
+    if h.endswith('_rumbo'):  # apunta como el hueso que acompaña, pero no gira sobre su eje
+        return nombre(h[:-6]).replace('J_Bip_', 'J_Dir_')
     lado, resto = (h[0].upper(), h.split('_', 1)[1]) if h.startswith(('left_', 'right_')) else ('', h)
     return f'J_Adj_{lado}_FaceEye' if resto == 'eye' else f'J_Bip_{lado}_{VROID[resto]}' if lado else f'J_Bip_{VROID[resto]}'
 
 
 MEDIOS = [f'left_{b}_medio' for b in ('upper_arm', 'lower_arm', 'hand', 'upper_leg', 'lower_leg')]
 GIROS = ['left_hand_giro', 'right_hand_giro']
-HUESOS = {*(q for k in [*H, *MEDIOS] for q in (k, k.replace('left_', 'right_'))), *GIROS}
+RUMBOS = ['left_upper_arm_rumbo', 'right_upper_arm_rumbo']
+HUESOS = {*(q for k in [*H, *MEDIOS] for q in (k, k.replace('left_', 'right_'))), *GIROS, *RUMBOS}
 
 
 def esqueleto():
@@ -74,16 +78,19 @@ def esqueleto():
         e = arm.data.edit_bones.new(nombre(k))
         e.head, e.tail, e.parent = a, b, arm.data.edit_bones[nombre(p)] if p else raiz
     medios = [q for k in MEDIOS for q in (k, k.replace('left_', 'right_'))]
-    for k in medios + GIROS:
+    for k in medios + GIROS + RUMBOS:
         o, e = arm.data.edit_bones[nombre(k.rsplit('_', 1)[0])], arm.data.edit_bones.new(nombre(k))
         e.head, e.tail, e.roll, e.parent = o.head, o.tail, o.roll, o.parent
     bpy.ops.object.mode_set(mode='OBJECT')
     for k in medios:
         c = arm.pose.bones[nombre(k)].constraints.new('COPY_ROTATION')
-        c.target, c.subtarget, c.mix_mode, c.owner_space, c.target_space, c.influence = arm, nombre(k[:-6]), 'ADD', 'LOCAL', 'LOCAL', .5
+        c.target, c.subtarget, c.mix_mode, c.owner_space, c.target_space, c.influence = arm, nombre(k[:-6] + '_rumbo' * k.endswith('upper_arm_medio')), 'ADD', 'LOCAL', 'LOCAL', .5
     for k in GIROS:  # el hueso apunta a lo largo del brazo: su eje Y es el del giro
         c = arm.pose.bones[nombre(k)].constraints.new('COPY_ROTATION')
         c.target, c.subtarget, c.use_x, c.use_z, c.mix_mode, c.owner_space, c.target_space = arm, nombre(k[:-5]), False, False, 'ADD', 'LOCAL', 'LOCAL'
+    for k in RUMBOS:
+        c = arm.pose.bones[nombre(k)].constraints.new('DAMPED_TRACK')
+        c.target, c.subtarget, c.track_axis = arm, nombre(k.replace('upper_arm_rumbo', 'lower_arm')), 'TRACK_Y'
     ext = arm.data.vrm_addon_extension
     ext.spec_version = '1.0'
     m = ext.vrm1.meta
@@ -91,6 +98,7 @@ def esqueleto():
     m.authors.add().value = 'NYRA'
     for k in huesos:
         getattr(ext.vrm1.humanoid.human_bones, k).node.bone_name = nombre(k)
+    ext.vrm1.humanoid.pose = 'restPositionPose'  # si no, el complemento endereza piernas, muñecas y pulgares por su cuenta
     la = ext.vrm1.look_at
     la.type, la.offset_from_head_bone = 'bone', (0, 0.0627, 0)
     # a 14° ya llega al tope: con los 90° de siempre un vistazo de 6° movía la pupila medio milímetro; así son 4
@@ -247,7 +255,7 @@ def ropa_puesta(arm):
         V, F, uv, N, W, formas = prenda.juntar(ps)
         m = material(nom, imagen(nom.lower(), rgb), sombra=(220, 206, 226), corr=.35, toony=.92, contorno=.0013, col_contorno=ropa.TINTA, dos_caras=True)  # si un pliegue se da vuelta en un gesto, se ve tela y no el contorno
         objeto(nom, V, F, uv, m, arm, W, N, formas)  # vrm.js mezcla las formas según hacia dónde apunta cada brazo y cada pierna
-    for nom, ps, t, sombra, linea in (('Zapatillas', accesorios.zapatillas(), 1536, (216, 190, 200), (40, 24, 38)), ('Auriculares', accesorios.auriculares(), 2048, (255, 255, 255), (34, 22, 36))):  # la luz y los reflejos del plástico ya van pintados
+    for nom, ps, t, sombra, linea in (('Zapatillas', accesorios.zapatillas(), 1536, (222, 206, 214), (40, 24, 38)), ('Auriculares', accesorios.auriculares(), 2048, (255, 255, 255), (34, 22, 36))):  # la luz y los reflejos del plástico ya van pintados
         rgb = accesorios.pintar(ps, t)
         V, F, uv, N, W = ropa.juntar(ps)
         m = material(nom, imagen(nom.lower(), rgb), sombra=sombra, corr=.35, toony=.92, contorno=.0012, col_contorno=linea)
@@ -275,8 +283,8 @@ def cabeza(arm, sombra=None):
     m_cara = material('Cara', imagen('cara', pintar.cara_tex(n, sombra)), sombra=(236, 196, 200), corr=1.0, contorno=0.0011, mascara=imagen('contorno_cara', mask))
     m_piel = material('Piel', imagen('piel', pintar.piel_tex()), sombra=(236, 196, 200), corr=1.0, contorno=0.0011, dos_caras=True)
     m_ojo = material('Ojos', imagen('ojos', pintar.ojos_tex()), corr=1.0)
-    plano = {k: material({'Cejas': 'Cejas_FaceBrow'}.get(k, k), color=c, sombra=c, corr=1.0, dos_caras=True) for k, c in (('Pestanas', (27, 18, 26)), ('Cejas', (104, 80, 110)), ('Boca', (104, 52, 60)), ('LabioAbajo', (146, 82, 90)))}
-    adentro = material('Adentro', imagen('adentro', expresiones.paleta_boca()), corr=1.0, dos_caras=True)
+    plano = {k: material({'Cejas': 'Cejas_FaceBrow'}.get(k, k), color=c, sombra=c, corr=1.0, dos_caras=True) for k, c in (('Pestanas', (27, 18, 26)), ('Cejas', (104, 80, 110)), ('Boca', (104, 52, 60)), ('LabioAbajo', (146, 82, 90)), ('Pliegue', (103, 52, 63)), ('Dientes', (250, 243, 243)))}
+    adentro = material('Adentro', imagen('adentro', boca3d.textura()), corr=1.0, dos_caras=True)
     objeto('Cara', *cara.malla(), m_cara, arm, cab, formas=expresiones.formas_cara())
     for s, lado in ((False, 'left'), (True, 'right')):
         V, F, uv = cara.oreja(s)
@@ -289,9 +297,12 @@ def cabeza(arm, sombra=None):
         objeto('Pestanas_' + lado, V, F, None, plano['Pestanas'], arm, cab, formas=expresiones.formas_pestanas(lado))
         V, F = expresiones.ceja(lado)
         objeto('Ceja_' + lado, V, F, None, plano['Cejas'], arm, cab, formas=expresiones.formas_ceja(lado))
+        V, F = expresiones.pliegue(lado)
+        objeto('Pliegue_' + lado, V, F, None, plano['Pliegue'], arm, cab, formas=expresiones.formas_pliegue(lado))
     for k, (V, F, formas, m) in expresiones.piezas_boca().items():
-        hondo = m in expresiones.ADENTRO
-        objeto(k, V, F, expresiones.uv_adentro(m, V) if hondo else None, adentro if hondo else plano[m], arm, cab, formas=formas)
+        objeto(k, V, F, None, plano[m], arm, cab, formas=formas)
+    V, F, uv, formas = boca3d.armar(expresiones.BOCAS)
+    objeto('BocaAdentro', V, F, uv, adentro, arm, cab, formas=formas)
     V, F, uv = cara.cuello()
     k = np.clip((V[:, 2] - 1.300) / 0.07, 0, 1)
     objeto('Cuello', V, F, uv, m_piel, arm, {nombre('neck'): 1 - k * 0.8, cab: k * 0.8})

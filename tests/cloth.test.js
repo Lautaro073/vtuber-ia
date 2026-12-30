@@ -7,8 +7,8 @@ import * as THREE from "three";
 const src = readFileSync(new URL("../public/avatar3d/vrm.js", import.meta.url), "utf8");
 const make = new Function("THREE", `${src.match(/const CLOTH_POSES[\s\S]*?\n}\n/)[0]}${src.match(/const smooth = .*/)[0]}\nreturn createCloth`)(THREE);
 
-function pose({ arm = 0, fore = 0, armY = 0, leg = {} }) {
-  const names = ['BrazoAbajo', 'BrazoArriba', 'BrazoAdelante', 'Codo', 'MusloAdelante', 'MusloAtras', 'MusloAfuera', 'Rodilla', 'Ruedo30', 'Ruedo60', 'Ruedo90'].flatMap(n => [`${n}_L`, `${n}_R`]).concat('RuedoDos60', 'RuedoDos90');
+function pose({ arm = 0, fore = 0, armY = 0, leg = {}, sin = [] }) {
+  const names = ['BrazoAbajo', 'BrazoArriba', 'BrazoAdelante', 'BrazoDiagonal', 'BrazoCostado', 'Codo', 'MusloAdelante', 'MusloAtras', 'MusloAfuera', 'Rodilla', 'Ruedo30', 'Ruedo60', 'Ruedo90'].filter(n => !sin.includes(n)).flatMap(n => [`${n}_L`, `${n}_R`]).concat('RuedoDos60', 'RuedoDos90');
   const mesh = Object.assign(new THREE.Object3D(), { morphTargetDictionary: Object.fromEntries(names.map((n, i) => [n, i])), morphTargetInfluences: names.map(() => 0) });
   const bones = {};
   for (const s of ['left', 'right']) for (const b of ['Shoulder', 'UpperArm', 'LowerArm', 'UpperLeg', 'LowerLeg']) bones[s + b] = new THREE.Object3D();
@@ -38,6 +38,12 @@ test('hacia adelante y con el codo doblado, cada una con la suya', () => {
   const r = pose({ armY: -Math.PI / 2 });
   for (const l of 'LR') cerca(r.w(`BrazoAdelante_${l}`), 1, 'adelante');
   assert.ok(pose({ arm: -1.25, fore: -1.9 }).w('Codo_L') > 0.9);
+  assert.ok(pose({ arm: -0.71, armY: -1.38 }).w('BrazoDiagonal_L') > 0.9, 'adelante y abajo, donde están casi todos los gestos');
+});
+
+test('a un modelo sin las formas intermedias no se le pierde peso', () => {
+  const r = pose({ arm: -0.71, armY: -1.38, sin: ['BrazoDiagonal', 'BrazoCostado'] });
+  assert.ok(r.w('BrazoAdelante_L') + r.w('BrazoAbajo_L') > 0.8);
 });
 
 test('cada pierna mueve solo su lado del cargo', () => {

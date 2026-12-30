@@ -2,12 +2,50 @@
 pulir_cargo.py; acá se parte en piezas y se le pintan las sombras y las costuras de las hojas."""
 import numpy as np
 from cara import suave
-from pintar import Lienzo
-from ropa import E, EP, LUZ, TINTA, a_px, cel, mezcla_vistas
-from tela import Simulada, _pinta_tris, atlas, rellenar, unit
+from ropa import LUZ, TINTA, TONOS, cel, mezcla_vistas
+from tela import Simulada, _pinta_tris, atlas, muestra, rellenar, unit
 
 PRENDA = Simulada('cargo_tela.npz')
 juntar, cadenas = PRENDA.juntar, PRENDA.cadenas
+TAM = {'Fuelle': (.150, .137), 'Solapa': (.150, .055)}  # ancho y alto de cada parte del bolsillo
+
+
+def redondear(radio=.009):
+    """Los bolsillos venían con las esquinas en punta: las de abajo se curvan, y apenas las de arriba de la solapa."""
+    D = PRENDA.D
+    for n, nom in enumerate(D['nombres']):
+        if nom[:-1] not in TAM:
+            continue
+        f = D['pieza'][PRENDA.F[:, 0]] == n
+        v, a = np.unique(PRENDA.F[f], return_index=True)
+        t = D['tira'][f].reshape(-1, 2)[a] * TAM[nom[:-1]]
+        w, h = TAM[nom[:-1]]
+        P = PRENDA.V[v]
+        # hacia dónde crece cada coordenada, con los vecinos de la cara (los cantos doblan hacia el muslo y no cuentan)
+        cara = (t[:, 0] > .002) & (t[:, 0] < w - .002) & (t[:, 1] > .002) & (t[:, 1] < h - .002)
+        for x0, dx in ((0, 1), (w, -1)):
+            for y0, dy, r in ((0, 1, radio), (h, -1, radio * .5 if nom[:-1] == 'Solapa' else 0)):
+                if not r:
+                    continue
+                q = np.stack([1 - (t[:, 0] - x0) * dx / r, 1 - (t[:, 1] - y0) * dy / r], -1)
+                m = (q > 0).all(1)
+                cerca = cara & (np.abs(t - [x0 + dx * r, y0 + dy * r]).max(1) < .022)
+                A = np.linalg.lstsq(np.column_stack([t[cerca], np.ones(cerca.sum())]), P[cerca], rcond=None)[0][:2]
+                k = q[m].max(1, keepdims=True) / np.linalg.norm(q[m], axis=1, keepdims=True)
+                PRENDA.V[v[m]] += (q[m] * (1 - k) * r * [dx, dy]) @ A
+
+
+def subir_ruedo():
+    """El ruedo bajaba tanto adelante que se metía en la zapatilla y tapaba el moño: ahora descansa sobre el empeine."""
+    D, V = PRENDA.D, PRENDA.V
+    y = V[:, 1].copy()
+    ruedo = np.array([str(q).startswith('Ruedo') for q in D['nombres']])[D['pieza']]
+    borde = .124 - .273 * (y + .05)  # altura del canto de arriba del ruedo
+    V[:, 2] += (.028 - .018 * suave((y + .05) / .187)) * np.where(ruedo, 1, suave((borde + .085 - V[:, 2]) / .080))
+
+
+redondear()
+subir_ruedo()
 
 
 def piezas():
@@ -30,57 +68,45 @@ def pintar(piezas, tam):
     P, N, Z = atlas(piezas, tam)
     N = unit(N)
     n = {p['nom']: k for k, p in enumerate(piezas)}
-    es = lambda *q: np.isin(Z, [n[k] for k in q])
-    x, y, z = P[..., 0], P[..., 1], P[..., 2]
     t = np.full(Z.shape, .5, np.float32)
-    q = es('Pantalon')
-    t[q] = mezcla_vistas(P[q], N[q], .75)
-    q = es('RuedoL', 'RuedoR')
-    t[q] = mezcla_vistas(P[q], N[q], .75) * .6 + .22
-    t[q] *= 1 - .8 * suave((-(N[q][:, :2] * (P[q][:, :2] - np.stack([np.sign(x[q]) * .0865, 0 * x[q] + .039], -1))).sum(-1) - .01) / .02 + (N[q][:, 2] < -.8))  # por dentro, a la sombra
+    q = Z == n['Pantalon']
+    X, Nq = P[q].copy(), N[q]
+    # en el modelo el bolsillo va más al costado que en las hojas: a esa altura el dibujo se estira para que siga siendo tela y no lo que tapaba
+    alto = np.clip((X[:, 2] - .36) / .14, 0, 1) * np.clip((.80 - X[:, 2]) / .11, 0, 1)
+    X[:, 0] *= 1 - np.where(Nq[:, 1] < 0, .34, .20) * alto * (np.abs(Nq[:, 0]) < .97)
+    X[:, 2] += .036 * suave((.27 - X[:, 2]) / .18) * suave((Nq[:, 1] - .3) / .4)  # atrás, en la hoja el ruedo y el talón quedan más arriba
+    tt = mezcla_vistas(X, Nq, .75)
+    for c, lado in (('L', 1), ('R', -1)):  # sombra que deja el bolsillo en la pierna
+        B = np.concatenate([p['V'][((p['tira'] < .002) | (p['tira'] > .998)).any(1)] for p in (piezas[n['Fuelle' + c]], piezas[n['Solapa' + c]])]).astype(np.float32)
+        k = np.nonzero((P[q][:, 0] * lado > .06) & (np.abs(P[q][:, 2] - .585) < .13))[0]
+        Y = P[q][k].astype(np.float32)
+        d = np.concatenate([np.sqrt(((y[:, None] - B[None]) ** 2).sum(-1).min(1)) for y in np.array_split(Y, len(Y) // 20000 + 1)])
+        abajo = suave((B[:, 2].min() + .012 - Y[:, 2]) / .012)
+        tt[k] *= 1 - (.30 + .32 * abajo) * suave((.008 + .010 * abajo - d) / .010)
+    t[q] = tt
     rgb = cel(t)
-    nada = lambda m, v: np.where(m, v, -1e6)
-    # costuras: tiro, lateral y ruedo
-    fx, fy = a_px(x, z)
-    f = es('Pantalon') & (N[..., 1] < -.1)
-    L = Lienzo(nada(f, fx), fy, (0, 0, 0))
-    L.rgb = rgb
-    L.linea([(511, 770), (511, 850), (508, 905)], 1.6, TINTA, .8)
-    L.linea([(517, 775), (517.5, 835), (512, 868)], 1.0, TINTA, .45)
-    for s in (1, -1):
-        L.linea(np.array([(510 + s * 118, 775), (510 + s * 126, 815), (510 + s * 131, 850), (510 + s * 133, 882)]), 1.2, TINTA, .55)
-    f = es('Pantalon') & (N[..., 1] > .1)
-    L = Lienzo(nada(f, 514 - E * x), 1504 - E * z, (0, 0, 0))
-    L.rgb = rgb
-    L.linea([(513, 760), (513, 850), (510, 905)], 1.6, TINTA, .7)
-    f = es('Pantalon') & (np.abs(N[..., 0]) > .35) & (N[..., 0] * np.sign(x) > 0)
-    L = Lienzo(nada(f, 518 - EP * y), 1504 - EP * z, (0, 0, 0))
-    L.rgb = rgb
-    for d, col, a in ((0, TINTA, .75), (3.4, LUZ, .4)):
-        L.linea(np.array([(503, 820), (500, 900), (495, 1060), (494, 1180), (488, 1270), (477, 1350), (466, 1400), (480, 1460)]) + [d, 0], 1.2, col, a, 60)
-    # bolsillos: ribetes, tabla del medio y sombra bajo la solapa
-    for c in 'LR':
-        for nom, (w, h) in (('Fuelle', (150., 137.)), ('Solapa', (150., 55.))):
-            p = piezas[n[nom + c]]
-            G, Q, Zq = np.zeros(Z.shape + (3,), np.float32), np.zeros(Z.shape + (3,), np.float32), np.full(Z.shape, -1, np.int16)
-            _pinta_tris(G, Q, Zq, p['uv2'] * tam, np.concatenate([p['tira'][p['i']], np.zeros((len(p['i']), 1))], 1), p['N'][p['i']], p['F2'], 0)
-            m = Zq == 0
-            u, v = G[m][:, 0] * w, G[m][:, 1] * h  # mm
-            if nom == 'Fuelle':
-                tt = .56 - .22 * suave((v - 116) / 8) - .20 * suave((np.abs(u - 75) - 26) / 3) * suave((38 - np.abs(np.abs(u - 75) - 26 - 14)) / 24) * suave((v - 30 - .8 * np.abs(u - 75)) / 14)
-            else:
-                tt = .60 + .30 * suave((v - 47) / 4) - .10 * suave((14 - v) / 10)
-            col = cel(tt)
-            li = lambda d, g: np.clip((g / 2 - np.abs(d)) / .5 + .5, 0, 1)[:, None]
-            borde = np.minimum(np.minimum(u, w - u), np.minimum(v, h - v) if nom == 'Solapa' else v)
-            for k, a, co in ((li(borde - 6.5, 1.0), .75, TINTA), (li(borde - 5.0, 1.0), .4, LUZ), (li(borde - 1.6, 1.6), .55, LUZ)):
-                col = col * (1 - a * k) + np.array(co) / 255 * a * k
-            if nom == 'Fuelle':
-                for d in (-26, 26):
-                    k, k2 = li(u - 75 - d, 1.4), li(u - 75 - d + np.sign(d) * 2.2, 1.0)
-                    col = col * (1 - .8 * k) + np.array(TINTA) / 255 * .8 * k
-                    col = col * (1 - .4 * k2) + np.array(LUZ) / 255 * .4 * k2
-            rgb[m] = col
+    for p in piezas:
+        nom, c = p['nom'][:-1], p['nom'][-1]
+        if p['nom'] == 'Pantalon':
+            continue
+        G, Q, Zq = np.zeros(Z.shape + (3,), np.float32), np.zeros(Z.shape + (3,), np.float32), np.full(Z.shape, -1, np.int16)
+        _pinta_tris(G, Q, Zq, p['uv2'] * tam, np.column_stack([p['tira'] * TAM[nom] if nom in TAM else p['uv'], 0 * p['uv'][:, 0]])[p['i']] * 1000, p['N'][p['i']], p['F2'], 0)
+        m = Zq == 0
+        u, v = G[m][:, 0], G[m][:, 1]  # mm
+        if nom in TAM:  # calcado de la hoja de perfil de ese lado
+            M = TONOS[nom.lower() + ('_izq' if c == 'L' else '_der')]
+            rgb[m] = cel(muestra(M, (u if c == 'L' else 150 - u) * 2 - .5, np.maximum(M.shape[0] / 2 - v, 0) * 2 - .5) / 255)
+            continue
+        # ruedo doblado: banda lisa con el canto de arriba y el de abajo iluminados, y oscuro por dentro
+        frente = suave((-Q[m][:, 1] - .42) / .06) + .6 * suave((Q[m][:, 1] - .55) / .06)
+        tt = .47 + .11 * frente + .17 * suave((3 - np.abs(v - 11)) / 2) + .13 * suave((3 - np.abs(v - 50)) / 2.5) - .30 * suave((7 - v) / 5)
+        tt = np.where(v > 56, .24 - .20 * suave((v - 58) / 20), tt)
+        col = cel(tt)
+        for u0 in (0, 256, 512):
+            for d, g, co, a in ((-2.6, 1.1, TINTA, .75), (2.6, 1.1, TINTA, .75), (0, 2.6, LUZ, .30)):
+                k = np.clip((g / 2 - np.abs(u - u0 - d)) / .5 + .5, 0, 1)[:, None] * a * (v < 56)[:, None]
+                col += (np.array(co, np.float32) / 255 - col) * k
+        rgb[m] = col
     return rellenar(rgb, Z >= 0)
 
 

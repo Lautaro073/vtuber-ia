@@ -2,7 +2,7 @@
 import json
 import os
 import numpy as np
-from cara import spline, suave
+from cara import spline
 
 unit = lambda v: v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-12)
 
@@ -243,7 +243,7 @@ def cartas(V, F, N, centro=(0, .04), ejes=((1, -1), (1, 1), (0, -1), (0, 1))):
 
 
 def empacar(tams, margen):
-    orden = np.argsort([-h for _, h in tams])
+    orden = np.argsort([-h for _, h in tams], kind='stable')  # con empates, cada versión de numpy los ordenaba distinto
     lo, hi, bien = .05, 60., None
     for _ in range(40):
         e, x, y, alto, pos = (lo + hi) / 2, 0., 0., 0., {}
@@ -292,7 +292,7 @@ p_esc = lambda p: p.get('escala', 1.)  # más de 1 = más detalle de textura par
 
 
 def _pinta_tris(P, N, Z, t, V, Nv, F, k):
-    tam = Z.shape[0]
+    alto, ancho = Z.shape
     T = np.concatenate([F[:, [0, 1, 2]], F[:, [0, 2, 3]]])
     T = T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])]
     a = t[T]  # (n, 3, 2)
@@ -303,17 +303,19 @@ def _pinta_tris(P, N, Z, t, V, Nv, F, k):
         lado[s] = 10 ** 6
         for c in np.array_split(s, len(s) * m * m // 3000000 + 1) if len(s) else []:
             g = np.stack(np.meshgrid(np.arange(m), np.arange(m)), -1).reshape(-1, 2)
-            X = lo[c][:, None] + g[None]
-            q, A, B, C = X + .5, a[c, 0][:, None], a[c, 1][:, None], a[c, 2][:, None]
-            det = (B[..., 0] - A[..., 0]) * (C[..., 1] - A[..., 1]) - (C[..., 0] - A[..., 0]) * (B[..., 1] - A[..., 1])
-            det = np.where(np.abs(det) < 1e-9, 1e-9, det)
-            u = ((q[..., 0] - A[..., 0]) * (C[..., 1] - A[..., 1]) - (C[..., 0] - A[..., 0]) * (q[..., 1] - A[..., 1])) / det
-            v = ((B[..., 0] - A[..., 0]) * (q[..., 1] - A[..., 1]) - (q[..., 0] - A[..., 0]) * (B[..., 1] - A[..., 1])) / det
+            X, Y = lo[c][:, :1] + g[:, 0], lo[c][:, 1:] + g[:, 1]
+            A, B, C = a[c, 0], a[c, 1] - a[c, 0], a[c, 2] - a[c, 0]
+            det = B[:, 0] * C[:, 1] - C[:, 0] * B[:, 1]
+            det = np.where(np.abs(det) < 1e-9, 1e-9, det)[:, None]
+            x, y = X + .5 - A[:, :1], Y + .5 - A[:, 1:]
+            u = (x * C[:, 1:] - C[:, :1] * y) / det
+            v = (B[:, :1] * y - x * B[:, 1:]) / det
+            en = (X >= 0) & (Y >= 0) & (X < ancho) & (Y < alto)
             pl = 1.6 / np.sqrt(np.maximum(np.abs(det), 4))  # se pasa un poco del borde: margen contra costuras
             for borde in (pl, 0 * pl - 1e-6):
-                d = (u > -borde) & (v > -borde) & (u + v < 1 + borde) & (X.min(-1) >= 0) & (X.max(-1) < tam)
+                d = en & (u > -borde) & (v > -borde) & (u + v < 1 + borde)
                 i, j = np.nonzero(d)
-                x, y, uu, vv, tr = X[i, j, 0], X[i, j, 1], u[i, j, None], v[i, j, None], T[c][i]
+                x, y, uu, vv, tr = X[i, j], Y[i, j], u[i, j, None], v[i, j, None], T[c][i]
                 if borde.any() and borde.min() > 0:
                     libre = Z[y, x] < 0
                     x, y, uu, vv, tr = x[libre], y[libre], uu[libre], vv[libre], tr[libre]

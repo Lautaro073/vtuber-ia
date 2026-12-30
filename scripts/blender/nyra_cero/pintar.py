@@ -87,7 +87,6 @@ def cara_tex(n=2048, sombra=None):
     for lado in (lambda p: np.array(p, float), espejo):
         L.mancha(lado([746, 519]), (66, 38), (232, 160, 168), 0.62)
         L.poligono(lado([[694, 456], [708, 446], [728, 439], [750, 436], [774, 436], [796, 441], [796, 456], [700, 470]]), (222, 176, 178), 0.55, 2.5)
-        L.linea(lado(cara.PLIEGUE[0]), cara.PLIEGUE[1], (96, 44, 56), 0.95)
         L.linea(lado([[714, 489], [728, 493.6], [745, 495.2], [758, 494.6], [770, 490.6], [782, 483]]), [0.4, 1.6, 1.9, 2.0, 1.9, 0.8], (128, 62, 74), 0.95)
         for a, b in (((752, 494.5), (757, 498)), ((761, 493.5), (767, 496.5)), ((768, 490.5), (775, 493)), ((774, 487.5), (781, 489)), ((779, 484), (786, 484.5)), ((783, 480), (789, 478.5))):
             L.linea(lado([a, b]), [2.0, 0.3], (110, 48, 62), 0.95)
@@ -106,8 +105,6 @@ def cara_tex(n=2048, sombra=None):
     L.mancha([648, 603.2], (8, 2.8), (255, 240, 238), 0.7)
     fi = np.abs(((np.arange(n) + .5) / n - 0.5) / 0.42)[None] * np.ones((n, 1))  # 0 = eje de la cara, 1 = costado, >1 = atrás
     N = _normal(x, z)
-    abajo = suave((-.90 - N[..., 2]) / .06) * (fi < .97)  # filo de abajo de la mandíbula
-    L.mezcla((slice(None), slice(None)), abajo * .9, PIEL_SOMBRA)
     if sombra is not None:  # sombra del pelo sobre la piel, horneada con la forma real de los mechones
         L.mezcla((slice(None), slice(None)), sombra * suave((-N[..., 1] - .64) / .14) * 0.92, PIEL_SOMBRA)
     oreja = suave((fi - 0.90) / 0.02) * suave((1.10 - fi) / 0.015)  # alrededor de la oreja y delante de ella va piel
@@ -150,7 +147,7 @@ def ojos_tex(n=512):
     return L.rgb
 
 
-def piel_tex(n=512):
+def piel_tex(n=1024):
     """Mitad izquierda: oreja (px del perfil izquierdo). Mitad derecha: cuello (px del retrato)."""
     v, u = np.meshgrid((np.arange(n) + .5) / n, (np.arange(2 * n) + .5) / (2 * n), indexing='ij')
     ore = u < 0.5
@@ -171,9 +168,14 @@ def piel_tex(n=512):
     L.linea([[1028, 846], [1031.5, 851], [1031, 859], [1026, 866], [1022, 872]], [0.8, 1.5, 1.6, 1.4, 0.5], TINTA, 0.9)
     m = np.nonzero(~ore)
     frente_ = np.abs(an[m]) < np.pi / 2
-    corte = 712 - 30 * np.abs(X[m] - CX) / 60  # borde de abajo de la sombra del mentón, en V
-    L.mezcla(m, np.where(frente_, suave((corte - Y[m]) / 1.2 + 0.5), suave((735 - Y[m]) / 3 + 0.5)), PIEL_SOMBRA)
-    L.mezcla(m, np.where(frente_, suave((681 - 0.62 * np.abs(X[m] - CX) - Y[m]) / 1.2 + 0.5), 0), (82, 42, 56))
-    L.linea([[628, 726], [633, 748], [642, 768]], [0.3, 1.6, 0.4], (206, 150, 154), 0.8)
-    L.linea([[674, 726], [668, 748], [660, 768]], [0.3, 1.6, 0.4], (206, 150, 154), 0.8)
+    dx, Y_ = np.abs(X[m] - CX), Y[m]
+    corte = 715 - np.sqrt((.62 * dx) ** 2 + 9)  # borde de abajo de la sombra del mentón, en V con la punta redondeada
+    corte += (765 - corte) * suave((np.abs(an[m]) - .95) / .55)  # a los costados baja en curva, como en la hoja
+    L.mezcla(m, suave((corte - Y_) / 1.2 + 0.5), PIEL_SOMBRA)
+    fondo = 682 - .86 * np.abs(an[m]) * 63 - Y_  # px adentro de la V oscura de abajo del mentón, que se afina hacia los costados
+    trama = sum(suave((.55 - np.abs((X[m] * .5 + k * Y_ * .87) % 2.8 - 1.4)) / .4) for k in (1, -1))
+    L.mezcla(m, frente_ * suave(fondo / 1.2 + .5), (56, 27, 36))
+    L.mezcla(m, frente_ * suave((fondo - 1.5) / 1.2) * np.clip(trama, 0, 1) * .55, (112, 66, 78))
+    L.linea([[704, 688], [698, 704], [689, 722], [680, 742], [672, 760]], [0.5, 5, 6, 5, 2.5], (222, 180, 181), 0.7)
+    L.linea([[615, 702], [620, 712], [627, 728], [634, 748], [640, 762]], [0.4, 2, 3, 4, 2.5], (222, 180, 181), 0.7)
     return L.rgb

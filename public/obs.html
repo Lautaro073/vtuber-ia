@@ -282,9 +282,12 @@
     const loud = [...level].sort((a, b) => a - b)[Math.floor(level.length * 0.9)] || 1, on = level.map(v => v > loud * 0.12);
     for (const v of on) voiced.push(voiced[voiced.length - 1] + (v ? 1 : 0));
     let prev = 'ei', from = 0;
-    const shapes = [], cuts = []; // forma de cada letra y en qué letra termina cada frase; los números se leen
+    const shapes = [], tongues = [], cuts = []; // forma y lengua de cada letra, y en qué letra termina cada frase; los números se leen
+    // la lengua: punta arriba, fondo arriba o alta adelante; en las otras letras la lleva la vocal
+    const tongueOf = (c, next = '') => /[lntdrsz]/.test(c) || (c === 'c' && /[ei]/.test(next)) ? 'tip' : /[ckqgjx]/.test(c) ? 'back' : /[iy]/.test(c) ? 'high' : '';
     for (const part of text.replace(/\d/g, d => 'cero uno dos tres cuatro cinco seis siete ocho nueve'.split(' ')[d]).split(/[.,;:!?¡¿…\n]+/)) {
-      for (const c of part.match(/\p{L}/gu) ?? []) { prev = charToViseme(c, prev); shapes.push(prev === 'closed' ? prev = 'ei' : prev); }
+      const letters = part.match(/\p{L}/gu) ?? [], plain = letters.map(c => c.toLowerCase().normalize('NFD')[0]);
+      letters.forEach((c, i) => { prev = charToViseme(c, prev); shapes.push(prev === 'closed' ? prev = 'ei' : prev); tongues.push(tongueOf(plain[i], plain[i + 1])); });
       if (shapes.length > (cuts[cuts.length - 1] ?? 0)) cuts.push(shapes.length);
     }
     // cada signo de puntuación va con uno de los silencios más largos; si no hay para todos, se reparte todo junto
@@ -298,7 +301,8 @@
       const i = Math.floor((sec + 0.08) / 0.02);
       if (!shapes.length || !on[i]) return { mouth: 'closed', level: 0 };
       const k = marks.findIndex(m => voiced[i] < m), m0 = marks[k - 1] ?? 0, c0 = cuts[k - 1] ?? 0;
-      return { mouth: shapes[c0 + Math.floor((voiced[i] - m0) / (marks[k] - m0) * (cuts[k] - c0))], level: level[i] / loud };
+      const at = c0 + Math.floor((voiced[i] - m0) / (marks[k] - m0) * (cuts[k] - c0));
+      return { mouth: shapes[at], tongue: tongues[at], level: level[i] / loud };
     };
   }
   function startLipsync(text, durationMs, url) {
