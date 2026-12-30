@@ -387,5 +387,14 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   - **Auriculares (`Accessories`, `N00_006_01_Headphones_01_ACC`)**: descansan al cuello ligados a `UpperChest`/`Neck` (`x ∈ [±0.030, ±0.103]`, `y ∈ [-0.079, +0.009]`, `z ∈ [1.294, 1.378]` en Blender). Orientar la palma hacia el cuello (`+Y` atrás-adentro) con polo de codo abajo-adelante (`pole = (±0.24, -0.44, -0.86)`) evita "alas de pollo" (`elb |x| ≤ 0.174 m`) y el pulgar apuntando hacia afuera (`tuck_thumb_to_cup` con `aim_bone`), logrando contacto de `0.02–1.3 mm` sin vértices adentro ni penetración con el cuello del buzo (`0` en 91 cuadros, verificado en instancia limpia de Blender y visor).
   - **Expresión seria y preocupada (`mirar_seria`)**: en `NYRA.vrm`, combinar `Fcl_BRW_Sorrow` (0.65) + `Fcl_BRW_Angry` (0.30) + `Fcl_EYE_Sorrow` (0.28) + `Fcl_EYE_Close` (0.08) y `Fcl_MTH_Down` (0.55) + `Fcl_MTH_Small` (0.28) en `SPLIT_EXPR.serious` (suprimiendo `blink`) produce una mirada seria y empática al frente sin parecer enojada ni triste. En `memoria.js`, poner `mirar_seria` después de `mirar_reojo` para que `"mirar de reojo con gesto serio"` siga resolviendo a `mirar_reojo`.
   - **Copia de prueba rápida**: si `public/tts/` tiene miles de audios cacheados, `cp -r public` en `copia_prueba.sh` tarda varios minutos; excluir `public/tts` y `public/music` en copias de prueba de 3D acelera la creación a segundos.
-
-
+- **El cuerpo reacciona solo (Cero, dic 2026)**: `createBody` en `vrm.js` corre después de cada gesto y calcula contrapeso de la
+  cadera, inercia, arrastre del torso, brazo libre como péndulo y piernas con los pies plantados. Al animar un gesto nuevo:
+  - **No animar a mano la cadera, las rodillas ni el rebote**: salen de los pesos del cuerpo. Sí animar la intención del torso, los brazos y la cabeza.
+  - Antes de esto la cadera giraba ~1° y las rodillas 0° en todos los gestos: por eso se veía rígida aunque el torso estuviera animado.
+    Medir cadera y rodillas, no solo el miembro que se mueve.
+  - Si el gesto se baila o salta, sumar su compás en `GROOVE` (metros de cadera y giros de más). El compás se mide en las manos del `.vrma`, no a ojo.
+  - Si el gesto mueve las piernas por su cuenta (`LEGS` en `CLIPS`, o `walk`), los pies dejan de estar plantados solos.
+  - Una mano a menos de 25 cm de la cara hace que la cabeza vaya con el pecho, así el contacto no se pierde. No hace falta marcar nada.
+  - Hablando, las manos salen de `TALK_FROM` (un instante de dos gestos ya revisados) y golpean en la sílaba fuerte.
+  - Se activa por modelo con `body: true` en `FACES`; Clásica y Tinta siguen como antes.
+  - Pruebas: `node --test tests/body.test.js` (pies, contrapeso, mano en la cara, cuadros perdidos).

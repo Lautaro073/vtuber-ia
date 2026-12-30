@@ -79,8 +79,8 @@ const FACES = {
   // glance: con qué frecuencia se le escapa la mirada a un costado (0.3 las otras). gaze: siempre a cámara. up: metros por
   // encima de la cámara, que está más abajo que sus ojos (mirándola justo quedaba con la vista caída); follow: cuánto acompaña
   // la mirada a la cabeza; calm: tamaño de los saltitos; aside: hasta dónde se le va cuando está quieta. lips: boca con inercia que abre según el
-  // volumen de la voz; talk: lo que queda de la emoción en las comisuras mientras habla
-  cero: { aim: 0.145, iris: [0.044, 0.064, 0.091], inkOverHair: true, air: 1.7, eyeMax: [8, 8], glance: 0.3, gaze: { up: 0.18, follow: 0.5, calm: 0.25, aside: 0.16 }, lips: true, expr: {
+  // volumen de la voz; talk: lo que queda de la emoción en las comisuras mientras habla; body: todo el cuerpo reacciona a cada gesto (createBody)
+  cero: { aim: 0.145, iris: [0.044, 0.064, 0.091], inkOverHair: true, air: 1.7, eyeMax: [8, 8], glance: 0.3, gaze: { up: 0.18, follow: 0.5, calm: 0.25, aside: 0.16 }, lips: true, body: true, expr: {
     happy: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 0.9]], mouth: [['Fcl_MTH_Fun', 1]], talk: [['Fcl_MTH_Fun', 0.75]] }, // callada sonríe con la boca cerrada
     cheer: { eyes: [['Fcl_EYE_Fun', 1]], brows: [['Fcl_BRW_Joy', 1]], mouth: [['Fcl_MTH_Joy', 0.85]], talk: [['Fcl_MTH_Fun', 0.75]] },
     sad: { eyes: [['Fcl_EYE_Sorrow', 1]], brows: [['Fcl_BRW_Sorrow', 1]], mouth: [['Fcl_MTH_Sorrow', 1]], talk: [['Fcl_MTH_Sorrow', 0.7]] },
@@ -895,10 +895,11 @@ function createCloth(vrm) {
     }
     // piernas, respecto de la cadera: 1 es la pose con que se simuló (90° adelante, 30° atrás, 35° afuera, rodilla a 120°)
     let both = 180;
-    for (const { l, side, bones: [ul, ll] } of legs) {
+    for (const leg of legs) {
+      const { l, side, bones: [ul, ll] } = leg;
       up.set(0, -1, 0).applyQuaternion(ul.quaternion);
       low.set(0, -1, 0).applyQuaternion(ll.quaternion).applyQuaternion(ul.quaternion);
-      const front = Math.atan2(up.z, -up.y) * deg;
+      const front = leg.front = Math.atan2(up.z, -up.y) * deg;
       set(`MusloAdelante_${l}`, clamp(front / 90, 0, 1.2));
       set(`MusloAtras_${l}`, clamp(-front / 30, 0, 1.2));
       set(`MusloAfuera_${l}`, clamp(Math.asin(clamp(side * up.x, -1, 1)) * deg / 35, 0, 1.1));
@@ -908,6 +909,7 @@ function createCloth(vrm) {
       both = Math.min(both, front);
     }
     for (const a of [60, 90]) set(`RuedoDos${a}`, lap(both, a)); // las dos piernas arriba no son la suma de cada una
+    for (const { l, front } of legs) set(`Ruedo30_${l}`, lap(front, 30) * (1 - 0.5 * lap(both, 30))); // agachada con las dos el ruedo sacaba un pico adelante
   };
 }
 
@@ -923,6 +925,240 @@ function createTongue(vrm) {
       for (const o of parts) o.morphTargetInfluences[o.morphTargetDictionary[TONGUE[k]]] = now[k];
     }
   } : null;
+}
+
+// Cuerpo de Cero: ningún gesto mueve una sola parte. El gesto ya dejó su pose y acá se calcula qué le pasa al resto:
+// - equilibrio: lo que se va para un lado corre la cadera al otro, así el peso queda sobre los pies
+// - inercia: lo que se mueve rápido empuja al cuerpo al revés (agitar la mano sacude los hombros, subir los brazos hunde las rodillas)
+// - arrastre: el torso sigue a la cabeza y a los brazos, y la cadera al torso, cada uno más tarde
+// - péndulo: el brazo que no hace nada cuelga y se hamaca
+// Las piernas se doblan solas para que los pies no se muevan del lugar; si no alcanzan, se levanta el talón y recién después despegan.
+// El pecho queda como lo dejó el gesto salvo unos grados, y si una mano toca la cara la cabeza va con él: el dedo no se despega de los labios.
+// Masas: fracción del peso de cada parte y en qué punto del hueso está (de Leva 1996, mujeres; la cabeza lleva un poco más por el pelo)
+const MASSES = [['chest', [0, 0, 0], 0.1465], ['upperChest', [0, 0.05, 0], 0.1545], ['head', [0, 0.07, 0.08], 0.025], ['head', [0, 0.07, -0.08], 0.025], ['head', [0, 0.16, 0], 0.025],
+  ...[['left', 1], ['right', -1]].flatMap(([s, x]) => [[`${s}UpperArm`, [x * 0.126, 0, 0], 0.0255], [`${s}LowerArm`, [x * 0.098, 0, 0], 0.0138], [`${s}Hand`, [x * 0.06, 0, 0], 0.0056]])];
+const BODY_K = {
+  balance: 1.8, push: 2.6, spin: [50, 60, 50], // spin: cuánto tuerce el torso cada empujón (cabeceo, giro, ladeo)
+  roll: 2, soft: [0.004, 0.012], steady: 0.4, // roll: cuánto se ladea la cadera por metro que se corre; soft: rodillas flojas quieta y lo que se suma moviendo los brazos; steady: qué parte del vaivén le llega a la cabeza
+  drag: [0.16, 0.24, 0.16], arms: [0.18, -0.135], hips: [0.2, 0.35, 0], // arms: giro y ladeo del pecho por metro que una mano está más adelante o más alta que la otra
+  stance: 0.023, tilt: 0.065, // stance: metros al descansar en una pierna; tilt: los hombros caen al revés que la cadera
+};
+// Los que se bailan con todo el cuerpo: metros de la cadera (x al costado, y agachada o en puntas de pie), y giros de más del pecho, la cabeza y la
+// cadera. Los compases salen de medir las manos en cada .vrma
+const BEAT = 2 * Math.PI / 0.4667;
+const six = p => { // el hombro sube con la mano de su lado y la cadera se va al otro
+  const up = Math.cos(BEAT * (p - 0.3)), late = Math.cos(BEAT * (p - 0.36));
+  return { x: -0.014 * up + 0.012 * Math.sin(BEAT / 2 * p), y: -0.011 + 0.01 * Math.cos(BEAT * (p - 0.42)), chest: [0, 0.03 * late, -0.055 * up], head: [0.02 * late, 0, 0.02 * late], hips: [0, 0, 0] };
+};
+const GROOVE = {
+  // saltitos: se agacha, sube en puntas de pie hasta despegar apenas, abre el pecho arriba y vuelve a caer con las rodillas flojas
+  festejar: p => {
+    const s = Math.sin(p * 12), late = Math.sin(p * 12 - 0.9), way = Math.sin(p * 6 + 0.4);
+    return { x: 0.012 * way, y: 0.006 + 0.046 * s, chest: [-0.06 * late, 0.05 * way, -0.035 * way], head: [0.07 * Math.sin(p * 12 - 1.6), 0, -0.05 * way], hips: [0, 0, 0] };
+  },
+  six_seven: six, six_seven_numeros: six,
+  // bucea: baja y sube despacio mientras pasa el peso de una pierna a la otra
+  scuba_dance: p => {
+    const way = Math.sin(BEAT / 2 * (p - 0.2)), arm = Math.cos(BEAT * (p - 0.67)), dive = Math.sin(Math.PI * Math.min(1, p / 3));
+    return { x: 0.028 * way, y: -0.010 - 0.026 * dive - 0.011 * Math.cos(BEAT * (p - 0.55)), chest: [0.03 * dive, -0.05 * arm, -0.035 * way], head: [0, 0, 0], hips: [0, 0.05 * arm, 0] };
+  },
+  // al caminar la cadera va con las piernas y los hombros al revés; al darse vuelta la cabeza sale primero, después el pecho y al final los pies
+  irse_enojada: p => {
+    const a = band(p, 0.6, 1.85, 0.2) + band(p, 4, 5.25, 0.2), s = Math.sin(p * 7) * a, c = Math.cos(p * 7) * a;
+    const lead = d => { const e = walkOff(p + d).turn - walkOff(p).turn; return Math.abs(e) < 2 ? e : 0; };
+    return { x: -0.016 * c, y: 0, chest: [0.06 * a, 0.13 * s + lead(0.07), 0.025 * c], head: [0.02 * a, lead(0.16), 0], hips: [0.03 * a, -0.12 * s, -0.06 * c] };
+  },
+};
+function createBody(vrm) {
+  const V = (...a) => new THREE.Vector3(...a), Q = () => new THREE.Quaternion(), { clamp } = THREE.MathUtils;
+  const J = {}; // cada hueso con su posición y su giro en el marco del modelo
+  const add = (n, up) => { J[n] = { b: vrm.humanoid.getNormalizedBoneNode(n), up: J[up], p: V(), q: Q() }; };
+  [['hips'], ['spine', 'hips'], ['chest', 'spine'], ['upperChest', 'chest'], ['neck', 'upperChest'], ['head', 'neck']].forEach(a => add(...a));
+  const sides = [['left', 1], ['right', -1]].map(([s, x]) => {
+    [['Shoulder', 'upperChest'], ['UpperArm', `${s}Shoulder`], ['LowerArm', `${s}UpperArm`], ['Hand', `${s}LowerArm`], ['UpperLeg', 'hips'], ['LowerLeg', `${s}UpperLeg`], ['Foot', `${s}LowerLeg`], ['Toes', `${s}Foot`]].forEach(([n, up]) => add(s + n, up));
+    const o = { x, toe: `${s}Toes`, free: 1 };
+    for (const n of ['Shoulder', 'UpperArm', 'LowerArm', 'Hand', 'UpperLeg', 'LowerLeg', 'Foot']) o[n] = J[s + n];
+    return o;
+  });
+  const all = Object.values(J), { hips, upperChest, neck, head } = J;
+  const solve = () => {
+    for (const j of all) {
+      if (!j.up) { j.q.copy(j.b.quaternion); j.p.copy(j.b.position); continue; }
+      j.q.multiplyQuaternions(j.up.q, j.b.quaternion);
+      j.p.copy(j.b.position).applyQuaternion(j.up.q).add(j.up.p);
+    }
+  };
+  // resorte que no explota aunque se pierdan cuadros. f: rapidez en Hz; z: freno (1 = sin rebote)
+  const spring = (x, v, to, f, z, dt) => {
+    const w = 2 * Math.PI * f, d = 1 + 2 * z * w * dt + w * w * dt * dt;
+    v.addScaledVector(to, w * w * dt).addScaledVector(x, -w * w * dt).divideScalar(d);
+    x.addScaledVector(v, dt);
+  };
+  const vecOf = (q, out) => { // giro como vector (eje por ángulo)
+    const k = q.w < 0 ? -1 : 1, s = Math.hypot(q.x, q.y, q.z);
+    return out.set(q.x, q.y, q.z).multiplyScalar(s < 1e-6 ? 2 * k : 2 * Math.atan2(s, k * q.w) / s * k);
+  };
+  const quatOf = (v, out) => { const a = v.length(); return a < 1e-7 ? out.identity() : out.setFromAxisAngle(tmp.copy(v).divideScalar(a), a); };
+  const tmp = V(), at = V(), was = V(), turn = V(), q = Q(), q2 = Q(), tmpQ = Q(), Y = V(0, 1, 0), Z = V(0, 0, 1);
+  const place = m => at.copy(m.o).applyQuaternion(m.j.q).add(m.j.p).sub(hips.p);
+
+  // se arma con los brazos en REST: ese es el peso en equilibrio, y donde están los tobillos es donde quedan plantados
+  solve();
+  const parts = MASSES.map(([n, o, w]) => ({ j: J[n], o: V(...o), w, was: V() })), C0 = V(), C = V(), P = V(), P0 = V(), L = V(), L0 = V();
+  for (const m of parts) { m.was.copy(place(m)); C0.addScaledVector(at, m.w); }
+  const upper = parts.reduce((a, m) => a + m.w, 0);
+  for (const s of sides) {
+    s.hang = V(s.x, 0, 0).applyQuaternion(s.UpperArm.q); // hacia dónde apunta el brazo colgando
+    s.lengths = [s.LowerArm.b.position.length(), s.Hand.b.position.length()];
+    s.ball = [s.LowerArm.p.clone(), s.Hand.p.clone()]; s.ballV = [V(), V()];
+    s.ankle = s.Foot.p.clone(); s.toes = J[s.toe].b.position.clone(); s.thigh = s.LowerLeg.b.position.clone(); s.shin = s.Foot.b.position.clone();
+  }
+  const pull = V(), pullV = V(), pos = V(), vel = V(), sway = V(), swayV = V(), drag = V(), dragV = V(), pelvis = V(), pelvisV = V(), side = V(), sideV = V(), to = V(), zero = V();
+  const dHips = V(), dChest = V(), dHead = V(), d = V(), rigid = V(), aim = V(), swing = V(), goal = V(), pole = V(), dir = V();
+  const X1 = V(), Y1 = V(), Z1 = V(), m4 = new THREE.Matrix4();
+  // giro que lleva el hueso de su dirección en reposo a la nueva, con la rodilla siempre para adelante
+  const frame = (dirTo, poleTo, out) => {
+    Y1.copy(dirTo).negate().normalize(); Z1.copy(poleTo).addScaledVector(Y1, -poleTo.dot(Y1)).normalize(); X1.crossVectors(Y1, Z1);
+    return out.setFromRotationMatrix(m4.makeBasis(X1, Y1, Z1));
+  };
+  for (const s of sides) { s.thighQ = frame(s.thigh, Z, Q()).invert(); s.shinQ = frame(s.shin, Z, Q()).invert(); }
+  let planted = 1, effort = 0;
+
+  // stance: -1 a 1, en qué pierna descansa; plant: 0 si el gesto mueve las piernas por su cuenta; groove: lo de GROOVE, ya con su entrada y salida
+  const run = (dt, stance = 0, plant = 1, groove = { x: 0, y: 0, chest: [0, 0, 0], head: [0, 0, 0], hips: [0, 0, 0] }) => {
+    solve();
+    C.copy(C0).negate(); P.set(0, 0, 0); L.set(0, 0, 0);
+    for (const m of parts) {
+      place(m); C.addScaledVector(at, m.w);
+      if (dt > 0) { was.copy(at).sub(m.was).divideScalar(dt); m.speed = was.length(); P.addScaledVector(was, m.w); L.addScaledVector(tmp.crossVectors(at, was), m.w); }
+      m.was.copy(at);
+    }
+    const [l, rt] = sides.map(s => s.Hand);
+    if (dt > 0) {
+      // los brazos tiran del tronco: el hombro va con la mano que sube o que se adelanta
+      spring(pull, pullV, to.set(0, (rt.p.z - l.p.z) * BODY_K.arms[0], (rt.p.y - l.p.y) * BODY_K.arms[1] * (1 - smooth(Math.abs(upperChest.q.z) / 0.11))), 1.5, 0.7, dt); // si el gesto ya lo ladeó, menos
+      const fast = parts.reduce((a, m) => m.j === l || m.j === rt ? a + m.speed : a, 0);
+      effort += (Math.min(1, fast / 2.5) - effort) * Math.min(1, dt * 5);
+      planted += (plant - planted) * Math.min(1, dt * 9);
+      vel.addScaledVector(to.copy(P0).sub(P).clampLength(0, 0.06), BODY_K.push / (1 - upper));
+      to.copy(L0).sub(L).clampLength(0, 0.02); swayV.add(to.set(to.x * BODY_K.spin[0], to.y * BODY_K.spin[1], to.z * BODY_K.spin[2]));
+      P0.copy(P); L0.copy(L);
+      spring(side, sideV, to.set(stance, 0, 0), 0.5, 1, dt);
+      const k = -BODY_K.balance / (1 - 0.42 / 2); // las piernas (42 % del peso) acompañan a la mitad
+      to.set(clamp(C.x * k, -0.045, 0.045) + side.x * BODY_K.stance + pull.z * 0.2, 0, clamp(C.z * k, -0.03, 0.03));
+      to.y = -BODY_K.soft[0] - BODY_K.soft[1] * effort - Math.abs(pos.x * BODY_K.roll) * sides[0].ankle.x;
+      spring(pos, vel, to, 1.35, 0.6, dt);
+      spring(sway, swayV, zero, 1.7, 0.45, dt);
+    }
+    sway.clampLength(0, 0.07);
+
+    // una mano en la cara: la cabeza y el pecho van juntos
+    tmp.set(0, 0.06, 0.03).applyQuaternion(head.q).add(head.p); goal.copy(tmp);
+    const touch = 1 - smooth((Math.min(...sides.map(s => s.Hand.p.distanceTo(goal))) - 0.25) / 0.06);
+    vecOf(q.copy(upperChest.q).invert().multiply(head.q), to);
+    to.set(to.x * BODY_K.drag[0], to.y * BODY_K.drag[1], to.z * BODY_K.drag[2]).multiplyScalar(1 - touch);
+    if (dt > 0) spring(drag, dragV, to, 1, 0.9, dt);
+    vecOf(upperChest.q, to);
+    if (dt > 0) spring(pelvis, pelvisV, tmp.set(to.x * BODY_K.hips[0], to.y * BODY_K.hips[1], 0), 1.2, 0.8, dt);
+
+    dHips.set(pelvis.x, pelvis.y, (pos.x + groove.x) * BODY_K.roll).multiplyScalar(planted);
+    dHead.copy(sway).add(pull); dHead.z -= side.x * BODY_K.tilt;
+    dChest.copy(dHead).add(drag);
+    dHead.multiplyScalar(BODY_K.steady);
+    dHips.add(tmp.set(...groove.hips)); dChest.add(tmp.set(...groove.chest)); dHead.add(tmp.set(...groove.head));
+    dHead.lerp(dChest, touch);
+    for (const [j, a, b, k] of [[hips, dHips, dHips, 0], [J.spine, dHips, dChest, 0.33], [J.chest, dHips, dChest, 0.67], [upperChest, dChest, dChest, 0], [neck, dChest, dHead, 0.5], [head, dHead, dHead, 0]])
+      j.to = quatOf(d.lerpVectors(a, b, k), j.to || Q()).multiply(j.q);
+    for (const j of [head, neck, upperChest, J.chest, J.spine]) j.b.quaternion.copy(q.copy(j.up.to).invert()).multiply(j.to);
+    hips.b.quaternion.copy(hips.to);
+    hips.b.position.addScaledVector(pos, planted).add(tmp.set(groove.x, groove.y, 0));
+    solve();
+
+    // el brazo libre cuelga derecho aunque el torso se incline, y llega tarde: primero el codo, después la mano
+    vecOf(upperChest.q, turn);
+    q2.setFromAxisAngle(Y, turn.y);
+    for (const s of sides) {
+      rigid.set(s.x, 0, 0).applyQuaternion(s.UpperArm.b.quaternion).applyQuaternion(s.Shoulder.b.quaternion);
+      const hangs = smooth((rigid.dot(s.hang) - 0.93) / 0.05);
+      const free = s.free += (hangs - s.free) * Math.min(1, dt * (hangs > s.free ? 4 : 16)); // al bajar el brazo se suelta de a poco
+      aim.copy(rigid).applyQuaternion(q2);
+      for (const [i, j, next] of [[0, s.UpperArm, s.LowerArm], [1, s.LowerArm, s.Hand]]) {
+        rigid.set(s.x, 0, 0).applyQuaternion(j.q);
+        if (i) aim.copy(rigid); else aim.lerp(rigid, 1 - free).normalize();
+        if (dt > 0) spring(s.ball[i], s.ballV[i], goal.copy(j.p).addScaledVector(aim, s.lengths[i]), i ? 1.7 : 1.2, 0.34, dt);
+        swing.copy(s.ball[i]).sub(j.p).normalize().sub(aim).clampLength(0, 0.2).add(aim);
+        swing.x = s.x * Math.max(s.x * swing.x, s.x * aim.x - 0.06); // que no se meta en el cuerpo
+        if (i) swing.z = Math.max(swing.z, aim.z - 0.02); // el codo no dobla para atrás
+        q.setFromUnitVectors(rigid, swing.normalize());
+        j.q.premultiply(tmpQ.identity().slerp(q, free));
+        j.b.quaternion.copy(q.copy(j.up.q).invert()).multiply(j.q);
+        next.q.multiplyQuaternions(j.q, next.b.quaternion);
+        next.p.copy(next.b.position).applyQuaternion(j.q).add(j.p);
+      }
+    }
+
+    // piernas: de la cadera nueva al tobillo de siempre
+    if (planted > 0.001) for (const s of sides) {
+      const a = s.thigh.length(), b = s.shin.length(), far = (a + b) * 0.9995, foot = Math.hypot(s.toes.y, s.toes.z), flat = Math.asin(-s.toes.y / foot);
+      dir.copy(s.ankle).sub(s.UpperLeg.p);
+      // lo que falta para llegar al piso con la pierna estirada: gira el pie sobre los dedos y, si no alcanza, despega
+      const miss = -dir.y - Math.sqrt(far * far - dir.x * dir.x - dir.z * dir.z), lift = 0.0015 * Math.log1p(Math.exp(Math.min(miss / 0.0015, 60)));
+      const heel = Math.asin(Math.min((lift - s.toes.y) / foot, Math.sin(flat + 0.55))) - flat;
+      dir.y += lift; dir.z += s.toes.z - foot * Math.cos(flat + heel);
+      const l = Math.min(dir.length(), far); dir.normalize();
+      pole.copy(Z).applyQuaternion(q.setFromAxisAngle(Y, dHips.y * 0.5)).addScaledVector(dir, -pole.dot(dir)).normalize();
+      const c = clamp((a * a + l * l - b * b) / (2 * a * l), -1, 1);
+      goal.copy(dir).multiplyScalar(c).addScaledVector(pole, Math.sqrt(1 - c * c)); // hacia dónde va el muslo
+      const thigh = frame(goal, pole, Q()).multiply(s.thighQ);
+      goal.multiplyScalar(-a).addScaledVector(dir, l);
+      const shin = frame(goal, pole, Q()).multiply(s.shinQ);
+      s.UpperLeg.b.quaternion.slerp(q.copy(hips.q).invert().multiply(thigh), planted);
+      s.LowerLeg.b.quaternion.slerp(q.copy(thigh).invert().multiply(shin), planted);
+      s.Foot.b.quaternion.slerp(q.copy(shin).invert().multiply(q2.setFromAxisAngle(tmp.set(1, 0, 0), heel)), planted);
+      J[s.toe].b.quaternion.slerp(q2.invert(), planted);
+    }
+  };
+  run.ready = () => { vel.y -= 0.05; }; // antes de moverse el cuerpo se afirma: baja apenas las rodillas
+  return run;
+}
+
+// Manos de Cero al hablar: cada tanto levanta una o las dos y las baja, y en cada sílaba fuerte dan un golpecito para abajo.
+// Las poses salen de un instante de dos gestos ya revisados contra la ropa, mezclados en distinta medida cada vez (abierta a un costado o al
+// frente); del segundo sirve solo la izquierda y la derecha es su espejo
+const TALK_FROM = { encogerse_hombros: 1.5, mostrar_taza: 0.5 };
+function createTalkHands(vrm) {
+  const poses = {}, [open, front] = Object.keys(TALK_FROM), hands = ['left', 'right'].map(s => ({
+    s, u: 0, v: 0, late: 0, to: 0, pose: 0, mix: 0, arm: [`${s}Shoulder`, `${s}UpperArm`, `${s}LowerArm`], tip: [`${s}Hand`, ...(s === 'left' ? LEFT_FINGERS : RIGHT_FINGERS)],
+  }));
+  const q = new THREE.Quaternion();
+  let next = 0, talked = false;
+  // punch: empuje de la última sílaba fuerte (1 cuando arranca y se apaga enseguida)
+  const run = (dt, t, talk, punch) => {
+    if (talk && poses[open] && poses[front] && (t > next || !talked)) {
+      const down = hands.every(h => !h.to) && talked, r = down ? 0.35 + Math.random() * 0.65 : Math.random(), up = r < 0.35 ? [0, 0] : r < 0.62 ? [0, 1] : r < 0.82 ? [1, 0] : [1, 1], pose = 0.35 + Math.random() * 0.65; // bien abierta se salía del cuadro de OBS
+      hands.forEach((h, i) => { h.to = up[i] * (0.8 + Math.random() * 0.2); h.pose = pose; if (h.u < 0.12) h.mix = pose; });
+      next = t + (talked ? 1.3 : 0.5) + Math.random() * 2;
+    }
+    if (!talk) for (const h of hands) h.to = 0;
+    talked = talk;
+    for (const h of hands) {
+      if (h.to) h.v -= punch * 22 * dt;
+      const w = 2 * Math.PI * 1.3, d = 1 + 1.5 * w * dt + w * w * dt * dt;
+      h.v = (h.v + w * w * dt * (h.to - h.u)) / d; h.u += h.v * dt;
+      h.late += (h.u - h.late) * Math.min(1, dt * 10); // la mano y los dedos llegan después que el brazo
+      h.mix += (h.pose - h.mix) * Math.min(1, dt * 4); // de una pose a la otra sin bajar la mano
+      if (h.late < 0.002 && h.u < 0.002) continue;
+      for (const [names, k] of [[h.arm, h.u], [h.tip, h.late]]) for (const n of names) if (poses[open][n] && poses[front][n]) vrm.humanoid.getNormalizedBoneNode(n).quaternion.slerp(q.slerpQuaternions(poses[open][n], poses[front][n], h.mix), Math.max(0, k));
+    }
+  };
+  // tracks: los del gesto, con el nombre de cada hueso
+  run.learn = (gesture, tracks) => {
+    if (!(gesture in TALK_FROM)) return;
+    const pose = Object.fromEntries(tracks.map(({ name, interp }) => [name, new THREE.Quaternion().fromArray(interp.evaluate(TALK_FROM[gesture]))]));
+    if (gesture === front) for (const n in pose) if (n.startsWith('left')) pose[n.replace('left', 'right')] = new THREE.Quaternion(pose[n].x, -pose[n].y, -pose[n].z, pose[n].w);
+    poses[gesture] = pose;
+  };
+  return run;
 }
 
 const CODE_GESTURES = { ...GESTURES }; // como están escritos acá, sin los .vrma
@@ -985,6 +1221,7 @@ export async function start(container, url, face, getState, modelId) {
     }
   }
 
+  const talkHands = look.body && createTalkHands(vrm);
   const clipLoader = new GLTFLoader();
   clipLoader.register(parser => new VRMAnimationLoaderPlugin(parser));
   for (const [name, { file, bones }] of Object.entries(CLIPS)) {
@@ -993,12 +1230,13 @@ export async function start(container, url, face, getState, modelId) {
       const nodes = new Map(bones.map(b => [vrm.humanoid.getNormalizedBoneNode(b)?.name, vrm.humanoid.getNormalizedBoneNode(b)]));
       const tracks = clip.tracks.filter(t => t.name.endsWith('.quaternion') && nodes.has(t.name.split('.')[0]))
         .map(t => ({ node: nodes.get(t.name.split('.')[0]), interp: t.createInterpolant() }));
+      talkHands?.learn(name, bones.map(b => ({ name: b, interp: tracks.find(k => k.node === vrm.humanoid.getNormalizedBoneNode(b))?.interp })).filter(k => k.interp));
       // la cadera también se traslada (arrodillarse); solo si el gesto la pide
       const hipsNode = bones.includes('hips') ? vrm.humanoid.getNormalizedBoneNode('hips') : null; // null, no false: false?.x() tira error
       const hipsTrack = hipsNode && clip.tracks.find(t => t.name === `${hipsNode.name}.position`);
       const hipsInterp = hipsTrack?.createInterpolant();
       const q = new THREE.Quaternion(), v = new THREE.Vector3();
-      GESTURES[name] = { ...GESTURES[name], dur: clip.duration, clip: (t, k) => {
+      GESTURES[name] = { ...GESTURES[name], dur: clip.duration, legs: !!hipsNode, clip: (t, k) => {
         const tt = Math.min(t, clip.duration);
         for (const { node, interp } of tracks) node.quaternion.slerp(q.fromArray(interp.evaluate(tt)), k);
         if (hipsInterp) hipsNode.position.lerp(v.fromArray(hipsInterp.evaluate(tt)), k);
@@ -1014,6 +1252,7 @@ export async function start(container, url, face, getState, modelId) {
 
   const bone = name => vrm.humanoid.getNormalizedBoneNode(name);
   for (const [name, r] of Object.entries(REST)) bone(name)?.rotation.set(...r); // un modelo sin algún dedo no rompe
+  const body = look.body && createBody(vrm);
 
   // Taza: "Tea Set 01" de Poly Haven (CC0), solo la taza. Va en la escena, no en la mano: cada cuadro se
   // ubica con el asa entre los dedos y se orienta sola (derecha al sostenerla, hacia los labios en el sorbo)
@@ -1058,7 +1297,7 @@ export async function start(container, url, face, getState, modelId) {
   const headNow = new THREE.Vector3();
   const camShot = c => {
     // si se arrodilla, el encuadre baja con la cabeza (drop) para no perderla
-    const drop = Math.max(0, head.y - bone('head').getWorldPosition(headNow).y);
+    const drop = Math.max(0, head.y - bone('head').getWorldPosition(headNow).y - 0.03); // 3 cm: lo que baja sola al aflojar las rodillas
     const th = c * Math.PI / 2, r = 2.4 + c * 5.0;
     camera.position.set(Math.sin(th) * r, aim.y + 0.03 + c * 0.2 - drop, Math.cos(th) * r);
     camera.lookAt(camTarget.set(0, aim.y + c * 0.22 - drop, c * 0.35)); // corrido hacia donde va el rayo
@@ -1115,6 +1354,8 @@ export async function start(container, url, face, getState, modelId) {
   let current = null; // { g, t0 }
   const follow = Object.fromEntries([...Object.keys(REST), 'hips', 'spine', 'chest', 'upperChest', 'neck', 'head'].map(n => [n, createFollow(...FOLLOW(n))]));
   const hipsCut = new THREE.Vector3();
+  let stance = 0.7, nextStance = 4, nextLean = 0, quiet = true, nextBeat = 0, nod = 0, nodV = 0, punch = 0;
+  const lean = [0, 0, 0], leanV = [0, 0, 0], leanTo = [0, 0, 0];
   let sinceCut = CUT, beat = 0, voiceFast = 0, nextAccent = 0, talked = false;
   const accent = [0, 0, 0]; // pose de la cabeza al hablar: cambia cada frase corta, no oscila pareja
   const clock = new THREE.Clock();
@@ -1255,9 +1496,28 @@ export async function start(container, url, face, getState, modelId) {
       const to = pose[name] || rest;
       bone(name)?.rotation.set(...rest.map((r, i) => r + (to[i] - r) * env));
     }
+    // sílaba fuerte: el volumen vuelve a subir después de haber bajado (por streaming no hay volumen y se usa la apertura de la boca)
+    const loudNow = heard ? heard.level : hit * 8, strong = talk && !still && quiet && loudNow > 0.75 && t > nextBeat;
+    if (strong) { quiet = false; nextBeat = t + 0.26; punch = 0.7 + Math.random() * 0.6; } else if (loudNow < 0.6) quiet = true;
+    punch *= Math.exp(-dt * 13);
+    talkHands?.(dt, t, talk && !g && !still, punch);
     if (g?.clip) g.clip(p, smooth(Math.min(p / 0.35, (g.dur - p) / 0.35))); // entra y sale suave sobre la pose en código
     for (const n in follow) { const b = bone(n); if (b) follow[n](b, dt); }
     if (sinceCut < CUT) { sinceCut += dt; bone('hips').position.lerpVectors(hipsCut, bone('hips').position, smooth(sinceCut / CUT)); }
+    if (body) {
+      // parada se descansa en una pierna y cada tanto se cambia; hablando, más seguido
+      if (t > nextStance && !g) { stance = -Math.sign(stance) * (0.6 + Math.random() * 0.4); nextStance = t + (talk ? 3 : 5) + Math.random() * (talk ? 4 : 7); }
+      // hablando el torso también acentúa: se inclina hacia la cámara, gira apenas y afloja las rodillas en cada sílaba fuerte
+      if (t > nextLean || !talk) { for (let i = 0; i < 3; i++) leanTo[i] = talk && !g && !still ? (Math.random() - (i ? 0.5 : 0.25)) * [0.09, 0.16, 0.08][i] : 0; nextLean = t + 1.4 + Math.random() * 2.4; }
+      nodV = (nodV + punch * 15 * dt - nod * 160 * dt) / (1 + 16 * dt + 160 * dt * dt); nod += nodV * dt;
+      for (let i = 0; i < 3; i++) { leanV[i] = (leanV[i] + 36 * dt * (leanTo[i] - lean[i])) / (1 + 12 * dt + 36 * dt * dt); lean[i] += leanV[i] * dt; }
+      const groove = { x: 0, y: -0.16 * nod, chest: [lean[0] + nod, lean[1], lean[2]], head: lean.map(v => v * 0.35), hips: [0, lean[1] * 0.35, 0] };
+      if (GROOVE[current?.name]) {
+        const k = smooth(Math.min(p / 0.3, (g.dur - p) / 0.3));
+        for (const [n, v] of Object.entries(GROOVE[current.name](p))) groove[n] = Array.isArray(v) ? v.map((e, i) => groove[n][i] + e * k) : groove[n] + v * k;
+      }
+      body(dt, still ? 0 : stance * (g ? 0.5 : 1), g?.walk || g?.legs ? 0 : 1, groove);
+    }
     cup.visible = !!g?.cup && (g.cupAt ? g.cupAt(fxP) : env > 0.5);
     const walk = g?.walk ? walkOff(p) : { turn: 0, x: 0 };
     vrm.scene.rotation.y = baseTurn + walk.turn;
@@ -1324,7 +1584,8 @@ export async function start(container, url, face, getState, modelId) {
         hipsCut.copy(bone('hips').position);
         sinceCut = 0;
       }
-      current = { g: GESTURES[name], t0: clock.elapsedTime };
+      body?.ready();
+      current = { name, g: GESTURES[name], t0: clock.elapsedTime };
     },
     stop() {
       renderer.setAnimationLoop(null);
