@@ -105,6 +105,86 @@ test("the chosen vision model survives a second registry instance", async (t) =>
   assert.equal(restored.visionModel, "agy:agy-model");
 });
 
+// claude-code elegido con su segundo modelo; installed decide si el CLI aparece en cada arranque
+function missingClaude(t) {
+  const cli = { installed: false };
+  const overrides = {
+    "claude-code": {
+      checkAvailable: async () => cli.installed,
+      discoverModels: async () => ["claude-code:first", "claude-code:chosen"],
+    },
+  };
+  const { registry, settingsFile } = registryAt(t, { overrides });
+  const choice = {
+    enabled: { agy: false, "claude-code": true, "codex-cli": false, opencode: false },
+    currentModel: "claude-code:chosen",
+    visionModel: null,
+  };
+  writeFileSync(settingsFile, JSON.stringify(choice));
+  return {
+    cli,
+    choice,
+    registry,
+    saved: () => JSON.parse(readFileSync(settingsFile, "utf8")),
+    restart: () => new ProviderRegistry({ definitions: definitions(overrides), settingsFile, preferredOrder: ORDER, initialProvider: "agy" }),
+  };
+}
+
+test("a chosen provider missing at one startup keeps its saved choice and comes back at the next", async (t) => {
+  const { cli, choice, registry, saved, restart } = missingClaude(t);
+
+  await registry.initialize();
+  const claude = registry.snapshot().providers.find(provider => provider.id === "claude-code");
+  assert.deepEqual([claude.enabled, claude.status], [false, "no encontrado"]);
+  assert.equal(registry.snapshot().currentModel, null);
+  assert.deepEqual(saved(), choice);
+
+  // nada de lo que se guarda en esa sesión pisa la elección
+  await assert.rejects(() => registry.setEnabled("claude-code", true), /no encontrado/);
+  await registry.setEnabled("agy", true);
+  await registry.rememberVisionModel("agy:agy-model");
+  await registry.setCurrentModel("agy:agy-model", { automatic: true });
+  assert.equal(registry.snapshot().currentModel, "agy:agy-model");
+  assert.deepEqual(saved(), { ...choice, enabled: { ...choice.enabled, agy: true }, visionModel: "agy:agy-model" });
+
+  cli.installed = true;
+  const next = restart();
+  await next.initialize();
+  assert.equal(next.snapshot().currentModel, "claude-code:chosen");
+});
+
+test("what the person changes while a provider is missing replaces the saved choice", async (t) => {
+  const changes = [
+    [registry => registry.setCurrentModel("agy:agy-model"), true, "agy:agy-model"],
+    [registry => registry.setEnabled("claude-code", false), false, "agy:agy-model"],
+    [(registry, cli) => { cli.installed = true; return registry.setEnabled("claude-code", true); }, true, "claude-code:chosen"],
+  ];
+  for (const [change, claudeEnabled, currentModel] of changes) {
+    const { cli, registry, saved } = missingClaude(t);
+    await registry.initialize();
+    await registry.setEnabled("agy", true);
+
+    await change(registry, cli);
+
+    assert.equal(registry.snapshot().currentModel, currentModel);
+    assert.equal(saved().currentModel, currentModel);
+    assert.equal(saved().enabled["claude-code"], claudeEnabled);
+  }
+});
+
+test("a first run that finds no CLI saves nothing, so the next one chooses again", async (t) => {
+  let installed = false;
+  const overrides = Object.fromEntries(ORDER.map(id => [id, { checkAvailable: async () => installed }]));
+  const { registry, settingsFile } = registryAt(t, { overrides });
+  await registry.initialize();
+  await assert.rejects(() => registry.setEnabled("agy", true), /no encontrado/);
+
+  installed = true;
+  const next = new ProviderRegistry({ definitions: definitions(overrides), settingsFile, preferredOrder: ORDER, initialProvider: "agy" });
+  await next.initialize();
+  assert.equal(next.snapshot().currentModel, "agy:agy-model");
+});
+
 test("unknown saved provider keys are discarded", async (t) => {
   const { registry, settingsFile } = registryAt(t);
   writeFileSync(settingsFile, JSON.stringify({

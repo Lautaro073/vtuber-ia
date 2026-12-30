@@ -3416,7 +3416,7 @@ RELATO: lo que dice NYRA como caster de esports en el stream, en español riopla
   }
 
   async useModel(modelId) {
-    const snapshot = await this.registry.setCurrentModel(modelId);
+    const snapshot = await this.registry.setCurrentModel(modelId, { automatic: true });
     await this.syncProviders(snapshot);
   }
 
