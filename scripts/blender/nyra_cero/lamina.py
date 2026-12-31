@@ -65,7 +65,7 @@ def dibujar(vrm, vistas, pagina='lamina.html', plazo=90):
                 return self.resp(visor(), 'text/javascript')
             if r.startswith('/avatar3d/') and '..' not in r:
                 f = os.path.join(PUBLICO, r[1:])
-                return self.resp(open(f, 'rb').read()) if os.path.isfile(f) else self.send_error(404)
+                return self.resp(open(f, 'rb').read(), TIPOS.get(os.path.splitext(f)[1], 'application/octet-stream')) if os.path.isfile(f) else self.send_error(404)
             f = vrm if r == '/modelo.vrm' else os.path.join(PROYECTO, 'node_modules', r[4:]) if r.startswith('/nm/') and '..' not in r else os.path.join(AQUI, pagina)
             if not os.path.isfile(f):
                 return self.send_error(404)

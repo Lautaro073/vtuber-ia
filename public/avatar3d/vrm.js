@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
+import { createTalkHands } from './talk-hands.js';
 
 // Gestos animados en Blender (.vrma, ver scripts/blender/). Solo se toman estos huesos del archivo:
 // el resto (respiración, el otro brazo, los dedos) sigue en código. Si el archivo no carga, queda el gesto en código
@@ -1122,45 +1123,6 @@ function createBody(vrm) {
   return run;
 }
 
-// Manos de Cero al hablar: cada tanto levanta una o las dos y las baja, y en cada sílaba fuerte dan un golpecito para abajo.
-// Las poses salen de un instante de dos gestos ya revisados contra la ropa, mezclados en distinta medida cada vez (abierta a un costado o al
-// frente); del segundo sirve solo la izquierda y la derecha es su espejo
-const TALK_FROM = { encogerse_hombros: 1.5, mostrar_taza: 0.5 };
-function createTalkHands(vrm) {
-  const poses = {}, [open, front] = Object.keys(TALK_FROM), hands = ['left', 'right'].map(s => ({
-    s, u: 0, v: 0, late: 0, to: 0, pose: 0, mix: 0, arm: [`${s}Shoulder`, `${s}UpperArm`, `${s}LowerArm`], tip: [`${s}Hand`, ...(s === 'left' ? LEFT_FINGERS : RIGHT_FINGERS)],
-  }));
-  const q = new THREE.Quaternion();
-  let next = 0, talked = false;
-  // punch: empuje de la última sílaba fuerte (1 cuando arranca y se apaga enseguida)
-  const run = (dt, t, talk, punch) => {
-    if (talk && poses[open] && poses[front] && (t > next || !talked)) {
-      const down = hands.every(h => !h.to) && talked, r = down ? 0.35 + Math.random() * 0.65 : Math.random(), up = r < 0.35 ? [0, 0] : r < 0.62 ? [0, 1] : r < 0.82 ? [1, 0] : [1, 1], pose = 0.35 + Math.random() * 0.65; // bien abierta se salía del cuadro de OBS
-      hands.forEach((h, i) => { h.to = up[i] * (0.8 + Math.random() * 0.2); h.pose = pose; if (h.u < 0.12) h.mix = pose; });
-      next = t + (talked ? 1.3 : 0.5) + Math.random() * 2;
-    }
-    if (!talk) for (const h of hands) h.to = 0;
-    talked = talk;
-    for (const h of hands) {
-      if (h.to) h.v -= punch * 22 * dt;
-      const w = 2 * Math.PI * 1.3, d = 1 + 1.5 * w * dt + w * w * dt * dt;
-      h.v = (h.v + w * w * dt * (h.to - h.u)) / d; h.u += h.v * dt;
-      h.late += (h.u - h.late) * Math.min(1, dt * 10); // la mano y los dedos llegan después que el brazo
-      h.mix += (h.pose - h.mix) * Math.min(1, dt * 4); // de una pose a la otra sin bajar la mano
-      if (h.late < 0.002 && h.u < 0.002) continue;
-      for (const [names, k] of [[h.arm, h.u], [h.tip, h.late]]) for (const n of names) if (poses[open][n] && poses[front][n]) vrm.humanoid.getNormalizedBoneNode(n).quaternion.slerp(q.slerpQuaternions(poses[open][n], poses[front][n], h.mix), Math.max(0, k));
-    }
-  };
-  // tracks: los del gesto, con el nombre de cada hueso
-  run.learn = (gesture, tracks) => {
-    if (!(gesture in TALK_FROM)) return;
-    const pose = Object.fromEntries(tracks.map(({ name, interp }) => [name, new THREE.Quaternion().fromArray(interp.evaluate(TALK_FROM[gesture]))]));
-    if (gesture === front) for (const n in pose) if (n.startsWith('left')) pose[n.replace('left', 'right')] = new THREE.Quaternion(pose[n].x, -pose[n].y, -pose[n].z, pose[n].w);
-    poses[gesture] = pose;
-  };
-  return run;
-}
-
 const CODE_GESTURES = { ...GESTURES }; // como están escritos acá, sin los .vrma
 
 // modelId: versión de avatar-models.json. Devuelve gesture(nombre) para animarla y stop() para sacarla cuando entra otra
@@ -1230,7 +1192,6 @@ export async function start(container, url, face, getState, modelId) {
       const nodes = new Map(bones.map(b => [vrm.humanoid.getNormalizedBoneNode(b)?.name, vrm.humanoid.getNormalizedBoneNode(b)]));
       const tracks = clip.tracks.filter(t => t.name.endsWith('.quaternion') && nodes.has(t.name.split('.')[0]))
         .map(t => ({ node: nodes.get(t.name.split('.')[0]), interp: t.createInterpolant() }));
-      talkHands?.learn(name, bones.map(b => ({ name: b, interp: tracks.find(k => k.node === vrm.humanoid.getNormalizedBoneNode(b))?.interp })).filter(k => k.interp));
       // la cadera también se traslada (arrodillarse); solo si el gesto la pide
       const hipsNode = bones.includes('hips') ? vrm.humanoid.getNormalizedBoneNode('hips') : null; // null, no false: false?.x() tira error
       const hipsTrack = hipsNode && clip.tracks.find(t => t.name === `${hipsNode.name}.position`);
@@ -1502,9 +1463,9 @@ export async function start(container, url, face, getState, modelId) {
     const loudNow = heard ? heard.level : hit * 8, strong = talk && !still && quiet && loudNow > 0.75 && t > nextBeat;
     if (strong) { quiet = false; nextBeat = t + 0.26; punch = 0.7 + Math.random() * 0.6; } else if (loudNow < 0.6) quiet = true;
     punch *= Math.exp(-dt * 13);
-    talkHands?.(dt, t, talk && !g && !still, punch);
     if (g?.clip) g.clip(p, smooth(Math.min(p / 0.35, (g.dur - p) / 0.35))); // entra y sale suave sobre la pose en código
     for (const n in follow) { const b = bone(n); if (b) follow[n](b, dt); }
+    const handsHead = talkHands?.(dt, talk && !still, !!g, face.speech);
     if (sinceCut < CUT) { sinceCut += dt; bone('hips').position.lerpVectors(hipsCut, bone('hips').position, smooth(sinceCut / CUT)); }
     if (body) {
       // parada se descansa en una pierna y cada tanto se cambia; hablando, más seguido
@@ -1513,7 +1474,7 @@ export async function start(container, url, face, getState, modelId) {
       if (t > nextLean || !talk) { for (let i = 0; i < 3; i++) leanTo[i] = talk && !g && !still ? (Math.random() - (i ? 0.5 : 0.25)) * [0.09, 0.16, 0.08][i] : 0; nextLean = t + 1.4 + Math.random() * 2.4; }
       nodV = (nodV + punch * 15 * dt - nod * 160 * dt) / (1 + 16 * dt + 160 * dt * dt); nod += nodV * dt;
       for (let i = 0; i < 3; i++) { leanV[i] = (leanV[i] + 36 * dt * (leanTo[i] - lean[i])) / (1 + 12 * dt + 36 * dt * dt); lean[i] += leanV[i] * dt; }
-      const groove = { x: 0, y: -0.16 * nod, chest: [lean[0] + nod, lean[1], lean[2]], head: lean.map(v => v * 0.35), hips: [0, lean[1] * 0.35, 0] };
+      const groove = { x: 0, y: -0.16 * nod, chest: [lean[0] + nod, lean[1], lean[2]], head: lean.map((v, i) => v * 0.35 + handsHead[i]), hips: [0, lean[1] * 0.35, 0] };
       if (GROOVE[current?.name]) {
         const k = smooth(Math.min(p / 0.3, (g.dur - p) / 0.3));
         for (const [n, v] of Object.entries(GROOVE[current.name](p))) groove[n] = Array.isArray(v) ? v.map((e, i) => groove[n][i] + e * k) : groove[n] + v * k;

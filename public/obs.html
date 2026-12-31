@@ -268,6 +268,9 @@
     return 'closed';                                               // espacios y puntuación
   }
   let lipTimer = null;
+  function readDigits(text) {
+    return text.replace(/\d/g, d => 'cero uno dos tres cuatro cinco seis siete ocho nueve'.split(' ')[d]);
+  }
   // Boca 3D con volumen (face.lips): el sonido dice cuánto abre y cuándo calla; el texto se reparte solo en lo que tiene voz,
   // así las pausas no gastan letras. Se adelanta 80 ms porque los labios se arman antes del sonido.
   function voiceTrack(samples, rate, text) {
@@ -285,25 +288,50 @@
     const shapes = [], tongues = [], cuts = []; // forma y lengua de cada letra, y en qué letra termina cada frase; los números se leen
     // la lengua: punta arriba, fondo arriba o alta adelante; en las otras letras la lleva la vocal
     const tongueOf = (c, next = '') => /[lntdrsz]/.test(c) || (c === 'c' && /[ei]/.test(next)) ? 'tip' : /[ckqgjx]/.test(c) ? 'back' : /[iy]/.test(c) ? 'high' : '';
-    for (const part of text.replace(/\d/g, d => 'cero uno dos tres cuatro cinco seis siete ocho nueve'.split(' ')[d]).split(/[.,;:!?¡¿…\n]+/)) {
+    for (const part of readDigits(text).split(/[.,;:!?¡¿…\n]+/)) {
       const letters = part.match(/\p{L}/gu) ?? [], plain = letters.map(c => c.toLowerCase().normalize('NFD')[0]);
       letters.forEach((c, i) => { prev = charToViseme(c, prev); shapes.push(prev === 'closed' ? prev = 'ei' : prev); tongues.push(tongueOf(plain[i], plain[i + 1])); });
       if (shapes.length > (cuts[cuts.length - 1] ?? 0)) cuts.push(shapes.length);
     }
-    // cada signo de puntuación va con uno de los silencios más largos; si no hay para todos, se reparte todo junto
-    const gaps = [];
-    on.forEach((v, i) => { if (v) { if (i - from > 5 && voiced[i]) gaps.push([i - from, voiced[i]]); from = i + 1; } });
-    const total = voiced[voiced.length - 1];
-    let marks = [...gaps.sort((a, b) => b[0] - a[0]).slice(0, cuts.length - 1).map(g => g[1]).sort((a, b) => a - b), total];
-    const fits = marks.length === cuts.length && marks.every((m, k) => { const r = (m - (marks[k - 1] ?? 0)) / total / ((cuts[k] - (cuts[k - 1] ?? 0)) / shapes.length); return r > 0.45 && r < 2.2; });
-    if (!fits) { marks = [total]; cuts.splice(0, cuts.length, shapes.length); }
-    return sec => {
+    // Cada signo de puntuación va con un silencio. Gana el reparto que deja a todas las frases a una velocidad parecida;
+    // también cuesta un signo sin silencio, y más un silencio largo sin signo
+    const gaps = [], total = voiced[voiced.length - 1], pace = total / shapes.length, best = cuts.map(() => []);
+    let hush = 0;
+    on.forEach((v, i) => { if (v) { if (i - from > 5 && voiced[i]) gaps.push({ at: voiced[i], before: hush, after: hush += i - from }); from = i + 1; } });
+    gaps.push({ at: total, before: hush, after: hush });
+    cuts.forEach((cut, k) => gaps.forEach((gap, g) => {
+      if ((k === cuts.length - 1) !== (g === gaps.length - 1)) return;
+      for (let k0 = -1; k0 < k; k0++) for (let g0 = -1; g0 < g; g0++) {
+        const prev = k0 < 0 && g0 < 0 ? { cost: 0 } : best[k0]?.[g0];
+        if (!prev) continue;
+        const want = (cut - (cuts[k0] ?? 0)) * pace, got = gap.at - (gaps[g0]?.at ?? 0);
+        const cost = prev.cost + (got - want) ** 2 / want / 2.25 + (k - k0 - 1) * 2.5 + (gap.before - (gaps[g0]?.after ?? 0)) * 0.2;
+        if (!(cost >= best[k][g]?.cost)) best[k][g] = { cost, k0, g0 };
+      }
+    }));
+    const marks = [], ends = []; // cuánta voz hubo y qué letra iba al final de cada tramo
+    for (let k = cuts.length - 1, g = gaps.length - 1; k >= 0; { k0: k, g0: g } = best[k][g]) { marks.unshift(gaps[g].at); ends.unshift(cuts[k]); }
+    const track = sec => {
       const i = Math.floor((sec + 0.08) / 0.02);
       if (!shapes.length || !on[i]) return { mouth: 'closed', level: 0 };
-      const k = marks.findIndex(m => voiced[i] < m), m0 = marks[k - 1] ?? 0, c0 = cuts[k - 1] ?? 0;
-      const at = c0 + Math.floor((voiced[i] - m0) / (marks[k] - m0) * (cuts[k] - c0));
+      const k = marks.findIndex(m => voiced[i] < m), m0 = marks[k - 1] ?? 0, c0 = ends[k - 1] ?? 0;
+      const at = c0 + Math.floor((voiced[i] - m0) / (marks[k] - m0) * (ends[k] - c0));
       return { mouth: shapes[at], tongue: tongues[at], level: level[i] / loud };
     };
+    // en qué segundo suena cada letra, corrido al punto más fuerte que tenga al lado: ahí golpea la mano
+    track.when = letter => {
+      const k = ends.findIndex(c => letter < c), m0 = marks[k - 1] ?? 0, c0 = ends[k - 1] ?? 0;
+      const v = m0 + (letter + 0.5 - c0) / (ends[k] - c0) * (marks[k] - m0), i = voiced.findIndex(n => n > v) - 1;
+      let top = i;
+      for (let j = Math.max(0, i - 6); j <= i + 6; j++) if (level[j] > level[top]) top = j;
+      return top * 0.02;
+    };
+    return track;
+  }
+  // Qué dice y cuánto falta para cada letra: las manos golpean en la palabra (avatar3d/talk-hands.js)
+  function sayWithHands(text, elapsed, total) {
+    const said = readDigits(text), letters = said.match(/\p{L}/gu)?.length || 1;
+    face.speech = { text: said, when: letter => letter / letters * total(), eta(letter) { return this.when(letter) - elapsed(); } };
   }
   function startLipsync(text, durationMs, url) {
     stopLipsync();
@@ -318,15 +346,17 @@
       prev = charToViseme(chars[idx], prev);
       setFace({ mouth: prev });
     }, 60);
+    sayWithHands(text, () => (performance.now() - t0) / 1000, () => dur / 1000);
     if (!face.lips || !url) return;
     const mine = lipTimer;
     fetch(url).then(r => r.arrayBuffer()).then(b => _getCtx().decodeAudioData(b)).then(a => {
       if (lipTimer !== mine) return; // ya terminó de hablar
       const track = voiceTrack(a.getChannelData(0), a.sampleRate, text);
       face.voice = () => track((performance.now() - t0) / 1000);
+      face.speech.when = track.when;
     }).catch(e => console.warn('Sin volumen para la boca, sigue solo el texto:', e));
   }
-  function stopLipsync() { clearInterval(lipTimer); lipTimer = null; setFace({ mouth: 'closed', voice: null }); }
+  function stopLipsync() { clearInterval(lipTimer); lipTimer = null; setFace({ mouth: 'closed', voice: null, speech: null }); }
   // Streaming PCM: la boca sigue al audio que REALMENTE suena (nivel del worklet); el texto solo elige la forma.
   // En un corte el nivel es 0 → boca cerrada. La duración total recién se conoce al final: hasta ahí, estimada.
   function startLipsyncStream(text, sess) {
@@ -334,12 +364,13 @@
     const chars = [...text];
     if (!chars.length) return;
     let prev = 'closed';
+    const total = () => sess.totalSec || Math.max(sess.meta.estDurationSec || 0, sess.playedSec + 0.5);
     face.voice = () => ({ mouth: face.mouth, level: sess.level / 0.15 }); // 0,15: RMS de su voz cuando habla fuerte
+    sayWithHands(text, () => sess.playedSec, total);
     lipTimer = setInterval(() => {
       if (sess.closed) return stopLipsync();
       if (sess.level < 0.015) { prev = 'closed'; return setFace({ mouth: 'closed' }); }
-      const dur = sess.totalSec || Math.max(sess.meta.estDurationSec || 0, sess.playedSec + 0.5);
-      const idx = Math.min(chars.length - 1, Math.floor(sess.playedSec / dur * chars.length));
+      const idx = Math.min(chars.length - 1, Math.floor(sess.playedSec / total() * chars.length));
       prev = charToViseme(chars[idx], prev);
       setFace({ mouth: prev === 'closed' ? 'ei' : prev });
     }, 60);

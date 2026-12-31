@@ -395,6 +395,20 @@ necesitó tres versiones y varias rondas cada una. No es opcional ni depende de 
   - Si el gesto se baila o salta, sumar su compás en `GROOVE` (metros de cadera y giros de más). El compás se mide en las manos del `.vrma`, no a ojo.
   - Si el gesto mueve las piernas por su cuenta (`LEGS` en `CLIPS`, o `walk`), los pies dejan de estar plantados solos.
   - Una mano a menos de 25 cm de la cara hace que la cabeza vaya con el pecho, así el contacto no se pierde. No hace falta marcar nada.
-  - Hablando, las manos salen de `TALK_FROM` (un instante de dos gestos ya revisados) y golpean en la sílaba fuerte.
+  - Hablando, las manos las lleva `talk-hands.js` (ver el punto siguiente).
   - Se activa por modelo con `body: true` en `FACES`; Clásica y Tinta siguen como antes.
   - Pruebas: `node --test tests/body.test.js` (pies, contrapeso, mano en la cara, cuadros perdidos).
+- **Manos al hablar (Cero, dic 2026)**: `public/avatar3d/talk-hands.js` elige el gesto por lo que dice (`SAYS`, `ASKS`), lo pone en la sílaba
+  acentuada y resuelve el brazo por cuenta, sin `.vrma`. Las poses (`POSES`) son: dónde va la mano, para dónde apuntan los dedos, para dónde mira
+  la palma y la forma de los dedos (`SHAPES`). Lo que se aprendió:
+  - **Gesto = preparación, golpe, sostén y golpecitos.** El golpe cae en la sílaba fuerte o apenas antes; entre gestos la mano espera en el aire y recién
+    cuelga al terminar de hablar. Volver al descanso después de cada uno se ve nervioso. Uno cada ~2 s, como la gente que habla bien en público.
+  - **La mano dice algo aunque esté quieta**: palma arriba ofrece o pregunta, palma abajo calma o niega. Con la palma horizontal de frente se ve de canto: inclinarla.
+  - **Al soltar el brazo, primero cae el codo y después la mano**, y una mano llega después que la otra. Fundir directo con el brazo colgando abre los
+    dos brazos para el costado como un pingüino. Al subir, lo mismo al revés.
+  - **La mano que descansa también vive**: dedos curvos y un eco chico de cada golpe de la otra, apenas después. Quieta unos segundos y con los dedos estirados parece rota.
+  - **Lo que está bien en una mano puede estar mal en la otra**: la derecha en el pecho metía el meñique bajo el cordón del buzo y la izquierda no. Medir las dos contra la tela.
+  - El torso acompaña y corre las manos hasta 5 cm respecto de la pose: los bordes del cuadro de OBS se miden hablando, con muchas frases reales, no en la pose quieta.
+  - Cambios de palabras o poses: revisar que no se crucen las manos entre sí ni tapen la cara, y volver a correr `node --test tests/body.test.js`.
+  - Copia de prueba desde un worktree: `copia_prueba.sh crear` falla si faltan los archivos de memoria sin versionar; y `/api/live/avatar-model` necesita
+    modelo **y** ropa, si no responde error y queda el modelo anterior en pantalla.

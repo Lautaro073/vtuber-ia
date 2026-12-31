@@ -1,14 +1,15 @@
-// El cuerpo de Cero reaccionando a cada gesto y las manos al hablar (public/avatar3d/vrm.js), sin navegador: el esqueleto real en huesos sueltos
+// El cuerpo de Cero reaccionando a cada gesto (public/avatar3d/vrm.js) y las manos al hablar (talk-hands.js), sin navegador: el esqueleto real en huesos sueltos
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as THREE from "three";
+import { POSES, createTalkHands, planGestures } from "../public/avatar3d/talk-hands.js";
 
 const src = readFileSync(new URL("../public/avatar3d/vrm.js", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const saca = re => src.match(re)[0];
-const { createBody, createTalkHands, GROOVE } = new Function("THREE", `const LEFT_FINGERS = [], RIGHT_FINGERS = [];
+const { createBody, GROOVE } = new Function("THREE", `const LEFT_FINGERS = [], RIGHT_FINGERS = [];
 ${saca(/const smooth = .*/)}\n${saca(/const band = .*/)}\n${saca(/function walkOff[\s\S]*?\n}\n/)}
-${saca(/const MASSES[\s\S]*?(?=\nconst CODE_GESTURES)/)}\nreturn { createBody, createTalkHands, GROOVE };`)(THREE);
+${saca(/const MASSES[\s\S]*?(?=\nconst CODE_GESTURES)/)}\nreturn { createBody, GROOVE };`)(THREE);
 
 const PADRE = { spine: 'hips', chest: 'spine', upperChest: 'chest', neck: 'upperChest', head: 'neck' };
 const EN = { hips: [0, 0.9081, 0.0036], spine: [0, 0.052, 0.0125], chest: [0, 0.1131, 0.003], upperChest: [0, 0.1076, -0.0146], neck: [0, 0.1323, -0.0384], head: [0, 0.0732, 0.0092] };
@@ -76,12 +77,46 @@ test('los gestos que mueven las piernas por su cuenta las conservan', () => {
   assert.ok(Math.abs(m.B.leftUpperLeg.rotation.x + 0.5) < 1e-3); assert.ok(Math.abs(m.B.leftLowerLeg.rotation.x - 0.8) < 1e-3);
 });
 
-test('hablando levanta las manos, da un golpecito en la sílaba fuerte y al callarse las baja', () => {
-  const { B, vrm } = nyra(), manos = createTalkHands(vrm), fija = q => ({ evaluate: () => q }), alto = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -1.5, 0)).toArray();
-  for (const g of ['encogerse_hombros', 'mostrar_taza', 'shh']) manos.learn(g, ['leftUpperArm', 'rightUpperArm'].map(name => ({ name, interp: fija(alto) })));
-  let t = 0, tope = 0; const paso = (habla, punch = 0) => { B.leftUpperArm.rotation.set(0, 0, 0); B.rightUpperArm.rotation.set(0, 0, 0); manos(1 / 60, t += 1 / 60, habla, punch); return Math.max(B.leftUpperArm.quaternion.angleTo(new THREE.Quaternion()), B.rightUpperArm.quaternion.angleTo(new THREE.Quaternion())); };
-  for (let i = 0; i < 600; i++) tope = Math.max(tope, paso(true));
-  assert.ok(tope > 1, `lo más alto: ${tope}`);
-  let antes = paso(true); for (let y; Math.abs((y = paso(true)) - antes) > 0.002 || y < 1;) antes = y; let bajo = 9; for (let i = 0; i < 8; i++) bajo = Math.min(bajo, paso(true, 1)); assert.ok(bajo < antes, 'el golpecito va para abajo');
-  let fin; for (let i = 0; i < 180; i++) fin = paso(false); assert.ok(fin < 0.01, `quedó en ${fin}`);
+test('elige el gesto por lo que dice y lo pone en la sílaba acentuada', () => {
+  const plan = t => planGestures(t).filter(g => g.move !== 'tap'), moves = t => plan(t).map(g => g.move);
+  assert.equal(plan('Atención').at(0).move, 'up'); assert.equal(plan('Atención')[0].at, 6); // atenciÓn
+  assert.equal(plan('Tranquilo')[0].at, 6); // tranquIlo: la u no suena
+  assert.deepEqual([moves('No sé.'), moves('No se engancha')], [['shrug'], ['no']]);
+  const [a, b] = plan('¿Mates o cafecito?'); assert.deepEqual([a.move, b.move], ['offer', 'offer']); assert.notEqual(a.side, b.side, 'una cosa en cada mano');
+  const largo = planGestures('Buenas noches a todos, hoy vamos a jugar una partida complicada contra cinco jugadores que no conocen la derrota. ¿Cómo creen que termina?');
+  largo.forEach((g, i) => assert.ok(!i || g.at - largo[i - 1].at >= 7, `muy seguidos: ${largo[i - 1]?.at} y ${g.at}`));
+  assert.ok(largo.length > 8, `apenas ${largo.length} en una frase larga`);
+  assert.deepEqual(planGestures('... ¡!'), []);
+});
+
+// Las manos diciendo un texto a 12 letras por segundo; «cada» recibe el tiempo y dónde están, vistas desde el pecho
+function hablar(text, secs, cada, busy = () => false, ms = () => 1 / 60) {
+  const { B, donde } = nyra(), manos = createTalkHands({ humanoid: { getNormalizedBoneNode: n => B[n] } }), suelta = [1, -1].map(s => new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -1.25 * s)));
+  const letters = [...text].filter(c => /\p{L}/u.test(c)).length, said = { text, eta: l => l / 12 - t }; let t = 0;
+  for (let i = 0; t < secs; i++) {
+    for (const n in B) B[n].rotation.set(0, 0, 0); B.leftUpperArm.quaternion.copy(suelta[0]); B.rightUpperArm.quaternion.copy(suelta[1]);
+    const dt = ms(i), habla = t < letters / 12; manos(dt, habla, busy(t), habla ? said : null); t += dt;
+    cada(t, ['leftHand', 'rightHand'].map(donde), ['left', 'right'].map((s, k) => B[s + 'UpperArm'].quaternion.angleTo(suelta[k])), B);
+  }
+}
+
+test('la mano llega al gesto justo en la sílaba, ni antes ni después', () => {
+  const text = 'Esto que les cuento es importante para la partida', T = planGestures(text).find(g => g.move === 'up').at / 12;
+  const lejos = new Map(); hablar(text, T + 0.3, (t, manos) => lejos.set(Math.round((t - T) * 60), Math.min(...manos.map(m => m.distanceTo(new THREE.Vector3(Math.sign(m.x) * POSES.up[0][0], ...POSES.up[0].slice(1)))))));
+  assert.ok(lejos.get(-15) > 0.035, `un cuarto de segundo antes ya estaba a ${lejos.get(-15)}`); assert.ok(lejos.get(3) < 0.03, `en la sílaba le faltaban ${lejos.get(3)}`);
+});
+
+test('al callarse o al empezar otro gesto, las manos sueltan', () => {
+  const text = 'Miren, esto es importante y lo digo para todos los que recién llegan'; let alto = 0, fin;
+  hablar(text, 9, (t, _, g) => { alto = Math.max(alto, ...g); fin = Math.max(...g); }); assert.ok(alto > 0.3, `lo más alto: ${alto}`); assert.ok(fin < 0.01, `quedó en ${fin}`);
+  hablar(text, 3, (t, _, g) => { if (t > 2.5) assert.ok(Math.max(...g) < 0.01, `a los ${t} s seguía en ${g}`); }, t => t > 2);
+});
+
+test('al terminar de hablar, las manos bajan por delante del cuerpo y no se abren para el costado', () => {
+  for (let v = 0; v < 10; v++) hablar('Tranquilo', 4, (t, _, g, B) => { const x = Math.abs(B.leftHand.localToWorld(new THREE.Vector3(0.16, 0, 0)).x); assert.ok(x < 0.36, `a los ${t.toFixed(2)} s los dedos están a ${x.toFixed(3)} del centro (con el brazo colgando, 0.296)`); });
+});
+
+test('aguanta cuadros perdidos mientras habla', () => {
+  const ms = [0.008, 0.1, 0.016, 0.06, 0, 0.1];
+  hablar('Hola a todos, bienvenidos, quédense que hoy hay premios enormes y nadie se va con las manos vacías', 9, (t, manos) => manos.forEach(m => assert.ok(finito(m) && Math.abs(m.x) < 0.3 && m.y > 0.6 && m.y < 1.35, `a los ${t} s: ${m.toArray()}`)), undefined, i => ms[i % 6]);
 });

@@ -5,7 +5,7 @@ import test from "node:test";
 
 const html = readFileSync(new URL("../public/obs.html", import.meta.url), "utf8");
 const grab = name => html.match(new RegExp(`function ${name}[\\s\\S]*?\\n  }`))[0];
-const voiceTrack = new Function(`${grab("charToViseme")}\n${grab("voiceTrack")}\nreturn voiceTrack`)();
+const voiceTrack = new Function(`${["charToViseme", "readDigits", "voiceTrack"].map(grab).join("\n")}\nreturn voiceTrack`)();
 const RATE = 8000;
 const audio = (...parts) => Float32Array.from(parts.flatMap(([sec, amp]) => Array.from({ length: sec * RATE }, (_, i) => amp * Math.sin(i * 0.3))));
 
@@ -35,4 +35,15 @@ test("la lengua sigue a cada letra", () => {
   assert.deepEqual(cues("mica"), ["", "high", "back", ""]); // la c de "ca" va atrás
   assert.deepEqual(cues("doce"), ["tip", "", "tip", ""]); // y la de "ce", adelante
   assert.deepEqual(cues("ÑIÑO"), ["tip", "high", "tip", ""]);
+});
+
+test("sabe cuándo suena cada letra, aunque haya una pausa sin coma o una coma sin pausa", () => {
+  const at = (text, ...parts) => letter => voiceTrack(audio(...parts), RATE, text).when(letter);
+  const near = (got, want) => assert.ok(Math.abs(got - want) < 0.2, `${got} en vez de ${want}`);
+  const pause = at("aaaaaaaaaa, oooooooooo", [1, 0.3], [1, 0], [1, 0.3]);
+  near(pause(0), 0.1); near(pause(10), 2.1); near(pause(19), 2.9);
+  // «aaaa aaaa» para a respirar en el medio y la coma llega después: la segunda frase no arranca en esa pausa
+  const breath = at("aaaaaaaaaaaaaaaaaaaa, oooooooooo", [1, 0.3], [0.2, 0], [1, 0.3], [0.4, 0], [1, 0.3]);
+  near(breath(20), 2.7); near(breath(10), 1.3);
+  near(at("aaaaaaaaaa, oooooooooo", [2, 0.3])(10), 1.05); // de corrido
 });
