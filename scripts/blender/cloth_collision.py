@@ -135,27 +135,47 @@ def _parity_inside(pt, bvh):
 
 
 class ClothCollider:
-    """Detector de penetración piel-ropa (y rostro opcional) sobre mallas deformadas."""
+    """Detector de penetración piel-ropa (y rostro opcional) sobre mallas deformadas.
+
+    Soporta automáticamente tanto `NYRA.vrm` (`Body` + `Face`) como `NYRA_cero.vrm`
+    (`Buzo` + `Manos` + `Cara`, más zonas opcionales `CARGO` y `AURI`).
+    """
 
     def __init__(self, arm, body_obj=None, face_obj=None, include_face=False):
         self.arm = arm
-        self.body = body_obj or bpy.data.objects.get("Body")
-        if self.body is None:
-            raise RuntimeError("No se encontró el objeto de malla 'Body' en la escena.")
-        self.face = face_obj or (bpy.data.objects.get("Face") if include_face else None)
+        body_cand = body_obj or bpy.data.objects.get("Body")
+        buzo_cand = bpy.data.objects.get("Buzo")
+        manos_cand = bpy.data.objects.get("Manos")
+        self.is_cero = body_cand is None and buzo_cand is not None and manos_cand is not None
+        if self.is_cero:
+            self.body = buzo_cand
+            self.hand_obj = manos_cand
+            self.face = face_obj or (bpy.data.objects.get("Cara") if include_face else None)
+            self.cargo = bpy.data.objects.get("Cargo")
+            self.auri = bpy.data.objects.get("Auriculares")
+        else:
+            self.body = body_cand
+            if self.body is None:
+                raise RuntimeError("No se encontró el objeto de malla 'Body' ni el par 'Buzo'+'Manos' en la escena.")
+            self.hand_obj = self.body
+            self.face = face_obj or (bpy.data.objects.get("Face") if include_face else None)
+            self.cargo = None
+            self.auri = None
 
         mesh = self.body.data
         vg_names = {g.index: g.name for g in self.body.vertex_groups}
+        hand_mesh = self.hand_obj.data
+        hand_vg_names = {g.index: g.name for g in self.hand_obj.vertex_groups}
 
         # Vértices reales de piel de cada mano y cada dedo (evita aproximar radios).
         self.hand_verts = {"R": [], "L": []}
         self.wrist_verts = {"R": [], "L": []}
         self.finger_verts = {s: {fn: [] for fn in FINGER_NAMES} for s in ("R", "L")}
-        for vi, v in enumerate(mesh.vertices):
+        for vi, v in enumerate(hand_mesh.vertices):
             dom = max(v.groups, key=lambda g: g.weight, default=None)
             if not dom:
                 continue
-            gn = vg_names.get(dom.group, "")
+            gn = hand_vg_names.get(dom.group, "")
             for s in ("R", "L"):
                 prefix = f"J_Bip_{s}_"
                 if not gn.startswith(prefix):
@@ -171,24 +191,34 @@ class ClothCollider:
                     if part.endswith("1"):
                         self.wrist_verts[s].append(vi)
 
-        # Clasificación por polígono de Body: buzo y torso/brazos (excluye piel de manos).
+        # Clasificación por polígono de buzo y mangas (excluye piel de manos en Body o cordones/capucha en Buzo).
         poly_zones = []
         for p in mesh.polygons:
-            mat = self.body.material_slots[p.material_index].material
-            mname = mat.name if mat else ""
-            if "Tops" not in mname and "SKIN" not in mname:
-                poly_zones.append(None)
-                continue
-            if "SKIN" in mname:
-                has_hand = False
+            if self.is_cero:
+                wcord = 0.0
                 for vi in p.vertices:
-                    dom = max(mesh.vertices[vi].groups, key=lambda g: g.weight, default=None)
-                    if dom and _is_hand_bone_name(vg_names.get(dom.group, "")):
-                        has_hand = True
-                        break
-                if has_hand:
+                    for g in mesh.vertices[vi].groups:
+                        if "Cordon" in vg_names.get(g.group, ""):
+                            wcord += g.weight
+                if wcord > 0.5:
                     poly_zones.append(None)
                     continue
+            else:
+                mat = self.body.material_slots[p.material_index].material
+                mname = mat.name if mat else ""
+                if "Tops" not in mname and "SKIN" not in mname:
+                    poly_zones.append(None)
+                    continue
+                if "SKIN" in mname:
+                    has_hand = False
+                    for vi in p.vertices:
+                        dom = max(mesh.vertices[vi].groups, key=lambda g: g.weight, default=None)
+                        if dom and _is_hand_bone_name(vg_names.get(dom.group, "")):
+                            has_hand = True
+                            break
+                    if has_hand:
+                        poly_zones.append(None)
+                        continue
             sc = {"TORSO": 0, "R_SLV": 0, "L_SLV": 0}
             for vi in p.vertices:
                 sc[_vert_zone(mesh.vertices[vi], vg_names)] += 1
@@ -202,12 +232,12 @@ class ClothCollider:
         # Zona frontal del cuello del buzo (para auditoría de proximidad al cuello).
         top_mats = {
             i for i, sl in enumerate(self.body.material_slots)
-            if sl.material and "Tops" in sl.material.name
+            if sl.material and ("Tops" in sl.material.name or (self.is_cero and "Buzo" in sl.material.name))
         }
         neck_z = (self.arm.matrix_world @ self.arm.pose.bones["J_Bip_C_UpperChest"].tail).z - 0.05
         self.collar_polys = [
             tuple(p.vertices) for p in mesh.polygons
-            if p.material_index in top_mats and any(
+            if (not top_mats or p.material_index in top_mats) and any(
                 (self.body.matrix_world @ mesh.vertices[vi].co).z >= neck_z
                 and (self.body.matrix_world @ mesh.vertices[vi].co).y < -0.01
                 and abs((self.body.matrix_world @ mesh.vertices[vi].co).x) < 0.14
@@ -217,9 +247,20 @@ class ClothCollider:
 
         self.face_open_edges = None
         if self.face is not None:
-            fpolys, open_after = _precompute_face_skin_polys(self.face)
-            self.zone_polys["FACE"] = fpolys
-            self.face_open_edges = open_after
+            if self.is_cero:
+                f_zones = ["FACE" for _ in self.face.data.polygons]
+                self.zone_polys["FACE"] = _precompute_zone_polys(self.face.data, f_zones, "FACE", cap_holes=True)
+                self.face_open_edges = 0
+            else:
+                fpolys, open_after = _precompute_face_skin_polys(self.face)
+                self.zone_polys["FACE"] = fpolys
+                self.face_open_edges = open_after
+
+        if self.cargo is not None:
+            c_zones = ["CARGO" for _ in self.cargo.data.polygons]
+            self.zone_polys["CARGO"] = _precompute_zone_polys(self.cargo.data, c_zones, "CARGO", cap_holes=True)
+        if self.auri is not None:
+            self.zone_polys["AURI"] = [tuple(p.vertices) for p in self.auri.data.polygons]
 
     def slv_collar_min_dist(self, side, snap=None, stride=2):
         """Distancia mínima (m) entre los vértices del antebrazo/puño de manga y el cuello frontal."""
@@ -263,9 +304,11 @@ class ClothCollider:
     def snapshot(self, reuse_bvhs=None):
         """Evalúa vértices deformados y construye BVHs rápidos por lista de polígonos."""
         verts_w = self.eval_verts_world(self.body)
+        hand_verts_w = self.eval_verts_world(self.hand_obj) if self.hand_obj is not self.body else verts_w
         if reuse_bvhs is not None:
             return {
                 "verts_w": verts_w,
+                "hand_verts_w": hand_verts_w,
                 "bvhs": reuse_bvhs["bvhs"],
                 "spine": reuse_bvhs["spine"],
                 "collar_bvh": reuse_bvhs.get("collar_bvh"),
@@ -278,6 +321,12 @@ class ClothCollider:
         if self.face is not None and "FACE" in self.zone_polys:
             fverts_w = self.eval_verts_world(self.face)
             bvhs["FACE"] = BVHTree.FromPolygons(fverts_w, self.zone_polys["FACE"], all_triangles=False)
+        if self.cargo is not None and "CARGO" in self.zone_polys:
+            cverts_w = self.eval_verts_world(self.cargo)
+            bvhs["CARGO"] = BVHTree.FromPolygons(cverts_w, self.zone_polys["CARGO"], all_triangles=False)
+        if self.auri is not None and "AURI" in self.zone_polys:
+            averts_w = self.eval_verts_world(self.auri)
+            bvhs["AURI"] = BVHTree.FromPolygons(averts_w, self.zone_polys["AURI"], all_triangles=False)
 
         collar_bvh = (
             BVHTree.FromPolygons(verts_w, self.collar_polys, all_triangles=False)
@@ -286,7 +335,13 @@ class ClothCollider:
         P = self.arm.pose.bones
         spine_a = self.arm.matrix_world @ P["J_Bip_C_Hips"].head
         spine_b = self.arm.matrix_world @ P["J_Bip_C_UpperChest"].tail
-        return {"verts_w": verts_w, "bvhs": bvhs, "spine": (spine_a, spine_b), "collar_bvh": collar_bvh}
+        return {
+            "verts_w": verts_w,
+            "hand_verts_w": hand_verts_w,
+            "bvhs": bvhs,
+            "spine": (spine_a, spine_b),
+            "collar_bvh": collar_bvh,
+        }
 
     def _signed_zone_distance(self, pt, snap, zone):
         """Distancia firmada (`< 0` dentro) y vector de empuje para una zona de `snap`."""
@@ -349,7 +404,7 @@ class ClothCollider:
         snap = snap or self.snapshot()
         opp = "L_SLV" if side == "R" else "R_SLV"
         check_zones = zones or ("TORSO", opp)
-        vw = snap["verts_w"]
+        vw = snap.get("hand_verts_w", snap["verts_w"])
         bad = []
         for vi, part in self.hand_verts[side][::stride]:
             for clr, z, push in self._point_clearance(vw[vi], snap, check_zones, margin=margin, zone_margins=zone_margins):
@@ -362,7 +417,7 @@ class ClothCollider:
         snap = snap or self.snapshot()
         opp = "L_SLV" if side == "R" else "R_SLV"
         check_zones = zones or ("TORSO", opp)
-        vw = snap["verts_w"]
+        vw = snap.get("hand_verts_w", snap["verts_w"])
         pen = {}
         contact = {}
         preventive = {}
@@ -398,7 +453,7 @@ class ClothCollider:
         cbvh = snap.get("collar_bvh")
         if cbvh is None:
             return None
-        vw = snap["verts_w"]
+        vw = snap.get("hand_verts_w", snap["verts_w"])
         best = None
         for vi, part in self.hand_verts[side][::stride]:
             loc, _, _, dist = cbvh.find_nearest(vw[vi])
@@ -421,7 +476,7 @@ class ClothCollider:
         hdir = (self.arm.matrix_world @ hand_pb.tail - self.arm.matrix_world @ hand_pb.head).normalized()
         wrist_bend_deg = round(math.degrees(math.acos(max(-1.0, min(1.0, fdir.dot(hdir))))), 1)
 
-        vw = snap["verts_w"]
+        vw = snap.get("hand_verts_w", snap["verts_w"])
         regions = {
             "Palma": [],
             "DorsoHand": [],
@@ -532,14 +587,14 @@ def _uncurl_finger_outward(collider, arm, side, fname, opp_zones, base_snap, mar
     inv3 = arm.matrix_world.inverted().to_3x3()
     fverts = collider.finger_verts[side][fname][::stride]
 
-    vw0 = base_snap["verts_w"]
+    vw0 = base_snap.get("hand_verts_w", base_snap["verts_w"])
     if not any(collider._point_clearance(vw0[vi], base_snap, opp_zones, margin=margin, zone_margins=zone_margins) for vi, _ in fverts):
         return False
 
     moved = False
     for _ in range(max_steps):
         snap = collider.snapshot(reuse_bvhs=base_snap)
-        vw = snap["verts_w"]
+        vw = snap.get("hand_verts_w", snap["verts_w"])
         worst_clr = 0.0
         worst_push = None
         for vi, _ in fverts:
@@ -619,7 +674,7 @@ def resolve_arm_pose(collider, arm, side, pose_arm_fn, chest_delta, spec,
     if adjust_wrist:
         for _ in range(8):
             snap = collider.snapshot()
-            vw = snap["verts_w"]
+            vw = snap.get("hand_verts_w", snap["verts_w"])
             worst_clr = 0.0
             push_sum = Vector((0.0, 0.0, 0.0))
             cnt = 0

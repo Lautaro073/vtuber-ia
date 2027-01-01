@@ -2,7 +2,7 @@
 // y lo traduce a expresiones del VRM, más parpadeo, respiración, mirada a cámara y gestos.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind } from '@pixiv/three-vrm';
+import { VRMLoaderPlugin, VRMUtils, VRMExpression, VRMExpressionMorphTargetBind, VRMSpringBoneCollider, VRMSpringBoneColliderShapeSphere } from '@pixiv/three-vrm';
 import { VRMAnimationLoaderPlugin, createVRMAnimationClip } from '@pixiv/three-vrm-animation';
 import { createTalkHands } from './talk-hands.js';
 
@@ -1123,6 +1123,476 @@ function createBody(vrm) {
   return run;
 }
 
+// Guardia cinemático de Cero: evita que manos, muñecas, codos y dedos entren en el buzo, los auriculares, la cara,
+// el cargo o el antebrazo opuesto (en todos los .vrma, talk-hands.js y createBody). Solo usa huesos normalizados.
+const GUARD_FINGERS = ['Thumb', 'Index', 'Middle', 'Ring', 'Little'];
+function createCollisionGuard(vrm) {
+  const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), Q = () => new THREE.Quaternion();
+  const { clamp } = THREE.MathUtils;
+  const bone = n => vrm.humanoid.getNormalizedBoneNode(n);
+  const J = {};
+  const add = (n, up) => {
+    const b = bone(n);
+    if (!b) return null;
+    J[n] = { b, up: up ? J[up] : null, p: V(), q: Q() };
+    return J[n];
+  };
+  [['hips'], ['spine', 'hips'], ['chest', 'spine'], ['upperChest', 'chest'], ['neck', 'upperChest'], ['head', 'neck']].forEach(a => add(...a));
+  const sides = [['left', 1], ['right', -1]].map(([s, x]) => {
+    [['Shoulder', 'upperChest'], ['UpperArm', `${s}Shoulder`], ['LowerArm', `${s}UpperArm`], ['Hand', `${s}LowerArm`], ['UpperLeg', 'hips'], ['LowerLeg', `${s}UpperLeg`]].forEach(([n, up]) => add(s + n, up));
+    const fingers = [];
+    for (const f of GUARD_FINGERS) {
+      const segs = f === 'Thumb' ? ['Metacarpal', 'Proximal', 'Distal'] : ['Proximal', 'Intermediate', 'Distal'];
+      const chain = [];
+      let prev = `${s}Hand`;
+      for (const seg of segs) {
+        const nm = `${s}${f}${seg}`;
+        const jn = add(nm, prev);
+        if (jn) { chain.push(jn); prev = nm; }
+      }
+      if (chain.length) fingers.push({ name: f, chain });
+    }
+    const ua = J[`${s}UpperArm`], la = J[`${s}LowerArm`], ha = J[`${s}Hand`];
+    return {
+      s, x, Shoulder: J[`${s}Shoulder`], UpperArm: ua, LowerArm: la, Hand: ha,
+      UpperLeg: J[`${s}UpperLeg`], LowerLeg: J[`${s}LowerLeg`], fingers,
+      lengths: ua && la && ha ? [la.b.position.length(), ha.b.position.length()] : [0, 0],
+      smoothPush: V(), smoothElbow: V(),
+    };
+  });
+  const all = Object.values(J);
+  const solve = () => {
+    for (const j of all) {
+      if (!j.up) { j.q.copy(j.b.quaternion); j.p.copy(j.b.position); continue; }
+      j.q.multiplyQuaternions(j.up.q, j.b.quaternion);
+      j.p.copy(j.b.position).applyQuaternion(j.up.q).add(j.up.p);
+    }
+  };
+  const ELLIPSOIDS = [
+    { bone: 'hips', c: V(0, -0.048, -0.014), r: V(0.162, 0.085, 0.155), torso: true },
+    { bone: 'spine', c: V(0, 0.015, -0.025), r: V(0.153, 0.090, 0.152), torso: true },
+    { bone: 'chest', c: V(0, 0.022, -0.028), r: V(0.138, 0.090, 0.130), torso: true },
+    { bone: 'upperChest', c: V(0, 0.029, -0.003), r: V(0.150, 0.085, 0.114), torso: true },
+    { bone: 'upperChest', c: V(0.0445, 0.112, 0.0535), r: V(0.049, 0.049, 0.049), hp: true },
+    { bone: 'upperChest', c: V(-0.0425, 0.113, 0.0525), r: V(0.049, 0.049, 0.049), hp: true },
+    { bone: 'head', c: V(0, 0.082, 0.002), r: V(0.086, 0.110, 0.094), face: true },
+  ];
+  const THIGHS = [
+    { bone: 'leftUpperLeg', a: V(0.018, -0.04, -0.015), b: V(0.022, -0.34, -0.024), r: 0.082 },
+    { bone: 'rightUpperLeg', a: V(-0.018, -0.04, -0.015), b: V(-0.022, -0.34, -0.024), r: 0.082 },
+  ];
+  const CONTACT_FACE = new Set(['shh', 'pensativa', 'tomar_te', 'mostrar_taza']);
+  const loc = V(), invQ = Q(), outV = V(), bestPush = V(), rawPush = V(), rawElbow = V();
+  const capA = V(), capB = V(), seg = V(), rel = V(), handDir = V(), probe = V();
+  const curU = V(), curL = V(), to = V(), u = V(), perp = V(), newU = V(), newElbow = V(), newL = V();
+  const savedHandQ = Q(), origHandLocal = Q(), qTmp = Q(), qTmp2 = Q(), newUpperQ = Q(), midLowerQ = Q(), newLowerQ = Q();
+  const midLowerDir = V(), tip = V(), fDir = V(), fAxis = V(), fTarget = V();
+  const segLen0 = V();
+
+  const pushEllipsoid = (pt, pr, e, sideX, gestureName, target) => {
+    const jb = J[e.bone];
+    if (!jb) return 0;
+    invQ.copy(jb.q).invert();
+    loc.copy(pt).sub(jb.p).applyQuaternion(invQ).sub(e.c);
+    let rx = e.r.x, ry = e.r.y, rz = e.r.z;
+    if (e.hp) {
+      if (gestureName === 'acomodar_auriculares') rx = ry = rz = 0.036;
+      else if (gestureName === 'shh' || gestureName === 'tomar_te' || gestureName === 'mostrar_taza') rx = ry = rz = 0.044;
+    }
+    if (e.face && CONTACT_FACE.has(gestureName)) rz = 0.080;
+    const erx = rx + pr, ery = ry + pr, erz = rz + pr;
+    const qx = loc.x / erx, qy = loc.y / ery, qz = loc.z / erz;
+    const m = Math.hypot(qx, qy, qz);
+    if (m >= 1) return 0;
+    if (m < 1e-5) {
+      target.set(0, 0, erz).applyQuaternion(jb.q);
+      return erz;
+    }
+    target.set((qx / m - qx) * erx, (qy / m - qy) * ery, (qz / m - qz) * erz);
+    const mag = target.length();
+    if (e.torso && qz > -0.15 && m < 0.85 && mag > 1e-5) {
+      // Frente del torso: sesga suavemente hacia adelante/afuera para nunca empujar la mano a través de la espalda
+      const k = 0.45;
+      target.divideScalar(mag);
+      target.set(target.x + sideX * 0.25 * k, target.y * (1 - 0.3 * k), target.z + 0.92 * k).normalize().multiplyScalar(mag);
+    }
+    target.applyQuaternion(jb.q);
+    return mag;
+  };
+
+  const pushCapsulePts = (pt, pr, a, b, rad, target) => {
+    seg.subVectors(b, a);
+    const l2 = seg.lengthSq();
+    const tt = l2 > 1e-10 ? clamp(rel.subVectors(pt, a).dot(seg) / l2, 0, 1) : 0;
+    rel.copy(a).addScaledVector(seg, tt);
+    target.subVectors(pt, rel);
+    const dist = target.length();
+    const pen = rad + pr - dist;
+    if (pen <= 0) return 0;
+    if (dist < 1e-5) target.set(0, 0, pen);
+    else target.multiplyScalar(pen / dist);
+    return pen;
+  };
+
+  const evalPoint = (pt, pr, sideX, oppSide, includeUpper, gestureName, out) => {
+    let bestPen = 0;
+    bestPush.set(0, 0, 0);
+    for (const e of ELLIPSOIDS) {
+      if (!includeUpper && (e.hp || e.face)) continue;
+      const pen = pushEllipsoid(pt, pr, e, sideX, gestureName, outV);
+      if (pen > bestPen) { bestPen = pen; bestPush.copy(outV); }
+    }
+    for (const th of THIGHS) {
+      const jt = J[th.bone];
+      if (!jt) continue;
+      capA.copy(th.a).applyQuaternion(jt.q).add(jt.p);
+      capB.copy(th.b).applyQuaternion(jt.q).add(jt.p);
+      const pen = pushCapsulePts(pt, pr, capA, capB, th.r, outV);
+      if (pen > bestPen) { bestPen = pen; bestPush.copy(outV); }
+    }
+    if (includeUpper && oppSide?.LowerArm && oppSide?.Hand) {
+      const pen = pushCapsulePts(pt, pr, oppSide.LowerArm.p, oppSide.Hand.p, 0.060, outV);
+      if (pen > bestPen) { bestPen = pen; bestPush.copy(outV); }
+    }
+    out.copy(bestPush);
+    return bestPen;
+  };
+
+  const guard = (dt = 0, gestureName = '') => {
+    const kUp = dt > 0 ? 1 - Math.exp(-dt * 45) : 1;
+    const kDown = dt > 0 ? 1 - Math.exp(-dt * 12) : 1;
+    for (let pass = 0; pass < 2; pass++) {
+      solve();
+      for (let si = 0; si < sides.length; si++) {
+        const s = sides[si], opp = sides[1 - si];
+        if (!s.Shoulder || !s.UpperArm || !s.LowerArm || !s.Hand) continue;
+
+        // 1. Codo (radio interno 24 mm para no disparar "alas de pollo" en reposo)
+        const elPen = evalPoint(s.LowerArm.p, 0.024, s.x, null, false, gestureName, rawElbow);
+        if (elPen <= 0) rawElbow.set(0, 0, 0);
+        // 2. Muñeca, palma y nudillos
+        handDir.set(s.x, 0, 0).applyQuaternion(s.Hand.q).normalize();
+        rawPush.set(0, 0, 0);
+        let maxPen = 0;
+        for (const off of [0, 0.045, 0.075]) {
+          probe.copy(s.Hand.p).addScaledVector(handDir, off);
+          const pen = evalPoint(probe, 0.018, s.x, opp, true, gestureName, fTarget);
+          if (pen > maxPen) { maxPen = pen; rawPush.copy(fTarget); }
+        }
+        if (rawPush.lengthSq() > 0.085 * 0.085) rawPush.setLength(0.085);
+        if (pass === 0) {
+          const kp = rawPush.lengthSq() > s.smoothPush.lengthSq() ? kUp : kDown;
+          const ke = rawElbow.lengthSq() > s.smoothElbow.lengthSq() ? kUp : kDown;
+          s.smoothPush.lerp(rawPush, kp);
+          s.smoothElbow.lerp(rawElbow, ke);
+        }
+        const pushUse = pass === 0 ? s.smoothPush : rawPush;
+        const elbowUse = pass === 0 ? s.smoothElbow : rawElbow;
+
+        if (pushUse.lengthSq() > 1e-8 || elbowUse.lengthSq() > 1e-8) {
+          const [a, b] = s.lengths;
+          if (a > 1e-4 && b > 1e-4) {
+            savedHandQ.copy(s.Hand.q);
+            origHandLocal.copy(s.Hand.b.quaternion);
+            curU.subVectors(s.LowerArm.p, s.UpperArm.p).normalize();
+            to.copy(s.Hand.p).add(pushUse).sub(s.UpperArm.p);
+            const far = clamp(to.length(), Math.abs(a - b) + 0.01, (a + b) * 0.995);
+            u.copy(to).normalize();
+            perp.copy(s.LowerArm.p).sub(s.UpperArm.p).add(elbowUse);
+            perp.addScaledVector(u, -perp.dot(u));
+            if (perp.lengthSq() < 1e-8) {
+              perp.set(s.x * 0.5, -0.5, -0.7).addScaledVector(u, -perp.dot(u));
+              if (perp.lengthSq() < 1e-8) perp.set(0, -1, 0);
+            }
+            perp.normalize();
+            const c = clamp((a * a + far * far - b * b) / (2 * a * far), -1, 1);
+            const h = Math.sqrt(Math.max(0, 1 - c * c));
+            newU.copy(u).multiplyScalar(c).addScaledVector(perp, h).normalize();
+            newElbow.copy(s.UpperArm.p).addScaledVector(newU, a);
+            newL.copy(s.UpperArm.p).addScaledVector(u, far).sub(newElbow).normalize();
+
+            qTmp.setFromUnitVectors(curU, newU);
+            newUpperQ.multiplyQuaternions(qTmp, s.UpperArm.q);
+            s.UpperArm.b.quaternion.copy(qTmp2.copy(s.Shoulder.q).invert()).multiply(newUpperQ);
+
+            midLowerQ.multiplyQuaternions(newUpperQ, s.LowerArm.b.quaternion);
+            midLowerDir.copy(s.Hand.b.position).applyQuaternion(midLowerQ).normalize();
+            qTmp.setFromUnitVectors(midLowerDir, newL);
+            newLowerQ.multiplyQuaternions(qTmp, midLowerQ);
+            s.LowerArm.b.quaternion.copy(qTmp2.copy(newUpperQ).invert()).multiply(newLowerQ);
+
+            // Mantiene orientación de mano estable sin quebrar la muñeca
+            qTmp.copy(newLowerQ).invert().multiply(savedHandQ);
+            const angW = origHandLocal.angleTo(qTmp);
+            if (angW > 0.35) qTmp.copy(origHandLocal).slerp(qTmp, 0.35 / angW);
+            s.Hand.b.quaternion.copy(origHandLocal).slerp(qTmp, 0.65);
+          }
+        }
+      }
+    }
+
+    // 3. Puntas de dedos: si alguna sigue entrando después del IK, abre sus falanges suavemente
+    solve();
+    for (let si = 0; si < sides.length; si++) {
+      const s = sides[si], opp = sides[1 - si];
+      for (const fg of s.fingers) {
+        const last = fg.chain[fg.chain.length - 1];
+        if (!last.up) continue;
+        fDir.subVectors(last.p, last.up.p);
+        const fl = fDir.length();
+        if (fl > 1e-5) fDir.divideScalar(fl); else fDir.set(s.x, 0, 0).applyQuaternion(last.q).normalize();
+        tip.copy(last.p).addScaledVector(fDir, 0.024);
+        const pen = evalPoint(tip, 0.008, s.x, opp, true, gestureName, fTarget);
+        if (pen <= 0.0005) continue;
+        const rotAng = clamp(pen * 18, 0.04, 0.65);
+        for (const jn of fg.chain) {
+          if (!jn.up) continue;
+          segLen0.copy(tip).sub(jn.p);
+          if (segLen0.lengthSq() < 1e-6) continue;
+          fAxis.crossVectors(segLen0, fTarget);
+          if (fAxis.lengthSq() < 1e-10) continue;
+          fAxis.normalize();
+          const step = rotAng / fg.chain.length;
+          qTmp.setFromAxisAngle(fAxis, step).multiply(jn.q);
+          jn.b.quaternion.copy(qTmp2.copy(jn.up.q).invert()).multiply(qTmp);
+        }
+      }
+    }
+  };
+  return guard;
+}
+
+// Capa 3 (Cero): colisión y compresión tela-contra-tela en GPU (MToonMaterial + su contorno MToon).
+// Desplaza `transformed` tras <skinning_vertex> usando 14 cápsulas en espacio local de vrm.scene.
+const CLOTH_GLSL_DECL = `
+attribute vec4 aClothW;
+uniform vec4 uColA[14];
+uniform vec4 uColB[14];
+uniform float uClothKind;
+vec4 ceroPushCap(vec3 p, vec4 A, vec4 B) {
+  if (A.w <= 0.0) return vec4(0.0);
+  vec3 ab = B.xyz - A.xyz;
+  float l2 = dot(ab, ab);
+  float t = l2 > 1e-8 ? clamp(dot(p - A.xyz, ab) / l2, 0.0, 1.0) : 0.0;
+  vec3 c = A.xyz + ab * t;
+  vec3 d = p - c;
+  float dist = length(d);
+  float pen = A.w - dist;
+  if (pen <= 0.0) return vec4(0.0);
+  vec3 dir = dist > 1e-5 ? d / dist : vec3(0.0, 0.0, 1.0);
+  float ramp = smoothstep(0.0, 0.012, pen);
+  return vec4(dir, pen * ramp);
+}
+vec3 ceroPushOut(vec3 p, vec4 A, vec4 B, float maxP) {
+  vec4 h = ceroPushCap(p, A, B);
+  return h.xyz * min(h.w, maxP);
+}
+vec3 ceroIndentTorso(vec3 p, vec4 A, vec4 B, vec4 C0A, vec4 C0B, vec4 C1A, vec4 C1B, float maxInd) {
+  vec4 h = ceroPushCap(p, A, B);
+  if (h.w <= 0.0) return vec3(0.0);
+  vec3 ab0 = C0B.xyz - C0A.xyz;
+  float t0 = clamp(dot(p - C0A.xyz, ab0) / max(dot(ab0, ab0), 1e-8), 0.0, 1.0);
+  vec3 c0 = C0A.xyz + ab0 * t0;
+  vec3 ab1 = C1B.xyz - C1A.xyz;
+  float t1 = clamp(dot(p - C1A.xyz, ab1) / max(dot(ab1, ab1), 1e-8), 0.0, 1.0);
+  vec3 c1 = C1A.xyz + ab1 * t1;
+  float d0 = length(p - c0) - C0A.w;
+  float d1 = length(p - c1) - C1A.w;
+  vec3 corePt = d0 < d1 ? c0 : c1;
+  float coreR = d0 < d1 ? C0A.w : C1A.w;
+  vec3 rad = p - corePt;
+  float dCore = length(rad);
+  if (dCore < 1e-4) return vec3(0.0);
+  float room = max(0.0, dCore - (coreR + 0.008));
+  float amt = min(min(h.w, maxInd), room);
+  return -(rad / dCore) * amt;
+}
+`;
+const CLOTH_GLSL_BODY = `
+  vec3 ceroDelta = vec3(0.0);
+  if (uClothKind > 0.5 && uClothKind < 1.5) {
+    // Buzo: torso compresible ante brazos/manos/taza; mangas fuera del núcleo interno y brazo opuesto
+    if (aClothW.x > 0.001) {
+      vec3 ind = vec3(0.0);
+      ind += ceroIndentTorso(transformed, uColA[2], uColB[2], uColA[0], uColB[0], uColA[1], uColB[1], 0.018);
+      ind += ceroIndentTorso(transformed, uColA[3], uColB[3], uColA[0], uColB[0], uColA[1], uColB[1], 0.018);
+      ind += ceroIndentTorso(transformed, uColA[13], uColB[13], uColA[0], uColB[0], uColA[1], uColB[1], 0.016);
+      ceroDelta += ind * aClothW.x;
+    }
+    if (aClothW.z > 0.001) {
+      vec3 ml = vec3(0.0);
+      ml += ceroPushOut(transformed, uColA[0], uColB[0], 0.035);
+      ml += ceroPushOut(transformed, uColA[1], uColB[1], 0.035);
+      ml += ceroPushOut(transformed, uColA[3], uColB[3], 0.035);
+      ceroDelta += ml * aClothW.z;
+    }
+    if (aClothW.w > 0.001) {
+      vec3 mr = vec3(0.0);
+      mr += ceroPushOut(transformed, uColA[0], uColB[0], 0.035);
+      mr += ceroPushOut(transformed, uColA[1], uColB[1], 0.035);
+      mr += ceroPushOut(transformed, uColA[2], uColB[2], 0.035);
+      ceroDelta += mr * aClothW.w;
+    }
+  } else if (uClothKind > 1.5 && uClothKind < 2.5) {
+    // Cargo: piernas separadas entre sí y tobillos fuera de zapatillas
+    vec3 dc = vec3(0.0);
+    if (aClothW.x > 0.001) {
+      dc += (ceroPushOut(transformed, uColA[5], uColB[5], 0.030) + ceroPushOut(transformed, uColA[7], uColB[7], 0.030)) * aClothW.x;
+    }
+    if (aClothW.y > 0.001) {
+      dc += (ceroPushOut(transformed, uColA[4], uColB[4], 0.030) + ceroPushOut(transformed, uColA[6], uColB[6], 0.030)) * aClothW.y;
+    }
+    if (aClothW.z > 0.001) dc += ceroPushOut(transformed, uColA[8], uColB[8], 0.030) * aClothW.z;
+    if (aClothW.w > 0.001) dc += ceroPushOut(transformed, uColA[9], uColB[9], 0.030) * aClothW.w;
+    ceroDelta += dc;
+  } else if (uClothKind > 2.5) {
+    // Pelo (incluidas capas rígidas sin SpringBone): fuera de capucha, auriculares, antebrazos y taza
+    if (aClothW.x > 0.001) {
+      vec3 hp = vec3(0.0);
+      hp += ceroPushOut(transformed, uColA[10], uColB[10], 0.045);
+      hp += ceroPushOut(transformed, uColA[11], uColB[11], 0.035);
+      hp += ceroPushOut(transformed, uColA[12], uColB[12], 0.035);
+      hp += ceroPushOut(transformed, uColA[2], uColB[2], 0.040);
+      hp += ceroPushOut(transformed, uColA[3], uColB[3], 0.040);
+      hp += ceroPushOut(transformed, uColA[13], uColB[13], 0.045);
+      ceroDelta += hp * aClothW.x;
+    }
+  }
+  transformed += ceroDelta;
+`;
+function createClothShaderCollision(vrm) {
+  const NCOL = 14;
+  const uColA = Array.from({ length: NCOL }, () => new THREE.Vector4(0, 0, 0, 0));
+  const uColB = Array.from({ length: NCOL }, () => new THREE.Vector4(0, 0, 0, 0));
+  const smoothstep = (e0, e1, x) => {
+    const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+  let patched = 0;
+  vrm.scene.traverse(o => {
+    if (!o.isSkinnedMesh || !o.geometry || !o.skeleton) return;
+    const nm = o.name || '';
+    const kind = /^Buzo/.test(nm) ? 1 : /^Cargo/.test(nm) ? 2 : /^Pelo/.test(nm) ? 3 : 0;
+    if (!kind) return;
+    if (!o.geometry.attributes.aClothW) {
+      const pos = o.geometry.attributes.position;
+      const si = o.geometry.attributes.skinIndex;
+      const sw = o.geometry.attributes.skinWeight;
+      const bones = o.skeleton.bones;
+      const data = new Float32Array(pos.count * 4);
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        let wArmL = 0, wArmR = 0, wCap = 0, wCord = 0, wLegL = 0, wLegR = 0;
+        if (si && sw) {
+          for (let c = 0; c < 4; c++) {
+            const w = sw.getComponent(i, c);
+            if (w <= 0) continue;
+            const bn = bones[si.getComponent(i, c)]?.name || '';
+            if (/_L_(UpperArm|LowerArm|Hand)|Manga_L/.test(bn)) wArmL += w;
+            else if (/_R_(UpperArm|LowerArm|Hand)|Manga_R/.test(bn)) wArmR += w;
+            if (bn.includes('Capucha')) wCap += w;
+            if (bn.includes('Cordon')) wCord += w;
+            if (/_L_(UpperLeg|LowerLeg|Foot|Toe)|Pata_L|Bolsillo_L|Muslo_L/.test(bn)) wLegL += w;
+            else if (/_R_(UpperLeg|LowerLeg|Foot|Toe)|Pata_R|Bolsillo_R|Muslo_R/.test(bn)) wLegR += w;
+          }
+        }
+        if (kind === 1) {
+          const wArm = wArmL + wArmR;
+          const x = pos.getX(i);
+          data[i * 4 + 0] = smoothstep(0.85, 0.93, y) * (1 - smoothstep(0.25, 0.60, wArm)) * (1 - smoothstep(0.05, 0.25, wCap + wCord));
+          data[i * 4 + 1] = 0;
+          data[i * 4 + 2] = smoothstep(0.55, 0.88, wArmL) * smoothstep(0.20, 0.30, x);
+          data[i * 4 + 3] = smoothstep(0.55, 0.88, wArmR) * smoothstep(0.20, 0.30, -x);
+        } else if (kind === 2) {
+          data[i * 4 + 0] = wLegL;
+          data[i * 4 + 1] = wLegR;
+          data[i * 4 + 2] = wLegL * smoothstep(0.24, 0.13, y);
+          data[i * 4 + 3] = wLegR * smoothstep(0.24, 0.13, y);
+        } else {
+          data[i * 4 + 0] = smoothstep(1.46, 1.35, y);
+        }
+      }
+      o.geometry.setAttribute('aClothW', new THREE.BufferAttribute(data, 4));
+    }
+    for (const m of [].concat(o.material || [])) {
+      if (!m || !m.vertexShader || m.userData.__ceroClothPatched) continue;
+      if (!m.vertexShader.includes('#include <skinning_vertex>')) continue;
+      m.uniforms.uColA = { value: uColA };
+      m.uniforms.uColB = { value: uColB };
+      m.uniforms.uClothKind = { value: kind };
+      m.vertexShader = m.vertexShader
+        .replace('void main() {', `${CLOTH_GLSL_DECL}\nvoid main() {`)
+        .replace('#include <skinning_vertex>', `#include <skinning_vertex>\n${CLOTH_GLSL_BODY}`);
+      m.customProgramCacheKey = () => `mtoon_cero_cloth_col_${kind}${m.isOutline ? '_out' : ''}`;
+      m.userData.__ceroClothPatched = true;
+      m.needsUpdate = true;
+      patched++;
+    }
+  });
+  if (!patched) return null;
+
+  const norm = n => vrm.humanoid.getNormalizedBoneNode(n);
+  const invScene = new THREE.Matrix4(), tmpA = new THREE.Vector3(), tmpB = new THREE.Vector3(), tmpD = new THREE.Vector3();
+  const toLocal = (b, ox, oy, oz, out) => {
+    out.set(ox, oy, oz).applyMatrix4(b.matrixWorld).applyMatrix4(invScene);
+    return out;
+  };
+  const setCap = (idx, a, b, r) => { uColA[idx].set(a.x, a.y, a.z, r); uColB[idx].set(b.x, b.y, b.z, 0); };
+  const setWorldBone = (idx, b1, b2, r) => {
+    if (!b1 || !b2) { uColA[idx].w = 0; return; }
+    tmpA.setFromMatrixPosition(b1.matrixWorld).applyMatrix4(invScene);
+    tmpB.setFromMatrixPosition(b2.matrixWorld).applyMatrix4(invScene);
+    setCap(idx, tmpA, tmpB, r);
+  };
+  const hips = norm('hips'), spine = norm('spine'), chest = norm('chest'), uc = norm('upperChest');
+  const lLa = norm('leftLowerArm'), lHa = norm('leftHand'), rLa = norm('rightLowerArm'), rHa = norm('rightHand');
+  const lUl = norm('leftUpperLeg'), lLl = norm('leftLowerLeg'), lFt = norm('leftFoot');
+  const rUl = norm('rightUpperLeg'), rLl = norm('rightLowerLeg'), rFt = norm('rightFoot');
+
+  return cup => {
+    vrm.scene.updateMatrixWorld(true);
+    invScene.copy(vrm.scene.matrixWorld).invert();
+    setWorldBone(0, chest, uc, 0.092);
+    setWorldBone(1, hips, spine, 0.096);
+    if (lLa && lHa) {
+      tmpA.setFromMatrixPosition(lLa.matrixWorld).applyMatrix4(invScene);
+      tmpB.setFromMatrixPosition(lHa.matrixWorld).applyMatrix4(invScene);
+      tmpD.subVectors(tmpB, tmpA).normalize();
+      tmpB.addScaledVector(tmpD, 0.065);
+      setCap(2, tmpA, tmpB, 0.048);
+    }
+    if (rLa && rHa) {
+      tmpA.setFromMatrixPosition(rLa.matrixWorld).applyMatrix4(invScene);
+      tmpB.setFromMatrixPosition(rHa.matrixWorld).applyMatrix4(invScene);
+      tmpD.subVectors(tmpB, tmpA).normalize();
+      tmpB.addScaledVector(tmpD, 0.065);
+      setCap(3, tmpA, tmpB, 0.048);
+    }
+    if (lUl && lLl) {
+      setCap(4, toLocal(lUl, 0.018, -0.02, -0.018, tmpA), toLocal(lLl, 0.018, 0.02, -0.022, tmpB), 0.086);
+    }
+    if (rUl && rLl) {
+      setCap(5, toLocal(rUl, -0.018, -0.02, -0.018, tmpA), toLocal(rLl, -0.018, 0.02, -0.022, tmpB), 0.086);
+    }
+    setWorldBone(6, lLl, lFt, 0.066);
+    setWorldBone(7, rLl, rFt, 0.066);
+    if (lFt) setCap(8, toLocal(lFt, 0.008, -0.046, -0.023, tmpA), toLocal(lFt, 0.012, -0.046, 0.127, tmpB), 0.052);
+    if (rFt) setCap(9, toLocal(rFt, -0.008, -0.046, -0.023, tmpA), toLocal(rFt, -0.012, -0.046, 0.127, tmpB), 0.052);
+    if (uc) {
+      setCap(10, toLocal(uc, -0.08, -0.015, -0.135, tmpA), toLocal(uc, 0.08, -0.015, -0.135, tmpB), 0.072);
+      toLocal(uc, 0.0445, 0.112, 0.0535, tmpA); setCap(11, tmpA, tmpA, 0.044);
+      toLocal(uc, -0.0425, 0.113, 0.0525, tmpA); setCap(12, tmpA, tmpA, 0.044);
+    }
+    if (cup?.visible && cup.userData.ready) {
+      cup.updateMatrixWorld(true);
+      tmpA.set(0, 0.045, 0).applyMatrix4(cup.matrixWorld).applyMatrix4(invScene);
+      setCap(13, tmpA, tmpA, 0.052);
+    } else {
+      uColA[13].w = 0;
+    }
+  };
+}
+
 const CODE_GESTURES = { ...GESTURES }; // como están escritos acá, sin los .vrma
 
 // modelId: versión de avatar-models.json. Devuelve gesture(nombre) para animarla y stop() para sacarla cuando entra otra
@@ -1214,6 +1684,8 @@ export async function start(container, url, face, getState, modelId) {
   const bone = name => vrm.humanoid.getNormalizedBoneNode(name);
   for (const [name, r] of Object.entries(REST)) bone(name)?.rotation.set(...r); // un modelo sin algún dedo no rompe
   const body = look.body && createBody(vrm);
+  const collisionGuard = look.body && createCollisionGuard(vrm);
+  const clothShader = look.body && createClothShaderCollision(vrm);
 
   // Taza: "Tea Set 01" de Poly Haven (CC0), solo la taza. Va en la escena, no en la mano: cada cuadro se
   // ubica con el asa entre los dedos y se orienta sola (derecha al sostenerla, hacia los labios en el sorbo)
@@ -1221,6 +1693,21 @@ export async function start(container, url, face, getState, modelId) {
   cup.visible = false;
   cup.scale.setScalar(0.8); // la original mide 10,6 cm: grande para la cara de NYRA
   scene.add(cup);
+  // Colisionador dinámico de la taza para que el pelo y los cordones la esquiven mientras se ve
+  let cupColHost = null;
+  if (look.body && vrm.springBoneManager) {
+    cupColHost = new THREE.Object3D();
+    cupColHost.position.set(0, -10, 0);
+    scene.add(cupColHost);
+    const cupCol = new VRMSpringBoneCollider(new VRMSpringBoneColliderShapeSphere({ radius: 0.052, offset: new THREE.Vector3(0, 0.045, 0) }));
+    cupColHost.add(cupCol);
+    const cupGroup = { name: 'Taza', colliders: [cupCol] };
+    for (const j of vrm.springBoneManager.joints) {
+      const nm = j.bone?.name || '';
+      if (nm.includes('Hair') || nm.includes('Cordon')) j.colliderGroups.push(cupGroup);
+    }
+    vrm.springBoneManager.setInitState();
+  }
   loader.loadAsync('avatar3d/taza.glb').then(t => {
     const tea = new THREE.Mesh(new THREE.CircleGeometry(0.046, 32), new THREE.MeshStandardMaterial({ color: 0x8a4b1e, roughness: 0.2 }));
     tea.rotation.x = -Math.PI / 2;
@@ -1290,6 +1777,33 @@ export async function start(container, url, face, getState, modelId) {
       soft: look.body && j.settings.stiffness * (nm.includes('Hair_h') ? 1.7 : 1), late: look.body && j.bone.getWorldPosition(new THREE.Vector3()).dot(new THREE.Vector3(1.5, 0, -0.9)),
     });
   }
+  const bustJoints = [], bustTips = [], resetJoints = [], clampJoints = [];
+  const bustUc = look.body ? raw('upperChest') : null, bustTmp = new THREE.Vector3(), bustQ = new THREE.Quaternion();
+  if (look.body && vrm.springBoneManager) {
+    if (bustUc) bustUc.updateWorldMatrix(true, false);
+    for (const j of vrm.springBoneManager.joints) {
+      const nm = j.bone?.name || '';
+      const isBusto = nm.startsWith('J_Sec_Busto_');
+      const isSoft = nm.startsWith('J_Sec_Nalga_') || nm.startsWith('J_Sec_Muslo_');
+      const isCordon = nm.startsWith('J_Sec_Cordon_');
+      if (isBusto || isSoft || isCordon) resetJoints.push(j);
+      if (isBusto || isSoft) {
+        const maxDeg = isBusto ? (nm.endsWith('_1') ? 22 : 28) : 12;
+        clampJoints.push({ j, initQ: j.bone.quaternion.clone(), maxRad: maxDeg * Math.PI / 180 });
+      }
+      if (!isBusto) continue;
+      bustJoints.push({ j, baseStiff: j.settings.stiffness, baseDrag: j.settings.dragForce });
+      if (nm.endsWith('_2') && j.child && bustUc) {
+        j.child.getWorldPosition(bustTmp);
+        bustUc.worldToLocal(bustTmp);
+        bustTips.push({ bone: j.bone, end: j.child, restY: bustTmp.y });
+      }
+    }
+    const byBoneName = (a, b) => ((a.bone?.name || '') > (b.bone?.name || '') ? 1 : -1);
+    resetJoints.sort(byBoneName);
+    clampJoints.sort((a, b) => byBoneName(a.j, b.j));
+  }
+  let prevSceneX = vrm.scene.position.x, prevSceneRotY = vrm.scene.rotation.y;
 
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = container;
@@ -1508,7 +2022,35 @@ export async function start(container, url, face, getState, modelId) {
       j.settings.gravityPower = baseGrav + amp * breezeK * (0.55 + 0.45 * Math.sin(t * 0.9 + phase));
     }
 
+    collisionGuard?.(dt, current?.name);
     cloth?.();
+    if (cupColHost) {
+      if (cup.visible) {
+        if (cup.userData.ready) {
+          cupColHost.position.copy(cup.position);
+          cupColHost.quaternion.copy(cup.quaternion);
+        } else if (handF[0]) {
+          handF[0].getWorldPosition(cupColHost.position);
+        }
+      } else {
+        cup.userData.ready = false;
+        cupColHost.position.set(0, -10, 0);
+      }
+      cupColHost.updateMatrixWorld(true);
+    }
+    for (const bt of bustTips) { bt.bone.scale.set(1, 1, 1); bt.bone.updateMatrix(); bt.bone.updateMatrixWorld(true); }
+    if (resetJoints.length && (Math.abs(vrm.scene.position.x - prevSceneX) > 0.15 || Math.abs(vrm.scene.rotation.y - prevSceneRotY) > 0.5)) {
+      vrm.scene.updateMatrixWorld(true);
+      for (const j of resetJoints) j.reset();
+    }
+    prevSceneX = vrm.scene.position.x; prevSceneRotY = vrm.scene.rotation.y;
+    if (dt > 0 && bustJoints.length) {
+      const s = THREE.MathUtils.clamp(dt * 60, 0.35, 1.15);
+      for (const b of bustJoints) {
+        b.j.settings.dragForce = 1 - Math.pow(1 - b.baseDrag, s);
+        b.j.settings.stiffness = Math.min(b.baseStiff * s, 0.045 / dt);
+      }
+    }
     vrm.update(dt);
     if (cup.visible && g.clip && handF[0]) {
       // Con animación de Blender la taza va fija a la mano: la inclinan el brazo y la muñeca, no la taza sola.
@@ -1522,6 +2064,7 @@ export async function start(container, url, face, getState, modelId) {
       gripPos.set(0, 0, 0);
       for (const b of pinch) gripPos.add(b.getWorldPosition(pinchB));
       cup.position.copy(gripPos.divideScalar(pinch.length)).sub(HANDLE.clone().applyQuaternion(cupQ));
+      cup.userData.ready = true;
     } else if (cup.visible) {
       const k = g.tilt?.(p) || 0;
       cupDir.set(0, 1 - 0.55 * k, -0.9 * k).normalize(); // el modelo mira a +Z: -Z es hacia su cara
@@ -1530,7 +2073,42 @@ export async function start(container, url, face, getState, modelId) {
       gripPos.set(0, 0, 0);
       for (const b of pinch) { b.updateWorldMatrix(true, false); gripPos.add(b.getWorldPosition(pinchB)); }
       cup.position.copy(gripPos.divideScalar(pinch.length)).sub(HANDLE.clone().applyQuaternion(cupQ));
+      cup.userData.ready = true;
     }
+    // Tope angular compartido (busto 22°/28°, nalgas y muslos 12°).
+    // _currentTail/_prevTail/_center son campos internos de @pixiv/three-vrm 3.5.5: revisar al actualizar la librería.
+    for (const b of clampJoints) {
+      const ang = b.j.bone.quaternion.angleTo(b.initQ);
+      if (ang > b.maxRad) {
+        bustQ.copy(b.j.bone.quaternion);
+        b.j.bone.quaternion.copy(b.initQ).slerp(bustQ, b.maxRad / ang);
+        b.j.bone.updateMatrix();
+        b.j.bone.updateMatrixWorld(true);
+        if (b.j.child && b.j._currentTail && b.j._prevTail) {
+          b.j.child.getWorldPosition(bustTmp);
+          if (b.j._center?.userData?.inverseCacheProxy) bustTmp.applyMatrix4(b.j._center.userData.inverseCacheProxy.inverse);
+          b.j._currentTail.copy(bustTmp);
+          b.j._prevTail.lerp(bustTmp, 0.5);
+        }
+      }
+    }
+    if (bustTips.length && bustUc) {
+      bustUc.updateWorldMatrix(true, false);
+      for (const bt of bustTips) {
+        bt.end.getWorldPosition(bustTmp);
+        bustUc.worldToLocal(bustTmp);
+        const dy = bustTmp.y - bt.restY;
+        const dir = THREE.MathUtils.clamp(dy / 0.032, -1, 1);
+        const drop = Math.max(0, -dir), lift = Math.max(0, dir);
+        const brFull = still ? 0 : breath * 0.018;
+        const sy = 1 + 0.045 * drop + 0.060 * lift + brFull;
+        const sr = 1 + 0.050 * drop - 0.028 * lift + brFull * 0.55;
+        bt.bone.scale.set(sr, sy, sr);
+        bt.bone.updateMatrix();
+        bt.bone.updateMatrixWorld(true);
+      }
+    }
+    clothShader?.(cup);
     sixSevenFx.update(!!g?.numbers, g?.fxT ? g.fxT(p) : p, g?.fxDur || g?.dur || 2.67, bone('head'), handF[0], leftHandBone);
     if (g?.padoru) bone('upperChest').getWorldPosition(padoruCenter);
     padoruFx.update(!!g?.padoru, p, vrm.scene, padoruCenter);

@@ -107,8 +107,8 @@ def esqueleto():
     return arm
 
 
-def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo, apoyo=()):
-    """Huesos y SpringBones de lo que cuelga. Los del pelo llevan Hair / Ahoge en el nombre: es lo que busca la brisa de vrm.js."""
+def _crear_huesos_sec(arm, cads, padre_=None):
+    """Agrega al esqueleto los huesos de cadenas secundarias (pelo y ropa)."""
     bpy.context.view_layer.objects.active = arm
     bpy.ops.object.mode_set(mode='EDIT')
     for c in cads.values():
@@ -120,31 +120,140 @@ def soltar(arm, cads, padre_, colisiones, radio, grupo_, prefijo, apoyo=()):
             e.tail = J[k + 1] if k + 1 < len(J) else J[k] + (J[k] - J[k - 1]) * .3
             e.parent, padre = padre, e
     bpy.ops.object.mode_set(mode='OBJECT')
-    sb = arm.data.vrm_addon_extension.spring_bone1
 
-    def grupo_de(nom, esferas):
-        grupo = sb.add_collider_group()
-        grupo.vrm_name = nom
-        for h, centro, r in esferas:
-            col = sb.add_collider(bpy.context, arm)
-            col.node.bone_name, col.shape_type = nombre(h), 'Sphere'
-            col.shape.sphere.radius = r
-            col.shape.sphere.offset = arm.data.bones[nombre(h)].matrix_local.inverted() @ Vector(centro)
-            grupo.add_collider().collider_uuid = col.uuid
-        return grupo.uuid
-    choca = grupo_de(grupo_, colisiones) if colisiones else None
-    apoya = grupo_de(grupo_ + ' pelo', [(padre_, q, r) for q, r in apoyo]) if apoyo else None
+
+def _hueso_real(h):
+    return nombre(h) if h in HUESOS or h in H else h
+
+
+def _clave_hueso(bn):
+    if bn in HUESOS or bn in H:
+        return bn
+    return _REV_NOMBRE.get(bn)
+
+
+def _seg_dist(pts, a, b):
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    ab = b - a
+    l2 = float(ab @ ab)
+    if l2 < 1e-12:
+        return np.linalg.norm(pts - a, axis=-1)
+    t = np.clip(((pts - a) @ ab) / l2, 0.0, 1.0)
+    return np.linalg.norm(pts - (a + t[:, None] * ab), axis=-1)
+
+
+def _a_reposo(pt, clave_hueso):
+    import tela
+    R, t = tela.BRAZOS.get(clave_hueso, (np.eye(3), np.zeros(3)))
+    return np.asarray(pt, float) @ R.T + t
+
+
+def _norm_forma(forma):
+    """Normaliza una forma de colisión a ('sphere', h, c, r) | ('capsule', h, a, b, r) | ('capsule_inside', h, a, b, r)."""
+    if len(forma) == 3:
+        return ('sphere', forma[0], forma[1], float(forma[2]))
+    return (*forma[:-1], float(forma[-1]))
+
+
+def _grupo_colision(sb, arm, nom, formas):
+    grupo = sb.add_collider_group()
+    grupo.vrm_name = nom
+    for raw in formas:
+        f = _norm_forma(raw)
+        tipo, h = f[0], f[1]
+        bn = _hueso_real(h)
+        inv = arm.data.bones[bn].matrix_local.inverted()
+        col = sb.add_collider(bpy.context, arm)
+        col.node.bone_name = bn
+        if tipo == 'sphere':
+            col.shape_type = 'Sphere'
+            col.shape.sphere.radius = f[3]
+            col.shape.sphere.offset = inv @ Vector(f[2])
+        elif tipo == 'capsule':
+            col.shape_type = 'Capsule'
+            col.shape.capsule.radius = f[4]
+            col.shape.capsule.offset = inv @ Vector(f[2])
+            col.shape.capsule.tail = inv @ Vector(f[3])
+        elif tipo == 'capsule_inside':
+            col.shape_type = 'Sphere'
+            col.shape.sphere.radius = 0.0
+            col.shape.sphere.offset = (0.0, 0.0, 0.0)
+            ec = col.extensions.vrmc_spring_bone_extended_collider
+            ec.enabled = True
+            ec.automatic_fallback_generation = False
+            ec.shape_type = 'extendedCapsule'
+            ec.shape.capsule.offset = inv @ Vector(f[2])
+            ec.shape.capsule.tail = inv @ Vector(f[3])
+            ec.shape.capsule.radius = f[4]
+            ec.shape.capsule.inside = True
+        else:
+            raise ValueError(f'Tipo de colisionador desconocido: {tipo}')
+        grupo.add_collider().collider_uuid = col.uuid
+    return grupo.uuid
+
+
+def _agregar_springs(sb, cads, radio, prefijo, mapa_grupos, uuids_grupos):
     for g, c in cads.items():
         s = sb.add_spring()
         s.vrm_name = prefijo + g
-        for g_ in (choca, apoya if c.get('apoyo') else None):
-            if g_:
-                s.add_collider_group().collider_group_uuid = g_
+        for gnom in mapa_grupos(g, c):
+            if gnom in uuids_grupos:
+                s.add_collider_group().collider_group_uuid = uuids_grupos[gnom]
+        hr = float(c.get('radio', radio))
         for k, h in enumerate(c['nombre']):
             j = s.add_joint()
             j.node.bone_name = h
             j.stiffness, j.drag_force = c['rigidez'][min(k, len(c['rigidez']) - 1)], c['freno']
-            j.gravity_power, j.gravity_dir, j.hit_radius = c.get('gravedad', .02), (0, 0, -1), radio
+            j.gravity_power, j.gravity_dir, j.hit_radius = c.get('gravedad', .02), (0, 0, -1), hr
+
+
+def _validar_colisiones(nombre_grupos, entradas):
+    """Valida todas las parejas (cadena, grupo) en pose T y pose REST. Recorta apenas si algún radio roza."""
+    recortados = {}
+    for gnom, formas in nombre_grupos.items():
+        ajustadas = []
+        for fi, raw in enumerate(formas):
+            f = _norm_forma(raw)
+            tipo, h = f[0], f[1]
+            r = f[-1]
+            h_key = _clave_hueso(h)
+            for cnom, c, hit_r, padre_bn, g_list in entradas:
+                if gnom not in g_list:
+                    continue
+                pk = _clave_hueso(padre_bn)
+                jt = np.asarray(c['juntas'][1:], float)
+                jr = np.array([_a_reposo(p, pk) for p in jt])
+                if tipo == 'sphere':
+                    c_t, c_r = np.asarray(f[2], float), _a_reposo(f[2], h_key)
+                    d_min = min(float(np.linalg.norm(jt - c_t, axis=-1).min()), float(np.linalg.norm(jr - c_r, axis=-1).min()))
+                    margen = d_min - r - hit_r
+                    if margen <= 0.001:
+                        r_nuevo = d_min - hit_r - 0.002
+                        assert r_nuevo >= 0.010, f'{gnom}[{fi}] vs {cnom}: espacio insuficiente ({margen * 1000:.1f} mm, r->{r_nuevo * 1000:.1f} mm)'
+                        recortados[f'{gnom}[{fi}]'] = (r, r_nuevo, cnom)
+                        r = r_nuevo
+                elif tipo == 'capsule':
+                    a_t, b_t = f[2], f[3]
+                    a_r, b_r = _a_reposo(a_t, h_key), _a_reposo(b_t, h_key)
+                    d_min = min(float(_seg_dist(jt, a_t, b_t).min()), float(_seg_dist(jr, a_r, b_r).min()))
+                    margen = d_min - r - hit_r
+                    if margen <= 0.001:
+                        r_nuevo = d_min - hit_r - 0.002
+                        assert r_nuevo >= 0.010, f'{gnom}[{fi}] vs {cnom}: espacio insuficiente ({margen * 1000:.1f} mm, r->{r_nuevo * 1000:.1f} mm)'
+                        recortados[f'{gnom}[{fi}]'] = (r, r_nuevo, cnom)
+                        r = r_nuevo
+                elif tipo == 'capsule_inside':
+                    a_t, b_t = f[2], f[3]
+                    a_r, b_r = _a_reposo(a_t, h_key), _a_reposo(b_t, h_key)
+                    d_max = max(float(_seg_dist(jt, a_t, b_t).max()), float(_seg_dist(jr, a_r, b_r).max()))
+                    assert d_max + hit_r < r - 0.002, f'{gnom}[{fi}] vs {cnom}: junta fuera de capsule_inside ({(d_max + hit_r) * 1000:.1f} >= {(r - 0.002) * 1000:.1f} mm)'
+            ajustadas.append((*f[:-1], r))
+        nombre_grupos[gnom] = ajustadas
+    if recortados:
+        print('[nyra] radios recortados:', {k: f'{a * 1000:.1f}->{b * 1000:.1f}mm ({c})' for k, (a, b, c) in recortados.items()})
+
+
+_REV_NOMBRE = {nombre(k): k for k in HUESOS}
 
 
 def imagen(nom, rgb):
@@ -251,9 +360,7 @@ def ropa_puesta(arm):
     chico = 'boceto' in ARGS  # texturas mínimas, para probar la forma en segundos
     tam = 256 if chico else 2048 if 'rapido' in ARGS else 3072
     cads = {**buzo_tela.cadenas(), **cargo.cadenas()}
-    cordones = {k: c for k, c in cads.items() if 'Cordon' in k}
-    soltar(arm, cordones, None, ropa.pecho(), .004, 'Pecho', '')
-    soltar(arm, {k: c for k, c in cads.items() if k not in cordones}, None, [], .01, '', '')
+    _crear_huesos_sec(arm, cads)
     for nom, prenda, t in (('Buzo', buzo_tela, tam), ('Cargo', cargo, 256 if chico else 2048)):
         ps = prenda.piezas()
         rgb = prenda.pintar(ps, t)
@@ -265,6 +372,7 @@ def ropa_puesta(arm):
         V, F, uv, N, W = ropa.juntar(ps)
         m = material(nom, imagen(nom.lower(), rgb), sombra=sombra, corr=.35, toony=.92, contorno=.0012, col_contorno=linea)
         objeto(nom, V, F, uv, m, arm, {nombre(h): w for h, w in W.items()}, N)
+    return cads
 
 
 def manos_puestas(arm):
@@ -382,27 +490,157 @@ def terminar(ruta, telas):
         a.write(struct.pack('<4sII', b'glTF', 2, 28 + len(t) + len(d)) + struct.pack('<II', len(t), 0x4E4F534A) + t + struct.pack('<II', len(d), 0x004E4942) + d)
 
 
+def _configurar_colisiones_y_resortes(arm, datos_pelo, cads_ropa):
+    """Arma todos los ColliderGroups VRM 1.0 (Cabeza siempre índice 0) y los asigna a pelo y ropa."""
+    import ropa
+    sb = arm.data.vrm_addon_extension.spring_bone1
+    grupos = {}
+    if datos_pelo is not None:
+        grupos['Cabeza'] = list(pelo.COLISIONES) + ([] if cads_ropa is None else choques_ropa(datos_pelo['cadenas'], pelo.RADIO_PUNTA))
+        grupos['Cabeza pelo'] = [('head', q, r) for q, r in pelo.APOYO]
+        grupos['CabezaPiel'] = list(pelo.COLISIONES)
+
+    if cads_ropa is not None:
+        grupos['Pecho'] = ropa.pecho()
+        grupos['TorsoBack'] = [
+            ('capsule', 'upper_chest', (0, 0.045, 1.295), (0, 0.055, 1.185), 0.066),
+            ('capsule', 'chest', (0, 0.035, 1.175), (0, 0.030, 1.075), 0.070),
+        ]
+        grupos['TorsoCore'] = [
+            ('capsule', 'spine', (0, 0.012, 1.060), (0, 0.012, 0.940), 0.074),
+            ('capsule', 'hips', (0, 0.016, 0.930), (0, 0.018, 0.840), 0.086),
+        ]
+        for s_lbl, side, sg in (('L', 'left', 1.0), ('R', 'right', -1.0)):
+            grupos[f'Brazo{s_lbl}'] = [
+                ('capsule', f'{side}_upper_arm', (sg * 0.145, 0.0255, 1.274), (sg * 0.315, 0.0255, 1.274), 0.042),
+                ('capsule', f'{side}_lower_arm', (sg * 0.335, 0.0255, 1.274), (sg * 0.530, 0.0255, 1.274), 0.032),
+            ]
+            grupos[f'Mano{s_lbl}'] = [
+                ('capsule', f'{side}_hand', (sg * 0.550, 0.0255, 1.275), (sg * 0.650, 0.022, 1.278), 0.024),
+            ]
+            grupos[f'AntebrazoCore{s_lbl}'] = [
+                ('capsule', f'{side}_lower_arm', (sg * 0.330, 0.0255, 1.274), (sg * 0.530, 0.0255, 1.274), 0.022),
+            ]
+            grupos[f'Pierna{s_lbl}'] = [
+                ('capsule', f'{side}_upper_leg', (sg * 0.077, 0.002, 0.845), (sg * 0.077, 0.008, 0.540), 0.066),
+            ]
+            grupos[f'Canilla{s_lbl}'] = [
+                ('capsule', f'{side}_lower_leg', (sg * 0.077, 0.010, 0.490), (sg * 0.077, 0.030, 0.130), 0.036),
+            ]
+            # J_Sec_Pata corre por el eje central de la pierna: capsule_inside limita el vaivén desde adentro sin explotar
+            grupos[f'PataLim{s_lbl}'] = [
+                ('capsule_inside', f'{side}_lower_leg', (sg * 0.077, 0.014, 0.420), (sg * 0.088, 0.040, 0.080), 0.052),
+            ]
+        if 'J_Sec_Busto_L' in cads_ropa and 'J_Sec_Busto_R' in cads_ropa:
+            grupos['BustoCol'] = [
+                ('sphere', 'J_Sec_Busto_L_2', (0.042, -0.056, 1.185), 0.036),
+                ('sphere', 'J_Sec_Busto_L_2', (0.044, -0.076, 1.148), 0.042),
+                ('sphere', 'J_Sec_Busto_R_2', (-0.042, -0.056, 1.185), 0.036),
+                ('sphere', 'J_Sec_Busto_R_2', (-0.044, -0.076, 1.148), 0.042),
+            ]
+            grupos['BustoBack'] = [
+                ('sphere', 'upper_chest', (0.048, 0.005, 1.158), 0.042),
+                ('sphere', 'upper_chest', (-0.048, 0.005, 1.158), 0.042),
+            ]
+            for s_lbl, sg in (('L', 1.0), ('R', -1.0)):
+                grupos[f'BustoLim{s_lbl}'] = [
+                    ('capsule_inside', 'upper_chest', (sg * 0.056, -0.078, 1.156), (sg * 0.058, -0.114, 1.152), 0.052),
+                ]
+        # Cápsula dinámica ligada a J_Sec_Capucha_2 para que el pelo acompañe a la capucha cuando se mueve
+        if datos_pelo is not None and 'J_Sec_Capucha' in cads_ropa:
+            j_cap = np.asarray(cads_ropa['J_Sec_Capucha']['juntas'], float)
+            a_cap, b_cap = j_cap[1], j_cap[2]
+            J_pelo = np.concatenate([c['juntas'][1:] for c in datos_pelo['cadenas'].values()])
+            libre_cap = float(_seg_dist(J_pelo, a_cap, b_cap).min()) - pelo.RADIO_PUNTA - 0.002
+            if libre_cap >= 0.015:
+                grupos['CapuchaDyn'] = [('capsule', 'J_Sec_Capucha_2', tuple(a_cap), tuple(b_cap), min(0.055, libre_cap))]
+                print(f'[nyra] CapuchaDyn r={min(0.055, libre_cap) * 1000:.1f} mm')
+            else:
+                print(f'[nyra] CapuchaDyn omitida (libre={libre_cap * 1000:.1f} mm < 15 mm)')
+
+    def grupos_pelo(_, c):
+        g = ['Cabeza']
+        if c.get('apoyo'):
+            g.append('Cabeza pelo')
+        if cads_ropa is not None:
+            g += ['BrazoL', 'ManoL', 'BrazoR', 'ManoR']
+            if 'CapuchaDyn' in grupos:
+                g.append('CapuchaDyn')
+        return g
+
+    ASIGNAR_ROPA = {
+        'J_Sec_Cordon_L': ['Pecho', 'BustoCol', 'CabezaPiel', 'BrazoL', 'ManoL', 'BrazoR', 'ManoR'],
+        'J_Sec_Cordon_R': ['Pecho', 'BustoCol', 'CabezaPiel', 'BrazoL', 'ManoL', 'BrazoR', 'ManoR'],
+        'J_Sec_Busto_L': ['TorsoBack', 'TorsoCore', 'BustoBack', 'BrazoL', 'ManoL', 'BrazoR', 'ManoR', 'BustoLimL'],
+        'J_Sec_Busto_R': ['TorsoBack', 'TorsoCore', 'BustoBack', 'BrazoL', 'ManoL', 'BrazoR', 'ManoR', 'BustoLimR'],
+        'J_Sec_Capucha': ['TorsoBack', 'CabezaPiel'],
+        'J_Sec_Ruedo_FL': ['TorsoCore', 'PiernaL', 'PiernaR', 'BrazoL', 'ManoL', 'BrazoR', 'ManoR'],
+        'J_Sec_Ruedo_FR': ['TorsoCore', 'PiernaL', 'PiernaR', 'BrazoL', 'ManoL', 'BrazoR', 'ManoR'],
+        'J_Sec_Ruedo_SL': ['TorsoCore', 'PiernaL', 'BrazoL', 'ManoL'],
+        'J_Sec_Ruedo_SR': ['TorsoCore', 'PiernaR', 'BrazoR', 'ManoR'],
+        'J_Sec_Ruedo_BL': ['TorsoCore', 'PiernaL', 'PiernaR'],
+        'J_Sec_Ruedo_BR': ['TorsoCore', 'PiernaL', 'PiernaR'],
+        'J_Sec_Manga_L': ['AntebrazoCoreL', 'TorsoCore', 'TorsoBack', 'BrazoR', 'ManoR'],
+        'J_Sec_Manga_R': ['AntebrazoCoreR', 'TorsoCore', 'TorsoBack', 'BrazoL', 'ManoL'],
+        'J_Sec_Pata_L': ['PataLimL', 'CanillaR', 'PiernaR'],
+        'J_Sec_Pata_R': ['PataLimR', 'CanillaL', 'PiernaL'],
+        'J_Sec_Bolsillo_L': ['PiernaL', 'BrazoL', 'ManoL'],
+        'J_Sec_Bolsillo_R': ['PiernaR', 'BrazoR', 'ManoR'],
+        'J_Sec_Nalga_L': ['TorsoCore', 'PiernaL', 'PiernaR'],
+        'J_Sec_Nalga_R': ['TorsoCore', 'PiernaL', 'PiernaR'],
+        'J_Sec_Muslo_L': ['PiernaL', 'PiernaR', 'BrazoL', 'ManoL'],
+        'J_Sec_Muslo_R': ['PiernaR', 'PiernaL', 'BrazoR', 'ManoR'],
+    }
+
+    entradas = []
+    if datos_pelo is not None:
+        for g, c in datos_pelo['cadenas'].items():
+            entradas.append(('Hair_' + g, c, float(pelo.RADIO_PUNTA), 'head', grupos_pelo(g, c)))
+    if cads_ropa is not None:
+        for g, c in cads_ropa.items():
+            gl = ASIGNAR_ROPA[g]
+            assert gl, f'Cadena de ropa sin grupos de colisión: {g}'
+            entradas.append((g, c, float(c.get('radio', 0.01)), c['padre'], gl))
+
+    _validar_colisiones(grupos, entradas)
+
+    uuids = {}
+    for gnom, formas in grupos.items():
+        uuids[gnom] = _grupo_colision(sb, arm, gnom, formas)
+
+    if datos_pelo is not None:
+        _agregar_springs(sb, datos_pelo['cadenas'], pelo.RADIO_PUNTA, 'Hair_', grupos_pelo, uuids)
+    if cads_ropa is not None:
+        _agregar_springs(sb, cads_ropa, 0.01, '', lambda g, _c: ASIGNAR_ROPA[g], uuids)
+
+    huerfanas = sum(1 for s in sb.springs if len(s.collider_groups) == 0)
+    total_formas = sum(len(f) for f in grupos.values())
+    assert huerfanas == 0, f'Quedaron {huerfanas} cadenas SpringBone sin colisionadores'
+    print(f'[nyra] colisionadores: {len(grupos)} grupos, {total_formas} formas, {len(sb.springs)} resortes, {huerfanas} cadenas huerfanas')
+
+
 for o in list(bpy.data.objects):
     bpy.data.objects.remove(o)
 arm = esqueleto()
+datos_pelo = None
 if os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pelo.py')) and 'sin_pelo' not in ARGS:
     import pelo
     tam = next((int(a) for a in ARGS[1:] if a.isdigit()), 4096)
-    datos = pelo.construir(tam)
-    soltar(arm, datos['cadenas'], 'head', pelo.COLISIONES + ([] if 'sin_ropa' in ARGS else choques_ropa(datos['cadenas'], pelo.RADIO_PUNTA)), pelo.RADIO_PUNTA, 'Cabeza', 'Hair_', pelo.APOYO)
-    cabeza(arm, pelo.sombra_en_cara(datos, 1024))
-    pesos = {nombre(h) if h == 'head' else h: w for h, w in datos['pesos'].items()}
-    tex, sombra = imagen('pelo', datos['tex']), imagen('pelo_sombra', datos['sombra'])
-    objeto('Pelo', datos['V'], datos['F'], datos['uv'], material('Pelo_HAIR', tex, corr=0.3, toony=0.85, img_sombra=sombra), arm, pesos, datos['N'])
-    u, F = np.unique(datos['FT'], return_inverse=True)  # solo los vértices que usa
-    objeto('PeloOjos', datos['V'][u], F.reshape(-1, 4), datos['uv'][u], material('PeloOjos_HAIR', tex, corr=0.3, toony=0.85, img_sombra=sombra, trasluce=True), arm, {h: w[u] for h, w in pesos.items() if w[u].any()}, datos['N'][u])
+    datos_pelo = pelo.construir(tam)
+    _crear_huesos_sec(arm, datos_pelo['cadenas'], 'head')
+    cabeza(arm, pelo.sombra_en_cara(datos_pelo, 1024))
+    pesos = {nombre(h) if h == 'head' else h: w for h, w in datos_pelo['pesos'].items()}
+    tex, sombra = imagen('pelo', datos_pelo['tex']), imagen('pelo_sombra', datos_pelo['sombra'])
+    objeto('Pelo', datos_pelo['V'], datos_pelo['F'], datos_pelo['uv'], material('Pelo_HAIR', tex, corr=0.3, toony=0.85, img_sombra=sombra), arm, pesos, datos_pelo['N'])
+    u, F = np.unique(datos_pelo['FT'], return_inverse=True)  # solo los vértices que usa
+    objeto('PeloOjos', datos_pelo['V'][u], F.reshape(-1, 4), datos_pelo['uv'][u], material('PeloOjos_HAIR', tex, corr=0.3, toony=0.85, img_sombra=sombra, trasluce=True), arm, {h: w[u] for h, w in pesos.items() if w[u].any()}, datos_pelo['N'][u])
     # el contorno va aparte para poder afinarlo en las puntas y no arruinarlo con las normales suavizadas del pelo
-    objeto('PeloLinea', datos['LV'], datos['LF'], None, material('PeloLinea_HAIR', color=(66, 40, 74), sombra=(66, 40, 74), corr=1.0), arm, pesos)
+    objeto('PeloLinea', datos_pelo['LV'], datos_pelo['LF'], None, material('PeloLinea_HAIR', color=(66, 40, 74), sombra=(66, 40, 74), corr=1.0), arm, pesos)
 else:
     cabeza(arm)
 manos_puestas(arm)
-if 'sin_ropa' not in ARGS:
-    ropa_puesta(arm)
+cads_ropa = None if 'sin_ropa' in ARGS else ropa_puesta(arm)
+_configurar_colisiones_y_resortes(arm, datos_pelo, cads_ropa)
 expresiones_vrm(arm)
 print(f'[nyra] armado en {time.time() - T0:.1f} s')
 r = bpy.ops.export_scene.vrm(filepath=SALIDA, armature_object_name=arm.name, ignore_warning=True)

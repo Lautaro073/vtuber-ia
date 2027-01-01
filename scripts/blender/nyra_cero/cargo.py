@@ -6,7 +6,56 @@ from ropa import LUZ, TINTA, TONOS, cel, mezcla_vistas
 from tela import Simulada, _pinta_tris, atlas, muestra, rellenar, unit
 
 PRENDA = Simulada('cargo_tela.npz')
-juntar, cadenas = PRENDA.juntar, PRENDA.cadenas
+def cadenas():
+    """Resortes del cargo más cadenas secundarias sutiles de nalgas y muslos."""
+    out = PRENDA.cadenas()
+    for l, sg in (('L', 1.0), ('R', -1.0)):
+        out[f'J_Sec_Nalga_{l}'] = dict(
+            nombre=[f'J_Sec_Nalga_{l}_1', f'J_Sec_Nalga_{l}_end'],
+            juntas=np.array([[sg * 0.068, 0.020, 0.815], [sg * 0.072, 0.105, 0.790]]),
+            padre='J_Bip_C_Hips',
+            rigidez=[4.2],
+            freno=0.68,
+            gravedad=0.015,
+            radio=0.014,
+        )
+        out[f'J_Sec_Muslo_{l}'] = dict(
+            nombre=[f'J_Sec_Muslo_{l}_1', f'J_Sec_Muslo_{l}_end'],
+            juntas=np.array([[sg * 0.077, 0.004, 0.695], [sg * 0.088, -0.078, 0.675]]),
+            padre=f'J_Bip_{l}_UpperLeg',
+            rigidez=[4.0],
+            freno=0.66,
+            gravedad=0.015,
+            radio=0.012,
+        )
+    return out
+
+
+def juntar(ps):
+    """Agrega pesos suaves de nalgas y muslos solo en Pantalon, sin tocar bolsillos ni ruedos."""
+    X, f, uv, N, pesos, formas = PRENDA.juntar(ps)
+    es_pant = np.concatenate([np.full(len(p['i']), p['nom'] == 'Pantalon') for p in ps])
+    w_sec = sum(w for h, w in pesos.items() if any(k in h for k in ('Bolsillo', 'Pata')))
+    libre = np.clip(1.0 - w_sec * 2.0, 0.0, 1.0)
+    extra = {}
+    for l, sg in (('L', 1.0), ('R', -1.0)):
+        dx = (X[:, 0] - sg * 0.072) / 0.058
+        dz = (X[:, 2] - 0.785) / 0.068
+        w_n = 0.38 * suave(1.0 - np.hypot(dx, dz) / 1.40) * suave((X[:, 1] - 0.042) / 0.040) * suave((X[:, 0] * sg - 0.008) / 0.030) * es_pant * libre
+        dxm = (X[:, 0] - sg * 0.088) / 0.068
+        dzm = (X[:, 2] - 0.700) / 0.082
+        m_nopkt = 1.0 - suave((X[:, 0] * sg - 0.115) / 0.035) * suave((0.690 - X[:, 2]) / 0.045)
+        m_no_nalga = np.clip(1.0 - w_n / 0.38, 0.0, 1.0)
+        w_m = 0.36 * suave(1.0 - np.hypot(dxm, dzm) / 1.40) * suave((X[:, 0] * sg - 0.022) / 0.028) * m_nopkt * m_no_nalga * es_pant * libre
+        extra[f'J_Sec_Nalga_{l}_1'] = w_n
+        extra[f'J_Sec_Muslo_{l}_1'] = w_m
+    w_nuevo = sum(extra.values())
+    for h in list(pesos):
+        pesos[h] = pesos[h] * (1.0 - w_nuevo)
+    pesos.update(extra)
+    P = np.stack(list(pesos.values()))
+    P[np.argsort(np.argsort(-P, 0), 0) > 3] = 0
+    return X, f, uv, N, dict(zip(pesos, P / P.sum(0))), formas
 TAM = {'Fuelle': (.150, .137), 'Solapa': (.150, .055)}  # ancho y alto de cada parte del bolsillo
 
 

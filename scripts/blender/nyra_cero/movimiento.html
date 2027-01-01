@@ -41,8 +41,23 @@ for (const e of plan) {
     window.__cabeza = e.sacude ? [0, Math.sin(i / 30 * Math.PI * 2 * e.sacude) * .55, 0] : null;
     paso(33.3);
     c2.drawImage(lienzo, 0, 0);
-    // cuánto se acerca cada junta del pelo a la cabeza (negativo = se mete)
-    for (const j of juntas) if (j.child) { j.child.getWorldPosition(punto); for (const c of colisiones) { const r = c.shape.radius; q.copy(c.shape.offset); c.localToWorld(q); const l = punto.distanceTo(q) - r; if (l < peor) { peor = l; quien = j.bone.name; } } }
+    // cuánto se acerca cada junta del pelo a la cabeza (negativo = se mete); soporta esferas y cápsulas
+    for (const j of juntas) if (j.child && (j.bone?.name || '').includes('Hair')) {
+      j.child.getWorldPosition(punto);
+      for (const c of colisiones) {
+        const sh = c.shape, r = sh?.radius || 0;
+        if (!r || sh.inside) continue;
+        q.copy(sh.offset || { x: 0, y: 0, z: 0 }); c.localToWorld(q);
+        if (sh.tail) {
+          const qt = new __THREE.Vector3().copy(sh.tail); c.localToWorld(qt);
+          const seg = qt.sub(q), lenSq = seg.lengthSq();
+          const tt = lenSq > 1e-10 ? Math.max(0, Math.min(1, punto.clone().sub(q).dot(seg) / lenSq)) : 0;
+          q.addScaledVector(seg, tt);
+        }
+        const l = punto.distanceTo(q) - r;
+        if (l < peor) { peor = l; quien = j.bone.name; }
+      }
+    }
     if (e.graba !== false) await manda('/imagen?n=' + String(k++).padStart(4, '0'), await new Promise(r => copia.toBlob(r, 'image/jpeg', .93)));
   }
 }

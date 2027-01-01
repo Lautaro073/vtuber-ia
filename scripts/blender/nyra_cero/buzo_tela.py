@@ -9,7 +9,27 @@ from tela import BRAZOS, FUERA, HOMBRO, Simulada, _pinta_tris, unit
 
 PRENDA = Simulada('buzo_tela.npz')
 D, V, F, W, HUESOS, SK, _soldado = PRENDA.D, PRENDA.V, PRENDA.F, PRENDA.W, PRENDA.HUESOS, PRENDA.SK, PRENDA.soldado
-PIEZA, normales, cadenas = D['pieza'], PRENDA.normales, PRENDA.cadenas
+PIEZA, normales = D['pieza'], PRENDA.normales
+
+
+def cadenas():
+    """Resortes del buzo más cadenas secundarias de busto de dos tramos con pivote profundo."""
+    out = PRENDA.cadenas()
+    for l, sg in (('L', 1.0), ('R', -1.0)):
+        out[f'J_Sec_Busto_{l}'] = dict(
+            nombre=[f'J_Sec_Busto_{l}_1', f'J_Sec_Busto_{l}_2', f'J_Sec_Busto_{l}_end'],
+            juntas=np.array([
+                [sg * 0.048, 0.010, 1.164],
+                [sg * 0.054, -0.054, 1.158],
+                [sg * 0.058, -0.114, 1.152],
+            ]),
+            padre='J_Bip_C_UpperChest',
+            rigidez=[0.78, 0.46],
+            freno=0.11,
+            gravedad=0.0,
+            radio=0.014,
+        )
+    return out
 
 
 def _en_brazo(h):
@@ -36,6 +56,31 @@ def juntar(ps):
         h = f'J_Bip_{l}_UpperArm'
         t = suave((X[:, 0] * lado - HOMBRO[0] - .04) / .15)
         pesos[h.replace('Bip', 'Dir')], pesos[h] = pesos[h] * (1 - t), pesos[h] * t
+    es_torso = np.concatenate([np.full(len(p['i']), p['nom'] == 'Torso') for p in ps])
+    w_ajeno = sum(w for h, w in pesos.items() if any(k in h for k in ('Arm', 'Hand', 'Shoulder', 'Manga', 'Cordon', 'Capucha', 'Ruedo')))
+    libre = np.clip(1.0 - w_ajeno * 2.0, 0.0, 1.0)
+    dx_stad = np.maximum(np.abs(X[:, 0]) - 0.048, 0.0) / 0.072
+    dz_stad = (X[:, 2] - 1.148) / 0.092
+    m_env = suave(1.0 - np.hypot(dx_stad, dz_stad) / 1.25)
+    m_frente = suave((-0.035 - X[:, 1]) / 0.055)
+    m_bot = suave((X[:, 2] - 1.018) / 0.038)
+    m_top = suave((1.246 - X[:, 2]) / 0.026)
+    w_tot_all = 0.90 * m_env * m_frente * m_bot * m_top * es_torso * libre
+    s_L = suave((X[:, 0] + 0.036) / 0.072)
+    s_side = {'L': s_L, 'R': 1.0 - s_L}
+    busto_w = {}
+    for l, sg in (('L', 1.0), ('R', -1.0)):
+        w_s = w_tot_all * s_side[l]
+        dx2 = (X[:, 0] - sg * 0.056) / 0.055
+        dz2 = (X[:, 2] - 1.158) / 0.054
+        m_tip = suave(1.0 - np.hypot(dx2, dz2) / 1.25) * suave((-0.075 - X[:, 1]) / 0.035) * suave((X[:, 0] * sg - 0.018) / 0.024) * suave((X[:, 2] - 1.105) / 0.025)
+        frac2 = 0.62 * m_tip
+        busto_w[f'J_Sec_Busto_{l}_1'] = w_s * (1.0 - frac2)
+        busto_w[f'J_Sec_Busto_{l}_2'] = w_s * frac2
+    w_nuevo = sum(busto_w.values())
+    for h in list(pesos):
+        pesos[h] = pesos[h] * (1.0 - w_nuevo)
+    pesos.update(busto_w)
     P = np.stack(list(pesos.values()))
     P[np.argsort(np.argsort(-P, 0), 0) > 3] = 0  # el formato admite cuatro huesos por vértice
     return X, f, uv, N, dict(zip(pesos, P / P.sum(0))), formas

@@ -3,13 +3,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import * as THREE from "three";
-import { POSES, createTalkHands, planGestures } from "../public/avatar3d/talk-hands.js";
+import { POSES, createArm, createTalkHands, planGestures } from "../public/avatar3d/talk-hands.js";
 
 const src = readFileSync(new URL("../public/avatar3d/vrm.js", import.meta.url), "utf8").replaceAll("\r\n", "\n");
 const saca = re => src.match(re)[0];
-const { createBody, GROOVE } = new Function("THREE", `const LEFT_FINGERS = [], RIGHT_FINGERS = [];
+const { createBody, createCollisionGuard, GROOVE } = new Function("THREE", `const LEFT_FINGERS = [], RIGHT_FINGERS = [];
 ${saca(/const smooth = .*/)}\n${saca(/const band = .*/)}\n${saca(/function walkOff[\s\S]*?\n}\n/)}
-${saca(/const MASSES[\s\S]*?(?=\nconst CODE_GESTURES)/)}\nreturn { createBody, GROOVE };`)(THREE);
+${saca(/const MASSES[\s\S]*?(?=\nconst CODE_GESTURES)/)}\nreturn { createBody, createCollisionGuard, GROOVE };`)(THREE);
 
 const PADRE = { spine: 'hips', chest: 'spine', upperChest: 'chest', neck: 'upperChest', head: 'neck' };
 const EN = { hips: [0, 0.9081, 0.0036], spine: [0, 0.052, 0.0125], chest: [0, 0.1131, 0.003], upperChest: [0, 0.1076, -0.0146], neck: [0, 0.1323, -0.0384], head: [0, 0.0732, 0.0092] };
@@ -119,4 +119,137 @@ test('al terminar de hablar, las manos bajan por delante del cuerpo y no se abre
 test('aguanta cuadros perdidos mientras habla', () => {
   const ms = [0.008, 0.1, 0.016, 0.06, 0, 0.1];
   hablar('Hola a todos, bienvenidos, quédense que hoy hay premios enormes y nadie se va con las manos vacías', 9, (t, manos) => manos.forEach(m => assert.ok(finito(m) && Math.abs(m.x) < 0.3 && m.y > 0.6 && m.y < 1.35, `a los ${t} s: ${m.toArray()}`)), undefined, i => ms[i % 6]);
+});
+
+// Helper: distancia normalizada (< 1 = dentro del elipsoide) de un punto mundo al elipsoide local de un hueso
+function normEllipsoid(m, boneName, c, r, pt) {
+  m.B.hips.updateMatrixWorld(true);
+  const local = m.B[boneName].worldToLocal(pt.clone()).sub(new THREE.Vector3(...c));
+  return Math.hypot(local.x / r[0], local.y / r[1], local.z / r[2]);
+}
+
+function pointToSegDist(pt, a, b) {
+  const ab = b.clone().sub(a), l2 = ab.lengthSq();
+  const t = l2 > 1e-10 ? Math.max(0, Math.min(1, pt.clone().sub(a).dot(ab) / l2)) : 0;
+  return pt.distanceTo(a.clone().addScaledVector(ab, t));
+}
+
+// Helper: busca una pose (UpperArm, LowerArm) simple que coloque la mano dentro de un punto objetivo para probar colisión real
+function forceArmNear(m, side, target) {
+  const s = side === 'left' ? 1 : -1;
+  let best = null;
+  for (let ux = -1.2; ux <= 0.4; ux += 0.2) {
+    for (let uy = -1.2; uy <= 1.2; uy += 0.2) {
+      for (let uz = -1.5; uz <= 1.5; uz += 0.25) {
+        for (let ly = -2.4; ly <= 0.0; ly += 0.3) {
+          m.B[`${side}UpperArm`].rotation.set(ux, uy * s, uz * s);
+          m.B[`${side}LowerArm`].rotation.set(0, ly * s, 0);
+          m.B.hips.updateMatrixWorld(true);
+          const d = m.donde(`${side}Hand`).distanceTo(target);
+          if (!best || d < best.d) best = { d, ux, uy: uy * s, uz: uz * s, ly: ly * s };
+        }
+      }
+    }
+  }
+  m.B[`${side}UpperArm`].rotation.set(best.ux, best.uy, best.uz);
+  m.B[`${side}LowerArm`].rotation.set(0, best.ly, 0);
+  m.B.hips.updateMatrixWorld(true);
+}
+
+test('guardia de colisión: expulsa mano hundida en pecho/panza (cruzar_brazos/chest)', () => {
+  const m = nyra(), guard = createCollisionGuard(m.vrm);
+  forceArmNear(m, 'left', new THREE.Vector3(0.02, 1.09, 0.06));
+  const before = normEllipsoid(m, 'chest', [0, 0.022, -0.028], [0.138, 0.090, 0.130], m.donde('leftHand'));
+  assert.ok(before < 1.0, `la pose de prueba debía penetrar el pecho (m=${before.toFixed(3)})`);
+  for (let i = 0; i < 4; i++) guard(0, 'cruzar_brazos');
+  const h = m.donde('leftHand');
+  assert.ok(finito(h));
+  const afterChest = normEllipsoid(m, 'chest', [0, 0.022, -0.028], [0.138, 0.090, 0.130], h);
+  const afterSpine = normEllipsoid(m, 'spine', [0, 0.015, -0.025], [0.153, 0.090, 0.152], h);
+  assert.ok(afterChest >= 0.99 && afterSpine >= 0.99, `mano sigue dentro: chest=${afterChest.toFixed(3)} spine=${afterSpine.toFixed(3)}`);
+});
+
+test('guardia de colisión: expulsa mano de auriculares, muslos del cargo y antebrazo opuesto', () => {
+  // 1) Auriculares (mano hundida en la copa derecha)
+  {
+    const m = nyra(), guard = createCollisionGuard(m.vrm);
+    m.B.hips.updateMatrixWorld(true);
+    const hpR = m.B.upperChest.localToWorld(new THREE.Vector3(-0.0425, 0.113, 0.0525));
+    forceArmNear(m, 'right', hpR);
+    assert.ok(m.donde('rightHand').distanceTo(hpR) < 0.044 + 0.018, 'prueba de auricular debe iniciar penetrando');
+    for (let i = 0; i < 3; i++) guard(0, 'pensativa');
+    const d = m.donde('rightHand').distanceTo(hpR);
+    assert.ok(finito(m.donde('rightHand')) && d >= 0.044 + 0.016, `mano en auricular: d=${(d * 1000).toFixed(1)}mm`);
+  }
+  // 2) Muslo del cargo (suspirar bajando manos hacia adentro)
+  {
+    const m = nyra(), guard = createCollisionGuard(m.vrm);
+    m.B.hips.updateMatrixWorld(true);
+    const a = m.B.leftUpperLeg.localToWorld(new THREE.Vector3(0.018, -0.04, -0.015));
+    const b = m.B.leftUpperLeg.localToWorld(new THREE.Vector3(0.022, -0.34, -0.024));
+    forceArmNear(m, 'left', a.clone().lerp(b, 0.4));
+    assert.ok(pointToSegDist(m.donde('leftHand'), a, b) < 0.082 + 0.018, 'prueba de cargo debe iniciar penetrando');
+    for (let i = 0; i < 3; i++) guard(0, 'suspirar');
+    const d = pointToSegDist(m.donde('leftHand'), a, b);
+    assert.ok(finito(m.donde('leftHand')) && d >= 0.082 + 0.016, `mano en cargo: d=${(d * 1000).toFixed(1)}mm`);
+  }
+  // 3) Antebrazo opuesto
+  {
+    const m = nyra(), guard = createCollisionGuard(m.vrm);
+    m.B.leftUpperArm.rotation.set(-0.25, -0.35, -1.05);
+    m.B.leftLowerArm.rotation.set(0, -1.65, 0);
+    m.B.hips.updateMatrixWorld(true);
+    const midL = m.donde('leftLowerArm').lerp(m.donde('leftHand'), 0.65);
+    // Posiciona directamente la mano derecha cerca del antebrazo izquierdo con createArm (sin depender de rejilla gruesa)
+    const armR = createArm(m.vrm, 'right');
+    const cR = armR.solve([[-midL.x, midL.y, midL.z], [-0.5, 0, 0.85], [0, 1, 0], 'open']);
+    armR.write(cR, 1, 0);
+    m.B.hips.updateMatrixWorld(true);
+    const d0 = pointToSegDist(m.donde('rightHand'), m.donde('leftLowerArm'), m.donde('leftHand'));
+    assert.ok(d0 < 0.054 + 0.018, `prueba de manga opuesta debe iniciar penetrando (d0=${(d0 * 1000).toFixed(1)}mm)`);
+    for (let i = 0; i < 3; i++) guard(0, 'cruzar_brazos');
+    const d = pointToSegDist(m.donde('rightHand'), m.donde('leftLowerArm'), m.donde('leftHand'));
+    assert.ok(finito(m.donde('rightHand')) && d >= 0.054 + 0.014, `mano en manga opuesta: d=${(d * 1000).toFixed(1)}mm`);
+  }
+});
+
+test('guardia de colisión: permite contacto intencional en acomodar_auriculares y shh', () => {
+  const mA = nyra(), gA = createCollisionGuard(mA.vrm);
+  mA.B.rightUpperArm.rotation.set(-0.22, 0.22, 1.12);
+  mA.B.rightLowerArm.rotation.set(0, 2.48, -0.10);
+  const rawHp = mA.donde('rightHand');
+  gA(0, 'acomodar_auriculares');
+  assert.ok(mA.donde('rightHand').distanceTo(rawHp) < 0.04, 'acomodar_auriculares no debe expulsar lejos la mano');
+
+  const mS = nyra(), gS = createCollisionGuard(mS.vrm);
+  mS.B.rightUpperArm.rotation.set(-0.18, 0.62, 1.18);
+  mS.B.rightLowerArm.rotation.set(0, 2.6, 0);
+  const rawShh = mS.donde('rightHand');
+  gS(0, 'shh');
+  assert.ok(mS.donde('rightHand').distanceTo(rawShh) < 0.04, 'shh no debe expulsar lejos la mano');
+});
+
+test('talk-hands + body + collisionGuard aguanta cuadros perdidos sin entrar al torso', () => {
+  const m = nyra(), cuerpo = createBody(m.vrm), manos = createTalkHands(m.vrm), guard = createCollisionGuard(m.vrm);
+  const text = 'Hola a todos, para mi en realidad no se nada de eso, ¿como puede ser tan enorme? Quedense que hoy hay premios';
+  const letters = [...text].filter(c => /\p{L}/u.test(c)).length;
+  let t = 0; const said = { text, eta: l => l / 12 - t };
+  const ms = [0.008, 0.1, 0.016, 0.06, 0, 0.1];
+  for (let i = 0; t < 8.5; i++) {
+    for (const n in m.B) m.B[n].rotation.set(0, 0, 0);
+    m.B.hips.position.set(...EN.hips);
+    m.B.leftUpperArm.rotation.z = -1.25; m.B.rightUpperArm.rotation.z = 1.25;
+    const dt = ms[i % ms.length], habla = t < letters / 12;
+    manos(dt, habla, false, habla ? said : null);
+    cuerpo(dt, 0.5, 1);
+    guard(dt, '');
+    t += dt;
+    for (const side of ['leftHand', 'rightHand']) {
+      const h = m.donde(side);
+      assert.ok(finito(h), `${side} no finito en t=${t}`);
+      const cChest = normEllipsoid(m, 'chest', [0, 0.022, -0.028], [0.138, 0.090, 0.130], h);
+      const cSpine = normEllipsoid(m, 'spine', [0, 0.015, -0.025], [0.153, 0.090, 0.152], h);
+      assert.ok(cChest >= 0.90 && cSpine >= 0.90, `${side} entró al torso en t=${t.toFixed(2)}: chest=${cChest.toFixed(3)} spine=${cSpine.toFixed(3)}`);
+    }
+  }
 });

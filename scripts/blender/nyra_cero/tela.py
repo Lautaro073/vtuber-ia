@@ -213,7 +213,7 @@ class Simulada:
         for c in json.loads(str(s.D['resortes'])):
             hs, punta = c['huesos'], c['nombre'] + '_end'
             P = [J[h] for h in hs]
-            out[c['nombre']] = dict(nombre=hs + [punta], juntas=np.array(P + [J.get(punta, P[-1] + (P[-1] - P[-2]) * .8)]), padre=c['padre'], rigidez=[c['rigidez']], freno=c['freno'], gravedad=c['gravedad'])
+            out[c['nombre']] = dict(nombre=hs + [punta], juntas=np.array(P + [J.get(punta, P[-1] + (P[-1] - P[-2]) * .8)]), padre=c['padre'], rigidez=[c['rigidez']], freno=c['freno'], gravedad=c['gravedad'], radio=float(c.get('radioChoque', .01)))
         return out
 
 
